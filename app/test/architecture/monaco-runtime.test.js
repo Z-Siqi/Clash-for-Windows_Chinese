@@ -5,10 +5,10 @@ const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
-const { getMonacoRuntime } = require("../../main/dist/electron/entry/renderer/monaco-runtime");
+const { getMonacoRuntime } = require("../../main/src/renderer/entry/monaco-runtime");
 
 const root = path.resolve(__dirname, "../../..");
-const electronRoot = path.join(root, "app/main/dist/electron");
+const electronRoot = path.join(root, "app/main/src");
 const generatedRoot = path.join(root, "app/build/generated/monaco");
 
 function sha256(file) {
@@ -16,7 +16,7 @@ function sha256(file) {
 }
 
 function relativeFiles(directory, base = directory) {
-    return fs.readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
+    return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
         const target = path.join(directory, entry.name);
         return entry.isDirectory() ? relativeFiles(target, base) : [path.relative(base, target).replace(/\\/g, "/")];
     });
@@ -25,21 +25,33 @@ function relativeFiles(directory, base = directory) {
 test("Monaco is a pinned build-time dependency loaded before the renderer", () => {
     const packageJson = require(path.join(root, "package.json"));
     const lockfile = require(path.join(root, "package-lock.json"));
-    const html = fs.readFileSync(path.join(electronRoot, "index.html"), "utf8");
-    const preload = fs.readFileSync(path.join(electronRoot, "preload.js"), "utf8");
-    const loader = fs.readFileSync(path.join(electronRoot, "entry/main/load-sandboxed-renderer.js"), "utf8");
-    const renderer = fs.readFileSync(path.join(electronRoot, "renderer.js"), "utf8");
-    const sharedComponents = fs.readFileSync(path.join(electronRoot, "entry/renderer/create-shared-components.js"), "utf8");
+    const html = fs.readFileSync(path.join(electronRoot, "renderer/index.html"), "utf8");
+    const preload = fs.readFileSync(path.join(electronRoot, "preload/dashboard.js"), "utf8");
+    const renderer = fs.readFileSync(path.join(electronRoot, "renderer/index.js"), "utf8");
+    const sharedComponents = fs.readFileSync(
+        path.join(electronRoot, "renderer/entry/create-shared-components.js"),
+        "utf8"
+    );
 
     assert.equal(packageJson.devDependencies["monaco-editor"], "0.57.0");
     assert.equal(packageJson.devDependencies.esbuild, "0.28.2");
     assert.equal(lockfile.packages["node_modules/monaco-editor"].version, "0.57.0");
     assert.ok(lockfile.packages["node_modules/monaco-editor"].integrity);
-    assert.match(html, /generated\/monaco\/monaco\.css/);
+    assert.match(html, /\.\.\/monaco\/monaco\.css/);
     assert.doesNotMatch(html, /generated\/monaco\/monaco\.js|renderer\.js/);
-    assert.match(preload, /rendererSandboxed: process\.sandboxed === true/);
-    assert.match(loader, /bootstrap \+ "\\n" \+ monaco \+ "\\n" \+ renderer/);
-    assert.match(loader, /__CFW_RENDERER_ASSET_BASE__/);
+    for (const process of [{ sandboxed: true }, { sandboxed: false }, {}]) {
+        const context = {
+            process,
+            require(name) {
+                assert.equal(name, "electron");
+                return { ipcRenderer: {}, webFrame: { setIsolatedWorldInfo() {} } };
+            }
+        };
+        require("node:vm").runInNewContext(preload, context);
+        assert.equal(context.__CFW_HOST__.rendererSandboxed, process.sandboxed === true);
+        assert.ok(Object.isFrozen(context.__CFW_HOST__));
+    }
+
     assert.match(sharedComponents, /getMonacoRuntime\(windowObject\)/);
     assert.doesNotMatch(renderer, /\bi\(\d+\)|vendor\/monaco-runtime/);
     assert.doesNotMatch(renderer, /^\s*\d+:\s*/m);
@@ -50,21 +62,32 @@ test("Monaco is a pinned build-time dependency loaded before the renderer", () =
 test("generated Monaco assets have a complete auditable manifest and browser-only boundary", () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(generatedRoot, "manifest.json"), "utf8"));
     const lockfile = require(path.join(root, "package-lock.json"));
-    assert.deepEqual({ package: manifest.package, version: manifest.version, integrity: manifest.integrity }, {
-        package: "monaco-editor",
-        version: "0.57.0",
-        integrity: lockfile.packages["node_modules/monaco-editor"].integrity
-    });
-    assert.deepEqual(manifest.bundledDependencies, { dompurify: "3.4.17", marked: "14.0.0" });
+    assert.deepEqual(
+        { package: manifest.package, version: manifest.version, integrity: manifest.integrity },
+        {
+            package: "monaco-editor",
+            version: "0.57.0",
+            integrity: lockfile.packages["node_modules/monaco-editor"].integrity
+        }
+    );
+    assert.deepEqual(manifest.bundledDependencies, { dompurify: "3.5.0", marked: "14.0.0" });
     assert.equal(manifest.builder, "esbuild@0.28.2");
     for (const [relative, expected] of Object.entries(manifest.files)) {
         const file = path.join(generatedRoot, relative);
         assert.equal(fs.existsSync(file), true, relative);
         assert.equal(`sha256:${sha256(file)}`, expected, relative);
     }
-    const actualFiles = relativeFiles(generatedRoot).filter(relative => relative !== "manifest.json").sort();
+    const actualFiles = relativeFiles(generatedRoot)
+        .filter((relative) => relative !== "manifest.json")
+        .sort();
     assert.deepEqual(actualFiles, Object.keys(manifest.files).sort());
-    for (const required of ["monaco.js", "monaco.css", "editor.worker.js", "LICENSE.monaco.txt", "ThirdPartyNotices.monaco.txt"])
+    for (const required of [
+        "monaco.js",
+        "monaco.css",
+        "editor.worker.js",
+        "LICENSE.monaco.txt",
+        "ThirdPartyNotices.monaco.txt"
+    ])
         assert.ok(required in manifest.files, required);
 
     const runtime = fs.readFileSync(path.join(generatedRoot, "monaco.js"), "utf8");
@@ -76,17 +99,25 @@ test("generated Monaco assets have a complete auditable manifest and browser-onl
 test("Monaco bundles the patched sanitizer instead of its embedded vulnerable copy", () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(generatedRoot, "manifest.json"), "utf8"));
     assert.ok(Array.isArray(manifest.inputs), "the manifest must record actual bundle inputs");
-    assert.ok(manifest.inputs.some(file => file.endsWith("node_modules/dompurify/dist/purify.es.mjs")));
-    assert.equal(manifest.inputs.some(file => file.endsWith("monaco-editor/esm/vs/base/browser/dompurify/dompurify.js")), false);
+    assert.ok(manifest.inputs.some((file) => file.endsWith("node_modules/dompurify/dist/purify.es.mjs")));
+    assert.equal(
+        manifest.inputs.some((file) => file.endsWith("monaco-editor/esm/vs/base/browser/dompurify/dompurify.js")),
+        false
+    );
     assert.ok("LICENSE.dompurify.txt" in manifest.files);
     const runtime = fs.readFileSync(path.join(generatedRoot, "monaco.js"), "utf8");
-    assert.equal(runtime.includes("DOMPurify 3.4.17"), true);
+    assert.equal(runtime.includes("DOMPurify 3.5.0"), true);
     assert.equal(runtime.includes("DOMPurify 3.4.15"), false);
 });
 
 test("every packaging target delegates to the lock-safe build pipeline", () => {
-    const scripts = fs.readdirSync(path.join(root, "app")).filter(name => /^build_.+\.ps1$/.test(name));
-    assert.deepEqual(scripts.sort(), ["build_linux_arm64.ps1", "build_linux_x64.ps1", "build_win32_arm64.ps1", "build_win_x64.ps1"]);
+    const scripts = fs.readdirSync(path.join(root, "app")).filter((name) => /^build_.+\.ps1$/.test(name));
+    assert.deepEqual(scripts.sort(), [
+        "build_linux_arm64.ps1",
+        "build_linux_x64.ps1",
+        "build_win32_arm64.ps1",
+        "build_win_x64.ps1"
+    ]);
     for (const name of scripts) {
         const source = fs.readFileSync(path.join(root, "app", name), "utf8");
         assert.match(source, /npm --prefix \$repoRoot run package:/, name);
@@ -103,14 +134,28 @@ test("every packaging target delegates to the lock-safe build pipeline", () => {
     assert.match(packager, /createBuildId\(\)/);
     assert.match(packager, /overwrite: false/);
     assert.match(packager, /afterCopy: \[\(\{ buildPath \}\) =>/);
-    assert.match(packager, /path\.join\(sourceRoot, "dist", "electron", "static"\)/);
+    assert.match(packager, /path\.join\(sourceRoot, "static"\)/);
     assert.match(packager, /"Contents", "Resources"/);
     assert.match(packager, /resolvePackagedResourcesRoot\(outputPath, target\)/);
-    assert.match(packager, /"mac-x64"/);
-    assert.match(packager, /"mac-arm64"/);
-    assert.match(packager, /platform: "darwin"/);
+    const { resolvePackagingTarget } = require("../../../scripts/build/package-application");
+    const { PLATFORM_ASSET_TARGETS } = require("../../main/src/shared/core/runtime/platform-assets");
+    for (const [name, expected] of Object.entries(PLATFORM_ASSET_TARGETS)) {
+        const target = resolvePackagingTarget(name, expected.platform);
+        assert.equal(target.platform, expected.platform);
+        assert.equal(target.arch, expected.arch);
+        assert.equal(target.staticRoot, expected.directory);
+    }
+    for (const name of ["mac-x64", "mac-arm64"]) {
+        assert.throws(() => resolvePackagingTarget(name, "linux"), /must be packaged on a darwin host/);
+        assert.throws(() => resolvePackagingTarget(name, "win32"), /must be packaged on a darwin host/);
+    }
+    assert.throws(() => resolvePackagingTarget("win-ia32"), /Expected one target/);
+    assert.throws(() => resolvePackagingTarget("__proto__"), /Expected one target/);
     assert.match(packager, /appBundleId: releaseConfig\.applicationId/);
-    assert.equal(require("../../main/dist/electron/core/release/release-info").config.applicationId, "com.lbyczf.clashwin");
+    assert.equal(
+        require("../../main/src/shared/core/release/release-info").config.applicationId,
+        "com.lbyczf.clashwin"
+    );
     assert.match(packager, /electronVersion: releaseConfig\.electronVersion/);
     assert.match(packager, /appVersion: releaseConfig\.version/);
     assert.match(packager, /appCategoryType: "public\.app-category\.utilities"/);
@@ -123,18 +168,65 @@ test("every packaging target delegates to the lock-safe build pipeline", () => {
     assert.doesNotMatch(packager, /rmSync\([^\n]*packages/);
 
     const dmg = fs.readFileSync(path.join(root, "scripts/build/package-dmg.js"), "utf8");
-    assert.match(dmg, /fs\.symlinkSync\("\/Applications"/);
-    assert.match(dmg, /\.VolumeIcon\.icns/);
-    assert.match(dmg, /"SetFile"/);
-    assert.match(dmg, /"-format", "UDRW"/);
-    assert.match(dmg, /"attach", "-readwrite"/);
-    assert.match(dmg, /"convert", writableImage/);
-    assert.match(dmg, /"-format", "UDZO"/);
-    assert.match(dmg, /"-fs", "HFS\+"/);
-    assert.match(dmg, /latest-dmg\.json/);
-    assert.match(dmg, /os\.tmpdir\(\)/);
-    assert.match(dmg, /"codesign"/);
-    assert.match(dmg, /CFW_CODESIGN_IDENTITY/);
+    const calls = [];
+    const files = {
+        readFileSync: () => JSON.stringify({ outputPath: "build/application" }),
+        readdirSync: () => ["CFW.app"],
+        mkdtempSync: (prefix) => prefix + "xyz",
+        mkdirSync() {},
+        cpSync() {},
+        copyFileSync() {},
+        symlinkSync: (...args) => calls.push(["link", ...args]),
+        writeFileSync: (name) => calls.push(["write", name]),
+        rmSync: (name) => calls.push(["remove", name])
+    };
+    const modules = {
+        "node:path": path.posix,
+        "node:os": { tmpdir: () => "/private" },
+        "node:fs": files,
+        "../../app/main/src/shared/core/release/release-info": { assetName: () => "test.dmg" },
+        "node:child_process": {
+            spawnSync(tool, args) {
+                calls.push([tool, ...args]);
+                return { status: 0, stdout: "/dev/disk9\\n" };
+            }
+        }
+    };
+    require("node:vm").runInNewContext(dmg, {
+        process: {
+            platform: "darwin",
+            argv: ["node", "package", "mac-x64"],
+            env: { CFW_CODESIGN_IDENTITY: "fixture" },
+            execPath: "node"
+        },
+        __dirname: "/repo/scripts/build",
+        require: (name) => modules[name],
+        console: {
+            log() {},
+            error(message) {
+                throw Error(message);
+            }
+        }
+    });
+    const commands = calls.map((args) => args.join(" "));
+    for (const expected of [
+        "link /Applications ",
+        "hdiutil create ",
+        "-fs HFS+",
+        "-format UDRW",
+        "hdiutil attach -readwrite",
+        "SetFile -a V /private/cfw-dmg-xyz/mounted/.VolumeIcon.icns",
+        "hdiutil detach /dev/disk9",
+        "hdiutil convert /private/cfw-dmg-xyz/writable.dmg -format UDZO",
+        "codesign --force --timestamp --sign fixture",
+        "latest-dmg.json"
+    ]) {
+        assert.ok(
+            commands.some((command) => command.includes(expected)),
+            expected
+        );
+    }
+    assert.equal(commands.at(-1), "remove /private/cfw-dmg-xyz");
 });
 
 test("native default build wrappers detect supported architectures and pause before exit", () => {

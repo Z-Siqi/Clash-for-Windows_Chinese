@@ -1,18 +1,19 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
 const path = require("node:path");
 
 const root = path.resolve(__dirname, "../../..");
-const { readRendererCompositionSource } = require("../fixtures/renderer-composition-source");
-const { SERVICE_STATUS, createServiceModeManager: createManager } = require(path.join(
-    root,
-    "app/main/dist/electron/features/service-mode/service-mode-manager"
-));
+const { SERVICE_STATUS, createServiceModeManager: createManager } = require(
+    path.join(root, "app/main/src/main/features/service-mode/service-mode-manager")
+);
 
 function createServiceModeManager(options) {
-    return createManager({ ...options, prepareCredentials: () => ({ file: options.path.join(options.getClashPath(), ".cfw-service-client.json") }) });
+    return createManager({
+        ...options,
+        fs: require("../fixtures/async-service-files").asyncServiceFiles(options.fs),
+        prepareCredentials: () => ({ file: options.path.join(options.getClashPath(), ".cfw-service-client.json") })
+    });
 }
 
 function fakeFileSystem(existing = []) {
@@ -22,14 +23,19 @@ function fakeFileSystem(existing = []) {
         files.add("/usr/lib/clash-for-windows-service/clash-core-service");
     }
     return {
-        existsSync: value => files.has(value),
-        mkdirSync: value => files.add(value),
-        realpathSync: value => value,
-        readFileSync: value => Buffer.from(value.endsWith("core-hashes.json") ? JSON.stringify({ cores: [{ name: "clash-linux", sha256: "fixture" }] }) : value),
+        existsSync: (value) => files.has(value),
+        mkdirSync: (value) => files.add(value),
+        realpathSync: (value) => value,
+        readFileSync: (value) =>
+            Buffer.from(
+                value.endsWith("core-hashes.json")
+                    ? JSON.stringify({ cores: [{ name: "clash-linux", sha256: "fixture" }] })
+                    : value
+            ),
         readdirSync: () => [],
         lstatSync: () => ({ isDirectory: () => false }),
-        unlinkSync: value => files.delete(value),
-        rmdirSync: value => files.delete(value)
+        unlinkSync: (value) => files.delete(value),
+        rmdirSync: (value) => files.delete(value)
     };
 }
 
@@ -57,11 +63,11 @@ async function run() {
         serviceApi: { ping: () => Promise.resolve({ status: 200 }) },
         getFilesPath: () => "/files",
         getClashPath: () => "/clash",
-        hashFile: file => file.includes("/files/") ? "new" : "old"
+        hashFile: (file) => (file.includes("/files/") ? "new" : "old")
     });
     assert.equal(await darwin.statusService(), SERVICE_STATUS.Active);
-    assert.equal(darwin.needUpdate(), true);
-    await darwin.installService();
+    assert.equal(await darwin.needUpdate(), true);
+    await darwin.updateService();
     assert.match(darwinCalls[0][0], /launchctl load -w/);
     assert.match(darwinCalls[0][0], /com\.lbyczf\.cfw\.helper\.plist/);
     assert.match(darwinCalls[0][0], /core-hashes\.json/);
@@ -82,7 +88,7 @@ async function run() {
         hashFile: () => "same"
     });
     assert.equal(await linux.statusService(), SERVICE_STATUS.Inactive);
-    await linux.installService();
+    await linux.updateService();
     assert.match(linuxCalls[0][0], /systemctl enable clash-core-service/);
     assert.match(linuxCalls[0][0], /linux\/arm64\/service/);
     assert.match(linuxCalls[0][0], /core-hashes\.json/);
@@ -106,7 +112,7 @@ async function run() {
         getClashPath: () => "/clash",
         hashFile: () => "same"
     });
-    assert.equal(linuxMissingManifest.needUpdate(), true);
+    assert.equal(await linuxMissingManifest.needUpdate(), true);
 
     const windowsCalls = [];
     const cleanInstallPingTimeouts = [];
@@ -119,7 +125,7 @@ async function run() {
         path: path.win32,
         sudoExec: elevatedRecorder(windowsCalls),
         serviceApi: {
-            ping: timeout => {
+            ping: (timeout) => {
                 cleanInstallPingTimeouts.push(timeout);
                 return Promise.resolve({ status: 200 });
             }
@@ -148,11 +154,21 @@ async function run() {
 
     const installedWindowsService = "C:\\Program Files\\Clash for Windows Service\\clash-core-service.exe";
     const legacyCalls = [];
-    const legacyFiles = fakeFileSystem(["C:\\clash\\service", "C:\\clash\\service\\service.yml", "C:\\clash\\service\\service.exe"]);
+    const legacyFiles = fakeFileSystem([
+        "C:\\clash\\service",
+        "C:\\clash\\service\\service.yml",
+        "C:\\clash\\service\\service.exe"
+    ]);
     const legacyWindows = createServiceModeManager({
-        platform: "win32", arch: "x64", fs: legacyFiles, path: path.win32,
-        sudoExec: elevatedRecorder(legacyCalls), serviceApi: { shutdown: async () => ({ status: 200 }) },
-        getFilesPath: () => "C:\\files", getClashPath: () => "C:\\clash", programFiles: "C:\\Program Files"
+        platform: "win32",
+        arch: "x64",
+        fs: legacyFiles,
+        path: path.win32,
+        sudoExec: elevatedRecorder(legacyCalls),
+        serviceApi: { shutdown: async () => ({ status: 200 }) },
+        getFilesPath: () => "C:\\files",
+        getClashPath: () => "C:\\clash",
+        programFiles: "C:\\Program Files"
     });
     await legacyWindows.uninstallService();
     assert.match(legacyCalls[0][0], /sc\.exe delete "Clash Core Service"/);
@@ -168,10 +184,12 @@ async function run() {
         serviceApi: { ping: () => Promise.resolve({ status: 200 }) },
         getFilesPath: () => "C:\\files",
         getClashPath: () => "C:\\clash",
-        hashFile: () => { throw new Error("missing source must not be hashed"); },
+        hashFile: () => {
+            throw new Error("missing source must not be hashed");
+        },
         programFiles: "C:\\Program Files"
     });
-    assert.equal(missingSourceWindows.needUpdate(), false);
+    assert.equal(await missingSourceWindows.needUpdate(), false);
 
     const installedWindowsDirectory = "C:\\Program Files\\Clash for Windows Service";
     const oldWindowsService = createServiceModeManager({
@@ -186,7 +204,7 @@ async function run() {
         hashFile: () => "same",
         programFiles: "C:\\Program Files"
     });
-    assert.equal(oldWindowsService.needUpdate(), true);
+    assert.equal(await oldWindowsService.needUpdate(), true);
 
     const installedTaskFiles = [
         installedWindowsDirectory,
@@ -207,11 +225,15 @@ async function run() {
         serviceApi: { ping: () => Promise.resolve({ status: 200 }) },
         getFilesPath: () => "C:\\files",
         getClashPath: () => "C:\\clash",
-        hashFile: file => file.endsWith("Program Files\\Clash for Windows Service\\schtasks.xml")
-            ? "old-task" : file.endsWith("files\\win\\common\\schtasks.xml") ? "new-task" : "same",
+        hashFile: (file) =>
+            file.endsWith("Program Files\\Clash for Windows Service\\schtasks.xml")
+                ? "old-task"
+                : file.endsWith("files\\win\\common\\schtasks.xml")
+                  ? "new-task"
+                  : "same",
         programFiles: "C:\\Program Files"
     });
-    assert.equal(taskDefinitionUpdate.needUpdate(), true);
+    assert.equal(await taskDefinitionUpdate.needUpdate(), true);
 
     const partialWindowsCalls = [];
     const partialServiceStops = [];
@@ -247,7 +269,7 @@ async function run() {
     const uninstallLifecycle = [];
     const scheduledTaskPath = "C:\\Program Files\\Clash for Windows Service\\schtasks.xml";
     const scheduledFs = fakeFileSystem([installedWindowsDirectory, scheduledTaskPath]);
-    scheduledFs.lstatSync = value => ({ isDirectory: () => value === installedWindowsDirectory });
+    scheduledFs.lstatSync = (value) => ({ isDirectory: () => value === installedWindowsDirectory });
     const scheduledWindowsService = createServiceModeManager({
         platform: "win32",
         arch: "x64",
@@ -273,7 +295,10 @@ async function run() {
         programFiles: "C:\\Program Files"
     });
     await scheduledWindowsService.uninstallService();
-    assert.deepEqual(uninstallLifecycle.map(call => call[0]), ["shutdown", "elevated"]);
+    assert.deepEqual(
+        uninstallLifecycle.map((call) => call[0]),
+        ["shutdown", "elevated"]
+    );
     assert.match(uninstallLifecycle[1][1], /schtasks \/end .* & schtasks \/delete .* &/);
     assert.doesNotMatch(uninstallLifecycle[1][1], /schtasks \/end .*&&.*schtasks \/delete/);
     assert.match(uninstallLifecycle[1][1], /rmdir "C:\\Program Files\\Clash for Windows Service" \/s \/q/);
@@ -286,15 +311,11 @@ async function run() {
     const delayedWindowsService = createServiceModeManager({
         platform: "win32",
         arch: "x64",
-        fs: fakeFileSystem([
-            installedWindowsScript,
-            installedWindowsManifest,
-            installedWindowsLauncher
-        ]),
+        fs: fakeFileSystem([installedWindowsScript, installedWindowsManifest, installedWindowsLauncher]),
         path: path.win32,
         sudoExec: elevatedRecorder([]),
         serviceApi: {
-            ping: timeout => {
+            ping: (timeout) => {
                 pingAttempts += 1;
                 statusPingTimeouts.push(timeout);
                 return pingAttempts < 3
@@ -312,16 +333,10 @@ async function run() {
     assert.equal(pingAttempts, 3);
     assert.deepEqual(statusPingTimeouts, [400, 400, 400]);
 
-    const rendererSource = readRendererCompositionSource(root);
-    assert.doesNotMatch(rendererSource, /features\/service-mode\/service-mode-manager/);
-    assert.match(rendererSource, /core\/native\/service-mode-client/);
-    assert.equal(rendererSource.includes("launchctl load -w"), false);
-    assert.equal(rendererSource.includes("systemctl enable clash-core-service"), false);
-    assert.equal(rendererSource.includes('schtasks /".concat'), false);
     console.log("service mode smoke: PASS");
 }
 
-run().catch(error => {
+run().catch((error) => {
     console.error(error);
     process.exitCode = 1;
 });

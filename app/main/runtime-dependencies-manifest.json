@@ -1,0 +1,59 @@
+{
+    "version": 1,
+    "lockSha256": "4fb6e323d9ec330d26bd13a96541f6da647ce966abce547ca367b7bc1dc8bc98",
+    "upstreamTree": {
+        "sha256": "fe168487fcc0fa8a93ee6cc70c0ccf86e07f4453a81618c8900c8bb67268f8f7",
+        "files": 3077
+    },
+    "patchedTree": {
+        "sha256": "69157c44b3a279317664fc6467b4686289b2f203f7b4afc8245dd2609a8173ac",
+        "files": 3077
+    },
+    "legacyTree": {
+        "sha256": "43c9dadca125e93596419664ddf7c96b2dd2234b65c8a1e3d5b62285b6822a3a",
+        "files": 3690
+    },
+    "patches": [
+        {
+            "file": "@vscode/sudo-prompt/index.js",
+            "reason": "Preserve the existing bilingual permission-denial and missing-polkit-agent messages; privilege and command behavior are unchanged.",
+            "upstreamSha256": "d00dc4e1ffe239d3bc73e50cd4aa38d2b459277cb99cb25719ef3b219bd7e700",
+            "patchedSha256": "bcb0e622f54ef27c8584e09beb13b7963a71922a0f40881aa9a45662072f3f63",
+            "changes": [
+                {
+                    "from": "var PERMISSION_DENIED = 'User did not grant permission.';",
+                    "to": "var PERMISSION_DENIED = '用户未授予权限: User did not grant permission';"
+                },
+                {
+                    "from": "var NO_POLKIT_AGENT = 'No polkit authentication agent found.';",
+                    "to": "var NO_POLKIT_AGENT = '未找到 polkit 身份验证代理: No polkit authentication agent found';"
+                }
+            ]
+        }
+    ],
+    "packagedTree": {
+        "sha256": "ffb65b1499501364d5a463074a6ae35da912a1f0341e72072353a4fb47ec4188",
+        "files": 3076
+    },
+    "packagingOmissions": [
+        "combined-stream/yarn.lock"
+    ],
+    "previousTrees": [
+        {
+            "sha256": "313adf33661f0dd3c329eaa7e858e603b70cfdf3c5b7657865295a83693d04f5",
+            "files": 3101
+        },
+        {
+            "sha256": "32e88566d10df936d70339f3865212c64d65dd2f88515f8e73af30cc852b0f8b",
+            "files": 3198
+        },
+        {
+            "sha256": "3c671cb37bc3c0d593c15d33617b9f89adda58031fab305b19dc50925b0bfcaf",
+            "files": 3198
+        },
+        {
+            "sha256": "1de00cfe99535bcc3bbd016e5172f7d3c8e31c6899a483ebd875455f09601b31",
+            "files": 3837
+        }
+    ]
+}

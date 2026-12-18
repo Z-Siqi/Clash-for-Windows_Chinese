@@ -1,0 +1,22 @@
+/* feedback/feedback-page: Feedback/About container padding, section title spacing, and banner stack */
+
+#main-about-view[data-v-4a737543] {
+  display: flex;
+  flex-direction: column;
+  padding: 10px 30px;
+  gap: 3px;
+}
+
+.title[data-v-4a737543] {
+  margin-top: 0.618em;
+  margin-bottom: 0px;
+  font-size: 1.1em;
+}
+
+.ad-img-list[data-v-4a737543] {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  margin-top: 10px;
+  gap: 10px;
+}

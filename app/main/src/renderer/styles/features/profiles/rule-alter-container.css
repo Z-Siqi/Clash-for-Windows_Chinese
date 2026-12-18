@@ -1,0 +1,43 @@
+/* profiles/rule-alter-view: RuleAlterView dialog card, title bar, and scrollable body */
+
+.model-title[data-v-eea841c4] {
+  display: flex;
+  font-size: 1.2em;
+  justify-content: space-between;
+}
+
+.modal-container[data-v-eea841c4] {
+  width: 500px;
+  margin: 0px auto;
+  padding: 20px 30px;
+  background-color: var(--bgc);
+  border-radius: 2px;
+  box-shadow: 0 2px 8px rgba(0,0,0,.33);
+  transition: all .3s ease;
+}
+
+.modal-container input[data-v-eea841c4] {
+  color: var(--fgc);
+  background-color: var(--bgc);
+}
+
+.scroll-view[data-v-eea841c4] {
+  margin-top: 20px;
+  max-height: 400px;
+  padding: 0 10px;
+  overflow-y: auto;
+}
+
+.scroll-view[data-v-eea841c4]::-webkit-scrollbar {
+  width: 16px;
+}
+
+.scroll-view[data-v-eea841c4]::-webkit-scrollbar-thumb {
+  background-color: var(--scroll-bar-bgc);
+  border-radius: 100px;
+  border: 3px solid var(--bgc);
+}
+
+.scroll-view[data-v-eea841c4]::-webkit-scrollbar-corner {
+  background-color: var(--bgc);
+}

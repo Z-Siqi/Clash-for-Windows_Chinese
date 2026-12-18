@@ -1,34 +1,71 @@
 "use strict";
+
+const { mountView } = require("../fixtures/mount-view");
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const yaml = require("../../main/node_modules/yaml");
-const Vue = require("../../main/node_modules/vue");
-const { refreshProfile } = require("../../main/dist/electron/entry/renderer/refresh-profile");
-const { createRendererCapabilities } = require("../../main/dist/electron/entry/renderer/capabilities");
-const { renderConnectionDisconnectSettings } = require("../../main/dist/electron/features/connections/settings-view");
+const Vue = require("vue");
+const { refreshProfile } = require("../../main/src/renderer/entry/refresh-profile");
+const { createRendererCapabilities } = require("../../main/src/renderer/entry/capabilities");
+const { renderConnectionDisconnectSettings } = require("../../main/src/renderer/features/connections/settings-view");
 
 function fixture() {
     const events = [];
     const control = { status: 204, source: "proxies: []" };
     const vm = {
-        profiles: { index: 0, files: [{ time: "test.yaml" }] }, profilesPath: "/temporary",
-        settings: { legacyTapMode: "enabled" }, confData: {}, menuItems: [], tunSettings: {},
+        profiles: { index: 0, files: [{ time: "test.yaml" }] },
+        profilesPath: "/temporary",
+        settings: { legacyTapMode: "enabled" },
+        confData: {},
+        menuItems: [],
+        tunSettings: {},
         clashApi: {
             isReady: () => true,
-            async getConnections() { events.push("snapshot"); return { status: 200, data: { connections: [
-                { id: "tun", metadata: { type: "Tun" } }, { id: "http", metadata: { type: "HTTP" } },
-                { id: "socks", metadata: { type: "Socks5" } }, { id: "unknown" }
-            ] } }; },
-            async closeConnection(id) { events.push(`close:${id}`); return { status: 204 }; },
-            async putConfig() { events.push("apply"); return { status: control.status }; }
+            async getConnections() {
+                events.push("snapshot");
+                return {
+                    status: 200,
+                    data: {
+                        connections: [
+                            { id: "tun", metadata: { type: "Tun" } },
+                            { id: "http", metadata: { type: "HTTP" } },
+                            { id: "socks", metadata: { type: "Socks5" } },
+                            { id: "unknown" }
+                        ]
+                    }
+                };
+            },
+            async closeConnection(id) {
+                events.push(`close:${id}`);
+                return { status: 204 };
+            },
+            async putConfig() {
+                events.push("apply");
+                return { status: control.status };
+            }
         },
-        setCurrentProfilePayload() {}, setMenuItems() {}, resetDNS() {}, killSpawned() {},
-        detectInterfaceName() { this.finalInterfaceName = "test"; },
-        spawnTun2socks() { this.tun2socks = {}; }
+        setCurrentProfilePayload() {},
+        setMenuItems() {},
+        resetDNS() {},
+        killSpawned() {},
+        detectInterfaceName() {
+            this.finalInterfaceName = "test";
+        },
+        spawnTun2socks() {
+            this.tun2socks = {};
+        }
     };
-    const deps = { platform: "win32", fs: { readFileSync: () => control.source }, path, yaml,
-        profileNetworkEffects: { hasTap: async () => true, renewDhcp() {} }, setDns() {}, getPort() {}, messages: {} };
+    const deps = {
+        platform: "win32",
+        readProfileSource: async () => control.source,
+        path,
+        yaml,
+        profileNetworkEffects: { hasTap: async () => true, renewDhcp() {} },
+        setDns() {},
+        getPort() {},
+        messages: {}
+    };
     return { vm, events, control, refresh: () => refreshProfile(vm, deps) };
 }
 
@@ -42,7 +79,8 @@ test("Disconnect settings: TUN refresh closes only after successful disable, ret
     f.control.status = 400;
     assert.equal((await f.refresh()).success, false);
     assert.deepEqual(f.events, ["snapshot", "apply"]);
-    f.events.length = 0; f.control.status = 204;
+    f.events.length = 0;
+    f.control.status = 204;
     const results = await Promise.all([f.refresh(), f.refresh()]);
     assert.equal(results[0].superseded, true);
     assert.equal(results[1].success, true);
@@ -53,8 +91,12 @@ test("Disconnect settings: Mixin needs an effective TUN/TAP shutdown; opt-out an
     for (const kind of ["tun", "tap", "rules", "retained", "optout"]) {
         const f = fixture();
         f.vm.isMixinEnable = true;
-        f.vm.settings.mixinText = kind === "tap" ? "mixin:\n  dns:\n    enable: true\n    listen: 0.0.0.0:53" :
-            kind === "rules" ? "mixin:\n  rules: []" : "mixin:\n  tun:\n    enable: true\n    auto-detect-interface: true";
+        f.vm.settings.mixinText =
+            kind === "tap"
+                ? "mixin:\n  dns:\n    enable: true\n    listen: 0.0.0.0:53"
+                : kind === "rules"
+                  ? "mixin:\n  rules: []"
+                  : "mixin:\n  tun:\n    enable: true\n    auto-detect-interface: true";
         if (kind === "retained") f.control.source = "tun:\n  enable: true\n  auto-detect-interface: true";
         if (kind === "optout") f.vm.settings.connProxyDisconnect = false;
         assert.equal((await f.refresh()).success, true, kind);
@@ -70,19 +112,54 @@ test("Disconnect settings: Mixin needs an effective TUN/TAP shutdown; opt-out an
 
 test("Disconnect settings: System Proxy entry snapshots before OS operation and cleans up only a successful on-to-off transition", async () => {
     for (const scenario of ["disable", "failure", "enable", "already-off", "optout"]) {
-        const f = fixture(), LocalVue = { prototype: {} };
+        const f = fixture(),
+            app = { config: { globalProperties: {} } };
         const enabled = scenario === "enable";
         if (scenario === "optout") f.vm.settings.connProxyDisconnect = false;
-        createRendererCapabilities({ platform: "win32", path, status: {}, modifyState: {},
-            logger: { info() {}, error() {} }, parseBypass: () => ({ bypass: [] }),
-            childProcess: { spawnSync() { f.events.push("os"); return { status: scenario === "failure" ? 1 : 0 }; } }
-        }).install(LocalVue, { store: {
-            state: { app: { settings: f.vm.settings, isSystemProxyOn: scenario !== "already-off", clashPath: "/temporary" } },
-            getters: { filesPath: "/packaged", mixedPort: 7890, clashApi: f.vm.clashApi }, commit() {}
-        } });
-        assert.equal(await LocalVue.prototype.$setSystemProxy(enabled), scenario !== "failure");
-        assert.deepEqual(f.events, scenario === "disable" ? ["snapshot", "os", "close:http"] :
-            scenario === "failure" ? ["snapshot", "os"] : ["os"]);
+        const proxyOptions = {
+            platform: "win32",
+            path,
+            status: {},
+            modifyState: {},
+            logger: { info() {}, error() {} },
+            parseBypass: () => ({ bypass: [] }),
+            childProcess: {
+                execFile(_file, _args, _options, callback) {
+                    f.events.push("os");
+                    queueMicrotask(() => callback(scenario === "failure" ? Error("fixture native failure") : null, ""));
+                }
+            }
+        };
+        createRendererCapabilities({
+            ...proxyOptions,
+            systemProxy:
+                require("../../main/src/shared/features/network/system-proxy-runtime").createSystemProxyRuntime({
+                    ...proxyOptions,
+                    filesPath: "/packaged",
+                    clashPath: "/temporary"
+                })
+        }).install(app, {
+            store: {
+                state: {
+                    app: {
+                        settings: f.vm.settings,
+                        isSystemProxyOn: scenario !== "already-off",
+                        clashPath: "/temporary"
+                    }
+                },
+                getters: { filesPath: "/packaged", mixedPort: 7890, clashApi: f.vm.clashApi },
+                commit() {}
+            }
+        });
+        assert.equal(await app.config.globalProperties.$setSystemProxy(enabled), scenario !== "failure");
+        assert.deepEqual(
+            f.events,
+            scenario === "disable"
+                ? ["snapshot", "os", "close:http"]
+                : scenario === "failure"
+                  ? ["snapshot", "os"]
+                  : ["os"]
+        );
     }
 });
 
@@ -122,16 +199,44 @@ test("restricting enabled TAP to local Mixin stops subscription-owned TAP and cl
 });
 
 test("Disconnect settings: real Vue renders independent switches and persists model callbacks", () => {
-    const labels = Object.fromEntries(["breakWhenModeChange", "breakWhenModeChangeDescribe", "breakWhenProxyDisabled", "breakWhenProxyDisabledScopedDescribe"].map(key => [key, () => key]));
-    const vm = new Vue({ data: () => ({ settings: { connMode: false, connProxyDisconnect: true } }),
-        components: { SwitchView: { props: ["on"], model: { prop: "on", event: "change" }, render: h => h("div") }, Info: { render: h => h("div") } },
-        render(h) { return h("div", renderConnectionDisconnectSettings(this, h, labels)); }
+    const labels = Object.fromEntries(
+        [
+            "breakWhenModeChange",
+            "breakWhenModeChangeDescribe",
+            "breakWhenProxyDisabled",
+            "breakWhenProxyDisabledScopedDescribe"
+        ].map((key) => [key, () => key])
+    );
+    const SwitchView = require("../../main/src/renderer/features/renderer-ui/components/toggle").createToggle();
+    const info = {
+        render() {
+            return Vue.h("span", this.$slots.default?.());
+        }
+    };
+    const wrapper = mountView({
+        data: () => ({ settings: { connMode: false, connProxyDisconnect: true } }),
+        render() {
+            return Vue.h(
+                "div",
+                renderConnectionDisconnectSettings({
+                    labels,
+                    Info: info,
+                    renderSwitch: (key) =>
+                        Vue.h(SwitchView, {
+                            on: this.settings[key],
+                            onChange: (value) => {
+                                this.settings[key] = value;
+                            }
+                        })
+                })
+            );
+        }
     });
-    const rows = vm._render().children;
-    assert.equal(rows.length, 2);
-    assert.equal(rows[1].children[1].componentOptions.propsData.on, true);
-    rows[1].children[1].componentOptions.listeners.change(false);
+    const vm = wrapper.vm,
+        switches = wrapper.findAllComponents(SwitchView);
+    assert.equal(switches.length, 2);
+    assert.equal(switches[1].props("on"), true);
+    switches[1].element.click();
     assert.equal(vm.settings.connProxyDisconnect, false);
     assert.equal(vm.settings.connMode, false);
-    vm.$destroy();
 });

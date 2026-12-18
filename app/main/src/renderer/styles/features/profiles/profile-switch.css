@@ -1,0 +1,14 @@
+/* profiles/server-page: ServerPage profile-switch opacity transition and delayed busy lock */
+
+.list-item[data-v-820f0efe] {
+  transition: opacity .2s ease;
+}
+
+.cfw-profile-switch-blocked {
+  cursor: wait !important;
+}
+
+.cfw-profile-switch-blocked:not(.item-cur) {
+  opacity: .55;
+  transition-delay: .5s;
+}

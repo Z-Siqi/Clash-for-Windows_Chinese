@@ -1,0 +1,90 @@
+<div class="item">
+    <div class="relative flex items-center">
+        <div>{{ labels.coreSecret() }}</div>
+
+        <Info>
+            {{ labels.coreSecretDscribeFirst() }}
+            <span class="quote">secret</span>
+            {{ labels.coreSecretDscribeSecond() }} {{ labels.coreSecretDscribeThird() }}
+            <br />
+            <br />
+            {{ labels.coreSecretDscribeFourth() }}
+            <span class="quote">Home Directory/config.yaml</span>
+            .
+
+            <br />
+            <br />
+            {{ labels.coreSecretDscribeFifth() }}
+            <ul>
+                <li><a :href="CLASH_CONFIG_REFERENCE_URL">{{ labels.profiles() }}</a></li>
+            </ul></Info
+        >
+
+        <Hint class="gird ml-1 items-center" position="right" :hint="labels.recommendGenerateSecret()"
+            ><template v-if="(viewModel.secret === '')"
+                ><span class="icon h-fit text-base text-[#FFAD00]">warning</span></template
+            ></Hint
+        >
+    </div>
+    <MoreHint
+        v-bind="actionControl((viewModel.secret === '') ? labels.generate() : labels.update(), viewModel.handleGenerateUUIDSecret, true)"
+    />
+</div>
+
+<div class="item">
+    <div class="relative flex items-center">
+        <div>{{ labels.allowUnsafeURLs() }}</div>
+        <Info>
+            {{ labels.allowUnsafeURLsDescribeFirst() }}
+            <br />
+            <br />
+
+            <strong>{{ labels.allowUnsafeURLsDescribeSecond() }}</strong>
+            {{ labels.allowUnsafeURLsDescribeThird() }}
+        </Info>
+    </div>
+    <MoreHint v-bind="actionControl(labels.edit(), viewModel.handleEditUnsafeURLs, false)" />
+</div>
+
+<div class="item">
+    <div>{{ labels.disableLoadingAdsLink() }}</div>
+    <SwitchView v-bind="switchControl('disableLoadingAdsLink')" />
+</div>
+<div class="item">
+    <div class="relative flex items-center">
+        <div>{{ labels.trustedCertificateOrigins() }}</div>
+        <Info>{{ labels.trustedCertificateOriginsDescribe() }}</Info>
+    </div>
+    <MoreHint v-bind="actionControl(labels.edit(), viewModel.handleEditUnsafeOrigins, false)" />
+</div>
+<div class="item">
+    <div class="relative flex items-center">
+        <div>{{ labels.profileDownloadExceptions() }}</div>
+        <Info>{{ labels.profileDownloadExceptionsDescribe() }}</Info>
+    </div>
+    <MoreHint v-bind="actionControl(labels.edit(), viewModel.handleEditDownloadExceptions, false)" />
+</div>
+<div class="item">
+    <div class="relative flex items-center">
+        <div>{{ labels.allowRemoteProfileParsers() }}</div>
+        <Info>{{ labels.allowRemoteProfileParsersDescribe() }}</Info>
+    </div>
+    <SwitchView
+        v-bind="settingControl('allowRemoteProfileParsers', {
+                on: viewModel.settings.allowRemoteProfileParsers === true,
+                onChange: viewModel.handleRemoteProfileParsersChange
+            })"
+    />
+</div>
+<div class="item">
+    <div class="relative flex items-center">
+        <div>{{ labels.allowHttpExternalLinks() }}</div>
+        <Info>{{ labels.allowHttpExternalLinksDescribe() }}</Info>
+    </div>
+    <SwitchView
+        v-bind="settingControl('allowHttpExternalLinks', {
+                on: viewModel.settings.allowHttpExternalLinks === true,
+                onChange: viewModel.handleHttpExternalLinksChange
+            })"
+    />
+</div>

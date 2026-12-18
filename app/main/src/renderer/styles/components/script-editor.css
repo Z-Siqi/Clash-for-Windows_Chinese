@@ -1,0 +1,119 @@
+/* renderer-ui/script-editor: ScriptEditor ($script) Monaco script modal, metadata bar, and action buttons */
+
+.main-script-view[data-v-05227e49] {
+  width: 100%;
+  height: calc(100% - 25px);
+  position: fixed;
+  top: 25px;
+  left: 0px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  z-index: 100;
+}
+
+.main-script-view .card[data-v-05227e49] {
+  width: calc(100% - 200px);
+  height: calc(100% - 100px);
+  border-radius: 5px;
+  position: absolute;
+  top: 50px;
+  left: 100px;
+  overflow: hidden;
+  box-shadow: 0px 0px 10px rgba(0,0,0,.5);
+}
+
+.main-script-view .card .metadata[data-v-05227e49] {
+  width: 100%;
+  flex-grow: 0;
+}
+
+.main-script-view .card .metadata div[data-v-05227e49] {
+  display: flex;
+  align-items: center;
+}
+
+.main-script-view .card .metadata div span[data-v-05227e49] {
+  margin-right: 10px;
+}
+
+.main-script-view .card .metadata div input[data-v-05227e49] {
+  flex-grow: 1;
+  outline: none;
+  padding: 2px 8px;
+}
+
+.main-script-view .card .editor-code[data-v-05227e49] {
+  width: 100%;
+  flex-grow: 1;
+}
+
+.main-script-view .card .error[data-v-05227e49] {
+  position: absolute;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  box-shadow: 0px 0px 10px rgba(0,0,0,.3);
+  padding: 10px 12px;
+  border-radius: 10px;
+  background-color: #3d3d3d;
+  display: flex;
+  align-items: center;
+}
+
+.main-script-view .card .error div[data-v-05227e49]:first-child {
+  color: #ff5252;
+  font-weight: normal;
+  font-size: 14px;
+  flex-shrink: 1;
+  white-space: pre-wrap;
+}
+
+.main-script-view .card .error div[data-v-05227e49]:last-child {
+  height: 26px;
+  width: 26px;
+  padding: 3px;
+  flex-shrink: 0;
+}
+
+.main-script-view .card .error div[data-v-05227e49]:last-child:hover {
+  background-color: rgba(160,160,160,.534);
+  border-radius: 3px;
+}
+
+.main-script-view .card .btns[data-v-05227e49] {
+  position: absolute;
+  bottom: 0px;
+  right: 0px;
+  display: flex;
+  z-index: 100;
+  color: #fff;
+  margin-right: 35px;
+  margin-bottom: 10px;
+  font-size: 14px;
+}
+
+.main-script-view .card .btns div[data-v-05227e49] {
+  margin-left: 10px;
+  width: 30px;
+  height: 30px;
+  text-align: center;
+  border-radius: 3px;
+  box-shadow: 0px 0px 10px rgba(0,0,0,.2);
+}
+
+.main-script-view .card .btns div svg[data-v-05227e49] {
+  width: 24px;
+  height: 24px;
+  margin: 3px;
+  fill: #fff;
+}
+
+.main-script-view .card .btns .abort-btn[data-v-05227e49] {
+  margin-bottom: 10px;
+  background-color: #ea4079;
+}
+
+.main-script-view .card .btns .save-btn[data-v-05227e49] {
+  background-color: #41b883;
+}

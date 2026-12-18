@@ -1,0 +1,93 @@
+/* router/router-page: RouterPage DHCP controls, client list, and inline client-name editor */
+
+.main-router-view[data-v-74ff0369] {
+  height: 100%;
+  width: 100%;
+  position: relative;
+}
+
+.main-router-view .header[data-v-74ff0369] {
+  height: 80px;
+  border-bottom: 1px solid var(--bc);
+  font-size: 20px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0 20px;
+}
+
+.main-router-view .header .btn[data-v-74ff0369] {
+  font-size: 16px;
+  padding: 5px 15px;
+  margin-right: 10px;
+  text-align: center;
+  font-weight: normal;
+  cursor: pointer;
+  border-radius: 3px;
+  color: #fff;
+}
+
+.main-router-view .header .btn-start[data-v-74ff0369] {
+  background-color: #535353;
+}
+
+.main-router-view .header .btn-stop[data-v-74ff0369] {
+  background-color: #41b883;
+}
+
+.main-router-view .list[data-v-74ff0369] {
+  font-size: 16px;
+  padding: 20px 20px 20px 30px;
+  height: calc(100% - 80px);
+  overflow-y: auto;
+}
+
+.main-router-view .list[data-v-74ff0369]::-webkit-scrollbar {
+  width: 16px;
+}
+
+.main-router-view .list[data-v-74ff0369]::-webkit-scrollbar-thumb {
+  background-color: var(--scroll-bar-bgc);
+  border-radius: 100px;
+  border: 3px solid var(--bgc);
+}
+
+.main-router-view .list[data-v-74ff0369]::-webkit-scrollbar-corner {
+  background-color: var(--bgc);
+}
+
+.main-router-view .list .item[data-v-74ff0369] {
+  margin: 10px 0px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.main-router-view .list .item .left .name Input[data-v-74ff0369] {
+  font-size: 16px;
+  border: none;
+  outline: none;
+  background-color: rgba(255,255,255,0);
+  color: var(--fgc);
+}
+
+.main-router-view .list .item .left .ip[data-v-74ff0369] {
+  font-size: 12px;
+  color: var(--proxy-item-hint-c);
+}
+
+.main-router-view .list .item .right[data-v-74ff0369] {
+  font-size: 14px;
+  display: flex;
+  align-items: center;
+}
+
+.main-router-view .list .item .right .btn[data-v-74ff0369] {
+  padding: 5px 10px;
+  text-align: center;
+  font-weight: normal;
+  cursor: pointer;
+  border-radius: 3px;
+  background-color: rgba(216,216,216,.452);
+  margin-left: 10px;
+}

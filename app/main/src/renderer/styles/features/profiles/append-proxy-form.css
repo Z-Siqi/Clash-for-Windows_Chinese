@@ -1,0 +1,92 @@
+/* profiles/append-proxy-view: Append-proxy form inputs, cipher/type grids, and dialog buttons */
+
+input[data-v-f638b328] {
+  margin: 5px 0;
+  font-size: 1.1em;
+  padding: 0 5px;
+}
+
+input[type='radio'][data-v-f638b328] {
+  height: 20px;
+  width: 20px;
+  vertical-align: middle;
+  margin-right: 5px;
+}
+
+input[type='checkbox'][data-v-f638b328] {
+  width: 20px;
+  height: 20px;
+  vertical-align: middle;
+  margin-right: 5px;
+}
+
+label[data-v-f638b328] {
+  font-size: 1.1em;
+  vertical-align: middle;
+}
+
+input[data-v-f638b328]:focus {
+  outline: none;
+}
+
+.input-view[data-v-f638b328] {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.cipher-list[data-v-f638b328] {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.ss-list[data-v-f638b328] {
+  display: flex;
+  flex-direction: column;
+}
+
+.vmess-list[data-v-f638b328] {
+  display: flex;
+  flex-direction: column;
+}
+
+.proxy-type-list[data-v-f638b328] {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.group-type-list[data-v-f638b328] {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.group-type-list > div[data-v-f638b328] {
+  margin-right: 30px;
+}
+
+.proxy-type-list > div[data-v-f638b328] {
+  margin-right: 30px;
+}
+
+.btns[data-v-f638b328] {
+  margin-top: 20px;
+  display: flex;
+  justify-content: space-around;
+}
+
+.btn[data-v-f638b328] {
+  padding: 5px 10px;
+  font-size: 1.1em;
+  text-align: center;
+  width: 100px;
+  border-radius: 4px;
+}
+
+.cancel[data-v-f638b328] {
+  background-color: #c0c0c0c0;
+}
+
+.confirm[data-v-f638b328] {
+  background-color: #375df3;
+  color: #fff;
+}

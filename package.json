@@ -3,6 +3,8 @@
   "private": true,
   "scripts": {
     "mihomo:prepare": "node scripts/build/mihomo.js prepare",
+    "runtime:prepare": "node scripts/build/runtime-dependencies.js",
+    "runtime:update": "node scripts/build/update-runtime-dependencies.js",
     "mihomo:update": "node scripts/build/mihomo.js update",
     "build:release": "node CFW/BuildRelease/build-release.js",
     "release:sync": "node scripts/build/sync-release.js",
@@ -20,9 +22,9 @@
     "package:mac-arm64": "node scripts/build/package-application.js mac-arm64",
     "package:dmg:mac-x64": "node scripts/build/package-dmg.js mac-x64",
     "package:dmg:mac-arm64": "node scripts/build/package-dmg.js mac-arm64",
-    "postinstall": "node scripts/build/build-monaco.js && node scripts/build/build-renderer.js",
+    "postinstall": "node scripts/build/runtime-dependencies.js && node scripts/build/build-monaco.js && node scripts/build/build-renderer.js",
     "pretest": "node scripts/build/build-monaco.js && node scripts/build/build-renderer.js",
-    "test": "node scripts/run-test-group.js all",
+    "test": "npm run quality && node scripts/run-test-group.js all",
     "pretest:unit": "node scripts/build/build-monaco.js && node scripts/build/build-renderer.js",
     "test:unit": "node scripts/run-test-group.js unit",
     "pretest:integration": "node scripts/build/build-monaco.js && node scripts/build/build-renderer.js",
@@ -30,20 +32,60 @@
     "pretest:architecture": "node scripts/build/build-monaco.js && node scripts/build/build-renderer.js",
     "test:architecture": "node scripts/run-test-group.js architecture",
     "pretest:application": "node scripts/build/build-monaco.js && node scripts/build/build-renderer.js",
-    "test:application": "node scripts/run-test-group.js application"
+    "test:application": "node scripts/run-test-group.js application",
+    "dev:smoke": "node scripts/run-electron-development.js",
+    "lint": "biome lint app/main/src scripts app/test",
+    "format:check": "node scripts/check-quality.js format",
+    "typecheck": "node scripts/check-quality.js types && tsc -p jsconfig.json",
+    "quality": "npm run lint && npm run format:check && npm run typecheck"
   },
   "engines": {
     "node": ">=18"
   },
   "devDependencies": {
-    "@electron/asar": "4.3.0",
+    "@babel/parser": "7.29.15",
+    "@biomejs/biome": "2.6.10",
+    "@electron/asar": "4.3.4",
     "@electron/packager": "20.3.0",
+    "@types/content-disposition": "0.5.9",
+    "@types/koa": "2.15.4",
+    "@types/lodash": "4.17.28",
+    "@types/mousetrap": "1.6.15",
+    "@types/node": "18.19.130",
+    "@types/qrcode": "1.5.6",
+    "@types/tar-stream": "3.1.5",
+    "@types/ws": "8.18.2",
+    "@vue/compiler-dom": "3.5.46",
+    "@vue/test-utils": "2.4.6",
+    "electron": "44.13.2",
     "esbuild": "0.28.2",
     "https-proxy-agent": "7.0.6",
+    "jsdom": "26.1.0",
     "monaco-editor": "0.57.0",
+    "prettier": "3.10.2",
+    "source-map-js": "1.3.0",
+    "typescript": "5.9.3",
+    "vue": "3.5.46",
+    "vue-router": "4.6.5",
+    "vuedraggable": "4.1.0",
+    "vuex": "4.1.0",
     "yauzl": "3.4.0"
   },
   "overrides": {
-    "dompurify": "3.4.17"
+    "cross-spawn": "7.1.1",
+    "dompurify": "3.5.0",
+    "@electron/asar": {
+      "glob": "14.0.6",
+      "minimatch": "11.0.12"
+    },
+    "@electron/get": {
+      "undici": "7.30.1"
+    },
+    "js-beautify": {
+      "glob": "14.0.6",
+      "editorconfig": {
+        "minimatch": "11.0.12"
+      }
+    }
   }
 }

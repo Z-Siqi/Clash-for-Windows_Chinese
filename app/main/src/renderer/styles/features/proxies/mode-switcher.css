@@ -1,0 +1,79 @@
+/* proxies/proxy-mode-switcher: ProxyModeSwitcher top bar, mode buttons, and Mihomo compact three-button layout */
+
+.selected[data-v-357c3e79] {
+  color: var(--mode-switcher-selected-fgc);
+  background-color: var(--mode-switcher-selected-bgc);
+}
+
+.normal[data-v-357c3e79] {
+  color: var(--mode-switcher-normal-fgc);
+  background-color: var(--mode-switcher-normal-bgc);
+}
+
+.main[data-v-357c3e79] {
+  border-bottom: 1px solid var(--bc);
+}
+
+#main-mode-switcher[data-v-357c3e79] {
+  width: calc(100vw - 170px);
+  height: 80px;
+  position: fixed;
+}
+
+#main-mode-switcher .btns[data-v-357c3e79] {
+  height: 100%;
+  align-items: center;
+  margin: 0 auto;
+  display: flex;
+  max-width: 600px;
+  justify-content: space-between;
+}
+
+#main-mode-switcher .btns.compact[data-v-357c3e79] {
+  box-sizing: border-box;
+  width: calc(100% - 48px);
+  max-width: 480px;
+  height: 44px;
+  margin: 18px auto;
+  padding: 3px;
+  gap: 3px;
+  border-radius: 10px;
+  background-color: color-mix(in srgb, var(--mbgc) 55%, var(--bc));
+}
+
+#main-mode-switcher .btns .btn[data-v-357c3e79] {
+  margin: 0 0;
+  font-weight: 500;
+  font-size: 1.2em;
+  width: 120px;
+  height: 40px;
+  text-align: center;
+  line-height: 40px;
+  border-radius: 6px;
+  box-shadow: 1px 1px 5px 2px rgba(70,70,70,.1);
+  cursor: pointer;
+}
+
+#main-mode-switcher .btns.compact .btn[data-v-357c3e79] {
+  flex: 1 1 0;
+  height: 100%;
+  line-height: normal;
+  border-radius: 7px;
+  box-shadow: none;
+  font-weight: 600;
+}
+
+#main-mode-switcher .btns.compact .btn.normal[data-v-357c3e79] {
+  background-color: transparent;
+  color: color-mix(in srgb, var(--fgc) 85%, var(--mbgc));
+}
+
+/* Keep white labels legible over the dark theme's bright blue accent. */
+.theme-dark #main-mode-switcher .btns.compact .btn.selected[data-v-357c3e79] {
+  background-color: color-mix(in srgb, var(--mode-switcher-selected-bgc) 78%, black);
+}
+
+#main-mode-switcher .btns.compact .btn.normal:not([aria-disabled="true"]):hover[data-v-357c3e79] {
+  color: var(--fgc);
+  background-color: color-mix(in srgb, var(--fgc) 7%, transparent);
+}

@@ -1,0 +1,144 @@
+/* clash-core/tun-settings-view: TunSettingsView split-pane dialog, YAML preview, and action buttons */
+
+.main-tun-settings-view[data-v-b6dface2] {
+  width: calc(100% - 170px);
+  height: calc(100% - 25px);
+  position: absolute;
+  top: 25px;
+  left: 170px;
+  color: #000;
+}
+
+.main-tun-settings-view .content[data-v-b6dface2] {
+  border-radius: 3px;
+  width: 600px;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translateX(-50%) translateY(-50%);
+  padding: 10px 20px;
+  font-size: 14px;
+  font-weight: bold;
+}
+
+.main-tun-settings-view .content .title[data-v-b6dface2] {
+  font-size: 16px;
+  margin-bottom: 5px;
+}
+
+.main-tun-settings-view .content .pannel[data-v-b6dface2] {
+  display: flex;
+  height: 100%;
+}
+
+.main-tun-settings-view .content .pannel .left[data-v-b6dface2] {
+  width: 300px;
+  border-radius: 5px;
+  padding: 5px 10px;
+  max-height: 430px;
+  overflow: auto;
+  overflow-y: auto;
+}
+
+.main-tun-settings-view .content .pannel .left[data-v-b6dface2]::-webkit-scrollbar {
+  width: 16px;
+}
+
+.main-tun-settings-view .content .pannel .left[data-v-b6dface2]::-webkit-scrollbar-thumb {
+  background-color: var(--scroll-bar-bgc);
+  border-radius: 100px;
+  border: 3px solid var(--bgc);
+}
+
+.main-tun-settings-view .content .pannel .left[data-v-b6dface2]::-webkit-scrollbar-corner {
+  background-color: var(--bgc);
+}
+
+.main-tun-settings-view .content .pannel .left>div[data-v-b6dface2] {
+  margin-bottom: 5px;
+}
+
+.main-tun-settings-view .content .pannel .left .flex[data-v-b6dface2] {
+  height: 30px;
+  align-items: center;
+  justify-content: space-between;
+  display: flex;
+}
+
+.main-tun-settings-view .content .pannel .left .flex input[data-v-b6dface2] {
+  width: 120px;
+  text-align: center;
+  outline: none;
+  border-radius: 3px;
+  height: 25px;
+}
+
+.main-tun-settings-view .content .pannel .right[data-v-b6dface2] {
+  width: 300px;
+  margin-left: 10px;
+  border-radius: 4px;
+  max-height: 430px;
+  overflow: auto;
+  overflow-y: auto;
+}
+
+.main-tun-settings-view .content .pannel .right[data-v-b6dface2]::-webkit-scrollbar {
+  width: 16px;
+}
+
+.main-tun-settings-view .content .pannel .right[data-v-b6dface2]::-webkit-scrollbar-thumb {
+  background-color: var(--scroll-bar-bgc);
+  border-radius: 100px;
+  border: 3px solid var(--bgc);
+}
+
+.main-tun-settings-view .content .pannel .right[data-v-b6dface2]::-webkit-scrollbar-corner {
+  background-color: var(--bgc);
+}
+
+.main-tun-settings-view .content .pannel .right *[data-v-b6dface2] {
+  user-select: text;
+}
+
+.main-tun-settings-view .content .pannel .right[data-v-b6dface2] * {
+  user-select: text;
+}
+
+.main-tun-settings-view .content .pannel .right pre[data-v-b6dface2] {
+  width: 100%;
+  height: 100%;
+  padding: 5px;
+  font-weight: normal;
+  font-family: Consolas,Monaco,Lucida Console,Liberation Mono,DejaVu Sans Mono,Bitstream Vera Sans Mono,Courier New,monospace;
+}
+
+.main-tun-settings-view .content .btns[data-v-b6dface2] {
+  display: flex;
+  gap: 4px;
+}
+
+.main-tun-settings-view .content .btns div[data-v-b6dface2]:nth-child(1) {
+  background-color: rgba(0,0,0,0);
+  color: #d44545;
+  border: 1px solid #d44545;
+  flex-grow: 1;
+}
+
+.main-tun-settings-view .content .btns div[data-v-b6dface2]:nth-child(2) {
+  background-color: rgba(0,0,0,0);
+  color: var(--fgc);
+  opacity: .7;
+  border: 1px solid var(--fgc);
+  flex-grow: 1;
+}
+
+.main-tun-settings-view .content .btns .btn[data-v-b6dface2] {
+  flex-grow: 3;
+  background-color: #41b883;
+  color: #fff;
+  height: 30px;
+  margin-top: 10px;
+  line-height: 30px;
+  text-align: center;
+  border-radius: 3px;
+}

@@ -1,18 +1,20 @@
 # Build release packages
 
-From the repository root:
+Use Node.js 22.12 or newer for packaging. Run these commands from the repository root.
 
 ```sh
+npm ci
 npm run build:release
-# Equivalent:
-node CFW/BuildRelease/build-release.js
 ```
 
-On Windows, `build-release.cmd` is also available. Install the repository's
-dependencies first with the existing project setup procedure. Node 18+,
-Inno Setup 6.3+ on Windows, and a `7z` CLI (7-Zip or NanaZip) for Windows/macOS
-portable archives are required. Set `ISCC_PATH` or `CFW_7ZIP` for nonstandard
-tool locations. No installer is executed by this build script.
+For an unpacked application to test locally, run a platform package command
+such as `npm run package:win-x64`. The release command also creates installers
+and portable archives. Both commands use the same platform packager.
+On Windows, `build-release.cmd` invokes the release command's Node entry point.
+
+Install Inno Setup 6.3 or newer for Windows installers and a `7z` CLI
+(7-Zip or NanaZip) for Windows or macOS portable archives. Set `ISCC_PATH`
+or `CFW_7ZIP` for nonstandard tool locations.
 On macOS use the current official 7-Zip CLI (`CFW_7ZIP=7zz` if applicable)
 to preserve framework symlinks in portable archives.
 
@@ -71,7 +73,7 @@ Build/
 ```
 
 The application version, display revision, Electron version and asset naming
-are controlled by `app/main/dist/electron/core/release/release-config.json`
+are controlled by `app/main/src/shared/core/release/release-config.json`
 and its shared release functions. Windows installer names have a distinct
 `.arm64.exe` suffix; the Inno script limits each installer to the matching OS
 architecture. Portable archives retain their package directory at the root.

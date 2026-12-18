@@ -1,0 +1,36 @@
+{
+	"$schema": "https://biomejs.dev/schemas/2.6.10/schema.json",
+	"files": {
+		"includes": [
+			"app/main/src/**/*.js",
+			"app/test/**/*.js",
+			"scripts/**/*.js",
+			"!scripts/refactor/**"
+		]
+	},
+	"linter": {
+		"rules": {
+			"preset": "none",
+			"suspicious": {
+				"noVar": "error",
+				"noEmptyBlockStatements": "error",
+				"noDuplicateObjectKeys": "error",
+				"noDuplicateParameters": "error",
+				"noDuplicateCase": "error"
+			},
+			"style": {
+				"useConst": "error"
+			},
+			"correctness": {
+				"useValidTypeof": "error",
+				"noUnreachable": "error"
+			}
+		}
+	},
+    "overrides": [
+        {
+            "includes": ["app/test/**/*.js"],
+            "linter": { "rules": { "suspicious": { "noEmptyBlockStatements": "off" } } }
+        }
+    ]
+}

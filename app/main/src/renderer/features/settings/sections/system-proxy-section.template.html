@@ -1,0 +1,112 @@
+<template v-if="viewModel.isWindows"
+    ><div class="item">
+        <div class="flex items-center">
+            <div>{{ labels.type() }}</div>
+            <Info
+                >{{ labels.typeDescribe() }}
+                <br />
+                <br />
+                {{ labels.forDetails() }}
+                <br />
+
+                <ul>
+                    <li><a :href="WINDOWS_PROXY_SUPPORT_URL">{{ labels.useProxyServerWindows() }}</a></li>
+                </ul></Info
+            >
+        </div>
+        <SelectView v-bind="selectControl('systemProxyTypeIndex', ['HTTP', 'PAC'])" /></div
+></template>
+<template v-if="isWindowsPac"
+    ><div class="item">
+        <div class="flex items-center">
+            <div>{{ labels.contentPAC() }}</div>
+            <Info
+                ><a :href="MDN_PAC_DOCS_URL">Learn PAC</a>
+
+                <br />
+                <br />
+
+                <span class="quote">%mixed-port%</span>
+                is the placeholder of the
+
+                <strong>{{ labels.port() }}</strong>
+                in
+                <strong>{{ labels.general() }}</strong></Info
+            >
+        </div>
+        <MoreHint v-bind="actionControl(labels.edit(), viewModel.handleEditPACContent, true)" /></div
+></template>
+<template v-if="isWindowsPac"
+    ><div class="item">
+        <div class="flex items-center">
+            <div>{{ labels.pacServerPort() }}</div>
+            <Info>{{ labels.pacPortRestart() }}</Info>
+        </div>
+
+        <div class="item">
+            <SimpleInput v-bind="inputControl('innerServerPort', innerServerPortOptions)" />
+            <template v-if="viewModel.pacRuntimePort &gt; 0"
+                ><span role="status">{{ labels.pacCurrentPort({ port: viewModel.pacRuntimePort }) }}</span></template
+            >
+        </div>
+    </div></template
+>
+<template v-if="!isPacMode || viewModel.isMacOS"
+    ><div class="item">
+        <div class="flex items-center">
+            <div>{{ labels.bypassDomain() }}</div>
+            <Info
+                >{{ labels.bypassDomainDescribeStart() }}
+                <br />
+                <br />
+                {{ labels.bypassDomainDescribeEnd() }}
+                <br />
+                <br />
+                {{ labels.forDetails() }}
+                <br />
+
+                <ul>
+                    <li><a :href="BYPASS_DOCS_URL">{{ labels.onlineDocs() }}</a></li>
+                    <li><a :href="WINDOWS_PROXY_SUPPORT_URL">{{ labels.useProxyServerWindows() }} </a></li>
+                    <li><a :href="MAC_PROXY_SUPPORT_URL">{{ labels.enterProxyServerSettingsMac() }}</a></li>
+                    <li><a :href="CHROMIUM_PROXY_SOURCE_URL">Chromium </a></li>
+                </ul></Info
+            >
+        </div>
+        <MoreHint v-bind="actionControl(labels.edit(), viewModel.handleEditBypass, true)" /></div
+></template>
+<template v-if="viewModel.isWindows &amp;&amp; !isPacMode"
+    ><div class="item">
+        <div class="flex items-center">
+            <div>{{ labels.specifyProtocol() }}</div>
+            <Info
+                >{{ labels.specifyProtocolDescribeStart() }}
+                <br />
+                <br />
+                {{ labels.specifyProtocolDescribeEnd() }}
+                <br />
+                <br />
+                {{ labels.forDetails() }}
+                <br />
+
+                <ul>
+                    <li><a :href="CPYTHON_PROTOCOL_PR_URL">python/cpython#26307</a></li>
+                </ul></Info
+            >
+        </div>
+        <SwitchView v-bind="switchControl('specifyHttpProxyProtocol')" /></div
+></template>
+<div class="item">
+    <div class="flex items-center">
+        <div>{{ labels.staticHost() }}</div>
+        <Info>{{ labels.staticHostDescribe() }}</Info>
+    </div>
+
+    <div class="item">
+        <SimpleInput
+            v-bind="inputControl('staticSystemProxyHost', {
+                    placeholder: '127.0.0.1'
+                })"
+        />
+    </div>
+</div>

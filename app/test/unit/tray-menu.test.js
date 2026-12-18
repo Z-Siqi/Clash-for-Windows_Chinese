@@ -1,21 +1,12 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
 const path = require("node:path");
 
 const root = path.resolve(__dirname, "../../..");
-const mainPath = path.join(root, "app/main/dist/electron/main.js");
-const {
-    buildStaticTrayMenu
-} = require(path.join(root, "app/main/dist/electron/features/tray/build-static-tray-menu"));
-const {
-    createContextMenuBuilder
-} = require(path.join(root, "app/main/dist/electron/features/tray/build-context-menu"));
-const { createClashApi } = require(path.join(
-    root,
-    "app/main/dist/electron/core/network/clash-api"
-));
+const { buildStaticTrayMenu } = require(path.join(root, "app/main/src/main/features/tray/build-static-tray-menu"));
+const { createContextMenuBuilder } = require(path.join(root, "app/main/src/main/features/tray/build-context-menu"));
+const { createClashApi } = require(path.join(root, "app/main/src/shared/core/network/clash-api"));
 
 const calls = [];
 const Menu = {
@@ -71,7 +62,7 @@ assert.equal(chinese.getMenuItemById("mode-rule").enabled, false);
 english.template[0].click();
 english.getMenuItemById("tun").click({ checked: true });
 english.getMenuItemById("mode-global").click();
-const more = english.template.find(item => item.label === "More").submenu;
+const more = english.template.find((item) => item.label === "More").submenu;
 for (const item of more) item.click();
 english.template.at(-1).click();
 assert.deepEqual(calls, [
@@ -84,14 +75,6 @@ assert.deepEqual(calls, [
     ["force-quit"],
     ["quit"]
 ]);
-
-const mainSource = fs.readFileSync(mainPath, "utf8");
-assert.match(mainSource, /require\("\.\/features\/tray\/build-static-tray-menu"\)/);
-assert.match(mainSource, /buildStaticTrayMenu\(\{/);
-assert.doesNotMatch(mainSource, /var O_CN = host\.Menu\.buildFromTemplate/);
-assert.doesNotMatch(mainSource, /var O_EN = host\.Menu\.buildFromTemplate/);
-assert.match(mainSource, /createContextMenuBuilder\(\{/);
-assert.doesNotMatch(mainSource, /p\(\)\.mark\(function e\$\$13/);
 
 async function checkDynamicMenu() {
     const requests = [];
@@ -109,10 +92,16 @@ async function checkDynamicMenu() {
                 });
             }
             return Promise.resolve({
-                data: { providers: { demo: { proxies: [
-                    { name: "Fast", alive: true },
-                    { name: "Slow", alive: false }
-                ] } } }
+                data: {
+                    providers: {
+                        demo: {
+                            proxies: [
+                                { name: "Fast", alive: true },
+                                { name: "Slow", alive: false }
+                            ]
+                        }
+                    }
+                }
             });
         },
         put(url, body) {
@@ -140,39 +129,37 @@ async function checkDynamicMenu() {
         clashApi: createClashApi({ getClient: () => client }),
         nativeImage: {
             createFromPath(iconPath) {
-                return { resize: size => ({ iconPath, size }) };
+                return { resize: (size) => ({ iconPath, size }) };
             }
         },
         path,
         staticRoot: "C:\\static",
-        localize: english => english,
+        localize: (english) => english,
         actions: {
             ...actions,
             sendRenderer: (...args) => dynamicCalls.push(args),
-            requestProxyOperation: (operation, target) => dynamicCalls.push([operation === "system" ? "system-proxy-changed" : `${operation}-changed`, target]),
+            requestProxyOperation: (operation, target) =>
+                dynamicCalls.push([operation === "system" ? "system-proxy-changed" : `${operation}-changed`, target]),
             runTrayScript: () => dynamicCalls.push(["run-tray-script"])
         }
     });
 
     const menu = await builder();
-    assert.equal(menu.find(item => item.id === "mode-script").visible, false);
+    assert.equal(menu.find((item) => item.id === "mode-script").visible, false);
     assert.deepEqual(requests.slice(0, 2), [
         ["get", "/proxies"],
         ["get", "/providers/proxies"]
     ]);
-    const groups = menu.find(item => item.label === "Proxy Groups").submenu;
+    const groups = menu.find((item) => item.label === "Proxy Groups").submenu;
     assert.equal(groups[0].label, "GLOBAL");
     assert.equal(groups[1].submenu[0].icon.size.width, 8);
     groups[1].submenu[1].click();
-    await new Promise(resolve => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
     assert.deepEqual(requests.at(-1), ["put", "/proxies/Auto", { name: "Slow" }]);
-    assert.deepEqual(dynamicCalls.slice(-2), [
-        ["persist-selected-proxy"],
-        ["break-connections", "Auto"]
-    ]);
+    assert.deepEqual(dynamicCalls.slice(-2), [["persist-selected-proxy"], ["break-connections", "Auto"]]);
 
-    menu.find(item => item.id === "system-proxy").click({ checked: false });
-    menu.find(item => item.id === "mode-global").click();
+    menu.find((item) => item.id === "system-proxy").click({ checked: false });
+    menu.find((item) => item.id === "mode-global").click();
     assert.deepEqual(dynamicCalls.slice(-2), [
         ["system-proxy-changed", false],
         ["mode-changed", "global"]
@@ -181,7 +168,7 @@ async function checkDynamicMenu() {
 
 checkDynamicMenu()
     .then(() => console.log("tray menu smoke: PASS"))
-    .catch(error => {
+    .catch((error) => {
         console.error(error);
         process.exitCode = 1;
     });

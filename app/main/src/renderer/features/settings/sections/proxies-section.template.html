@@ -1,0 +1,74 @@
+<div class="item">
+    <div class="flex items-center">
+        <div>{{ labels.proxyItemWidth() }}</div>
+        <Info>{{ labels.proxyItemWidthDescribe() }}</Info>
+    </div>
+    <SimpleInput
+        v-bind="inputControl('proxyItemWidth', {
+                placeholder: '290',
+                suffix: 'px'
+            })"
+    />
+</div>
+<div class="item">
+    <div class="flex items-center">
+        <div>{{ labels.miniListWidth() }}</div>
+        <Info>{{ labels.miniListWidthDescribe() }}</Info>
+    </div>
+    <SimpleInput
+        v-bind="inputControl('proxyMiniListWidth', {
+                placeholder: '100(0=' + labels.hide() + ')',
+                suffix: 'px'
+            })"
+    />
+</div>
+<div class="item">
+    <div>{{ labels.orderBy() }}</div>
+    <SelectView v-bind="selectControl('proxyOrder', labels.orderByOption())" />
+</div>
+<div class="item">
+    <div class="flex items-center">
+        <div>{{ labels.delayType() }}</div>
+        <Info
+            ><li><b>{{ labels.default() }}</b> - {{ labels.delayTypeDescribeStart() }}</li>
+
+            <li><b>{{ labels.meanDelay() }}</b> - {{ labels.delayTypeDescribeEnd() }}</li></Info
+        >
+    </div>
+    <SelectView v-bind="selectControl('proxyDelayType', [labels.default(), labels.meanDelay()])" />
+</div>
+<div class="item">
+    <div class="flex items-center">
+        <div>{{ labels.latencyTestURL() }}</div>
+        <Info>{{ labels.latencyTestURLDescribe() }} </Info>
+    </div>
+    <SimpleInput
+        v-bind="inputControl('latencyUrl', {
+                placeholder: 'https://www.gstatic.com/generate_204'
+            })"
+    />
+</div>
+<div class="item">
+    <div>{{ labels.latencyTestTimeout() }}</div>
+    <SimpleInput
+        v-bind="inputControl('latencyTimeout', {
+                type: 'number',
+                placeholder: '3000',
+                suffix: 'ms'
+            })"
+    />
+</div>
+<div class="item">
+    <div class="flex items-center">
+        <div>{{ labels.showFilter() }}</div>
+        <Info>{{ labels.showFilterDescribe() }} </Info>
+    </div>
+    <SwitchView v-bind="switchControl('showProxyFilter')" />
+</div>
+<div class="item">
+    <div class="flex items-center">
+        <div>{{ labels.hideUnselectableGroup() }}</div>
+        <Info>{{ labels.hideUnselectableGroupDescribe() }} </Info>
+    </div>
+    <SwitchView v-bind="switchControl('hideUnselectableGroup')" />
+</div>

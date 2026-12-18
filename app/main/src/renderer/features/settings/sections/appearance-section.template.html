@@ -1,0 +1,223 @@
+<template v-if="!(viewModel.settings.systemTheme)"
+    ><div class="item">
+        <div>{{ labels.theme() }}</div>
+        <SelectView v-bind="selectControl('theme', labels.themeOption())" /></div
+></template>
+<div class="item">
+    <div>{{ labels.followSystemTheme() }}</div>
+    <SwitchView v-bind="switchControl('systemTheme')" />
+</div>
+<div class="item">
+    <div>{{ labels.fontFamily() }}</div>
+    <SimpleInput
+        v-bind="inputControl('fontFamily', {
+                placeholder: viewModel.fontFamilyPlaceholder
+            })"
+    />
+</div>
+<div class="item">
+    <div class="flex items-center">
+        <div>{{ labels.titleBarText() }}</div>
+        <Info
+            ><div>{{ labels.titleBarTextDescribeFirst() }}</div>
+            <li><b>%mode%</b> - {{ labels.titleBarTextDescribeSecond() }}</li>
+            <li><b>%systemProxy%</b> - {{ labels.titleBarTextDescribeThird() }}</li>
+            <li><b>%tun%</b> - {{ labels.titleBarTextDescribeFourth() }}</li>
+            <li><b>%mixin%</b> - {{ labels.titleBarTextDescribeFifth() }}</li></Info
+        >
+    </div>
+    <SimpleInput
+        v-bind="inputControl('titleBarText', {
+                class: 'input',
+                placeholder: labels.titleBarTextDescribe()
+            })"
+    />
+</div>
+<div class="item">
+    <div>{{ labels.runTimeFormat() }}</div>
+    <SimpleInput
+        v-bind="inputControl('runTimeFormat', {
+                class: 'input',
+                placeholder: 'hh : mm : ss'
+            })"
+    />
+</div>
+<div class="item">
+    <div>{{ labels.useSystemEmoji() }}</div>
+    <SwitchView v-bind="switchControl('useSystemEmoji')" />
+</div>
+<template v-if="viewModel.isWindows"
+    ><div class="item">
+        <div class="flex items-center">
+            <div>{{ labels.useModeIcons() }}</div>
+            <Info>{{ labels.useModeIcons() }}</Info>
+        </div>
+        <SwitchView v-bind="switchControl('useModeIcons')" /></div
+></template>
+<template v-if="showCustomTrayIcons"
+    ><div class="item">
+        <div class="flex items-center">
+            <div>{{ labels.customizeTrayIcon() }}</div>
+            <Info>{{ labels.customizeTrayIconDescribe() }}</Info>
+        </div>
+
+        <div class="item">
+            <SimpleInput
+                v-bind="inputControl(('iconDefault'), {
+                class: 'short-input',
+                placeholder: 'ICO(.ico) ' + labels.assetpath()
+            })"
+            />
+
+            <MoreHint v-bind="actionControl(labels.select(), (viewModel.handleChooseDefaultIcon), false)" />
+        </div></div
+></template>
+<template v-if="showCustomTrayIcons"
+    ><div class="item">
+        <div class="flex items-center">
+            <div>{{ labels.customizeTrayIconInProxy() }}</div>
+            <Info>{{ labels.customizeTrayIconInProxyDescribe() }}</Info>
+        </div>
+
+        <div class="item">
+            <SimpleInput
+                v-bind="inputControl(('iconSystemProxy'), {
+                class: 'short-input',
+                placeholder: 'ICO(.ico) ' + labels.assetpath()
+            })"
+            />
+
+            <MoreHint v-bind="actionControl(labels.select(), (viewModel.handleChooseSystemProxytOnIcon), false)" />
+        </div></div
+></template>
+<div class="item">
+    <div class="flex items-center">
+        <div>{{ labels.hideTrayIcon() }}</div>
+        <Info>{{ labels.hideTrayIconDescribe() }}</Info>
+    </div>
+    <SwitchView v-bind="switchControl('hideTrayIcon')" />
+</div>
+<template v-if="!(viewModel.isLinux)"
+    ><div class="item">
+        <div class="flex items-center">
+            <div>{{ labels.trayProxyGroupsStyle() }}</div>
+            <Info
+                ><div>{{ labels.trayProxyGroupsStyleDescribeFirst() }}:</div>
+                <li><b>{{ labels.expand() }}</b> - {{ labels.trayProxyGroupsStyleDescribeSecond() }}</li>
+                <li><b>{{ labels.submenu() }}</b> - {{ labels.trayProxyGroupsStyleDescribeThird() }}</li>
+                <li><b>{{ labels.hidden() }}</b> - {{ labels.trayProxyGroupsStyleDescribeFourth() }}</li></Info
+            >
+        </div>
+        <SelectView
+            v-bind="selectControl('trayProxiesStyle', [labels.submenu(), labels.expand(), labels.hidden()])"
+        /></div
+></template>
+<template v-if="showTrayDelayIndicator"
+    ><div class="item">
+        <div class="flex items-center">
+            <div>{{ labels.showTrayProxyDelayIndicator() }}</div>
+            <Info
+                >{{ labels.showTrayProxyDelayIndicatorDescribe() }}
+                <br />
+
+                <br />
+                {{ labels.color() }}
+                <li>
+                    <div :class="`${('bg-green-400')} w-2 h-2 rounded-full inline-block`" />
+                    - {{ labels.available() }}
+                </li>
+
+                <li>
+                    <div :class="`${('bg-red-400')} w-2 h-2 rounded-full inline-block`" />
+                    - {{ labels.timeout() }}
+                </li>
+
+                <li>
+                    <div :class="`${('bg-gray-400')} w-2 h-2 rounded-full inline-block`" />
+                    - {{ labels.unknown() }}
+                </li></Info
+            >
+        </div>
+        <SwitchView v-bind="switchControl('showTrayProxyDelayIndicator')" /></div
+></template>
+<template v-if="!(viewModel.isLinux)"><Separator /></template>
+<template v-if="!(viewModel.isLinux)"
+    ><div class="item">
+        <div class="flex items-center">
+            <div>{{ labels.enhancedTray() }}</div>
+            <Info v-bind="{ rounded: true }"
+                >{{ labels.enhancedTrayDescribeFirst() }}
+                <br />
+                <br />
+                <b> </b>
+                {{ labels.enhancedTrayDescribeSecond() }}
+                <a :href="ENHANCED_TRAY_DOCS_URL">{{ labels.onlineDocs() }}</a></Info
+            >
+        </div>
+        <TrayOrder
+            v-bind="settingControl('trayOrders', {
+                    arr: model.value,
+                    onDrag: model.callback
+                })"
+        /></div
+></template>
+<template v-if="!(viewModel.isLinux)"
+    ><div class="item">
+        <div>{{ labels.text() }}</div>
+
+        <div class="item">
+            <SimpleInput
+                v-bind="inputControl('trayText', {
+                        placeholder: labels.textdisplayTray()
+                    })"
+            />
+        </div></div
+></template>
+<template v-if="!(viewModel.settings.trayText)"
+    ><div class="item">
+        <div>{{ labels.script() }}</div>
+
+        <div class="item">
+            <SimpleInput
+                v-bind="inputControl('trayScriptPath', {
+                        class: 'short-input',
+                        placeholder: labels.scriptToRun()
+                    })"
+            />
+
+            <MoreHint v-bind="actionControl(labels.select(), viewModel.handleSelectTrayScriptPath, false)" />
+        </div></div
+></template>
+<template v-if="!viewModel.settings.trayText &amp;&amp; viewModel.settings.trayScriptPath"
+    ><div class="item">
+        <div>{{ labels.scriptInterval() }}</div>
+
+        <div class="item">
+            <SimpleInput
+                v-bind="inputControl('trayScriptInterval', {
+                        class: 'shorter-input',
+                        placeholder: 'seconds',
+                        suffix: 's',
+                        type: 'number'
+                    })"
+            />
+
+            <MoreHint v-bind="actionControl('Manual Run', viewModel.handleTrayScriptManualRun, true)" />
+        </div></div
+></template>
+<template v-if="viewModel.isWindows"
+    ><div class="item">
+        <div>{{ labels.transparent() }}</div>
+
+        <div class="item">
+            <SimpleInput
+                v-bind="inputControl('trayColorForeground', {
+                        class: 'shorter-input',
+                        style: { 'margin-right': '10px' },
+                        placeholder: labels.foregroundColor()
+                    })"
+            />
+
+            <SwitchView v-bind="switchControl('trayColorTransparent')" />
+        </div></div
+></template>

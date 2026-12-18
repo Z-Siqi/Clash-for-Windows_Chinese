@@ -1,0 +1,69 @@
+/* clash-core/error-view: ErrorView startup failure panel, log output box, and recovery action bar */
+
+.error-hint[data-v-9ba71ad8] {
+  font-size: 14px;
+  cursor: pointer;
+  background-color: var(--bgc);
+  color: var(--fgc);
+  border: 1px solid var(--bc);
+  border-radius: 3px;
+  box-shadow: 0px 0px 2px 1px var(--shadow);
+  padding: 6px 15px;
+}
+
+#error-view-main[data-v-9ba71ad8] {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex-grow: 1;
+  padding-bottom: 60px;
+}
+
+#error-view-main .error-content[data-v-9ba71ad8] {
+  font-size: 15px;
+  border: 1px solid rgba(175,175,175,.178);
+  padding: 10px;
+  max-height: 100px;
+  overflow-y: auto;
+  margin-top: 10px;
+  margin-left: 40px;
+  margin-right: 40px;
+  color: #e74949;
+}
+
+#error-view-main .error-content[data-v-9ba71ad8]::-webkit-scrollbar {
+  width: 16px;
+}
+
+#error-view-main .error-content[data-v-9ba71ad8]::-webkit-scrollbar-thumb {
+  background-color: var(--scroll-bar-bgc);
+  border-radius: 100px;
+  border: 3px solid var(--bgc);
+}
+
+#error-view-main .error-content[data-v-9ba71ad8]::-webkit-scrollbar-corner {
+  background-color: var(--bgc);
+}
+
+.error-hints[data-v-9ba71ad8] {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.loading-hint[data-v-9ba71ad8] {
+  font-size: 22px;
+  margin-bottom: 40px;
+}
+
+.error-btns[data-v-9ba71ad8] {
+  display: flex;
+  margin-top: 30px;
+}
+
+.error-btns div[data-v-9ba71ad8] {
+  width: 150px;
+  text-align: center;
+  margin: 0 20px;
+}

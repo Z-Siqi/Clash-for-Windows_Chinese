@@ -1,0 +1,230 @@
+/* profiles/server-page: Profiles/Server URL input, action buttons, hints, and progress animations */
+
+input[data-v-820f0efe] {
+  cursor: text;
+  width: calc(100vw - 230px);
+  height: 45px;
+  font-size: 1em;
+  padding: 0 10px 0 10px;
+}
+
+input[data-v-820f0efe]:focus {
+  outline: none;
+}
+
+.remote-view[data-v-820f0efe] {
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+}
+
+.local-view[data-v-820f0efe] {
+  right: 0;
+  margin: 0 2vw 20px 1vw;
+}
+
+.list-view[data-v-820f0efe] > :last-child {
+  margin-bottom: 25px;
+}
+
+.item-local[data-v-820f0efe] {}
+
+.item-name-top[data-v-820f0efe] {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  cursor: pointer;
+  font-size: 15px;
+}
+
+.item-name-top > div[data-v-820f0efe] {
+  max-width: calc((80vw - 80px) / 2 - 65px);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.item-time[data-v-820f0efe] {
+  cursor: pointer;
+}
+
+.item-expired[data-v-820f0efe] {
+  color: rgb(250, 73, 73);
+}
+
+.item-parser[data-v-820f0efe] {
+  font-size: 0.8em;
+}
+
+.item-time-now[data-v-820f0efe] {
+  color: rgb(158, 255, 113);
+}
+
+.btns-container[data-v-820f0efe] {
+  display: flex;
+  align-items: center;
+  width: -moz-fit-content;
+  width: fit-content;
+  justify-content: space-between;
+}
+
+.update-all-btn[data-v-820f0efe] {}
+
+.confirm[data-v-820f0efe] {
+  height: 45px;
+  color: white;
+  cursor: pointer;
+  line-height: 45px;
+  text-align: center;
+  background-color: #7e7b7b;
+  border-radius: 3px;
+  padding-left: 10px;
+  padding-right: 10px;
+  font-size: 0.85em;
+  box-shadow: 0px 2px 20px 2px rgba(50, 50, 50, 0.1);
+  width: -moz-fit-content;
+  width: fit-content;
+  white-space: nowrap;
+}
+
+.confirm-left[data-v-820f0efe] {
+  padding: auto 30px;
+}
+
+.confirm-right[data-v-820f0efe] {
+  margin-left: 10px;
+}
+
+.confirm-copy[data-v-820f0efe] {
+  border-radius: 5px;
+}
+
+.btn-error[data-v-820f0efe] {
+  background-color: #ec2658;
+}
+
+.btn-success[data-v-820f0efe] {
+  background-color: #8ade4e;
+}
+
+.btn-loading[data-v-820f0efe] {
+  box-shadow: 2px 2px 5px 1px rgba(50, 50, 50, 0.1);
+}
+
+.hint-normal[data-v-820f0efe] {
+  text-align: center;
+  font-size: 1em;
+  font-weight: 500;
+}
+
+.hint-error[data-v-820f0efe] {
+  color: #ec2658;
+}
+
+.copy-icon[data-v-820f0efe] {
+  flex-shrink: 0;
+  height: 45px;
+  width: 45px;
+  padding: 10px;
+  cursor: pointer;
+}
+
+.clear-icon[data-v-820f0efe] {
+  height: 45px;
+  width: 45px;
+  padding: 13px;
+  position: absolute;
+  right: 5px;
+}
+
+.rotating[data-v-820f0efe] {
+  animation: downloading-820f0efe 1s infinite;
+  animation-timing-function: linear;
+}
+
+@keyframes downloading-820f0efe {
+  from {
+    transform: rotate(0deg);
+  }
+
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-cycle[data-v-820f0efe] {
+  animation: cycle-820f0efe 2s infinite;
+  animation-timing-function: ease-in-out;
+}
+
+@keyframes cycle-820f0efe {
+  0% {
+    top: 0px;
+  }
+
+  50% {
+    top: 40%;
+  }
+
+  100% {
+    top: 0px;
+  }
+}
+
+.expand-enter-active[data-v-820f0efe] {
+  animation: expand-820f0efe 0.5s;
+  animation-timing-function: ease-in-out;
+}
+
+@keyframes expand-820f0efe {
+  0% {
+    height: 20%;
+    top: 40%;
+  }
+
+  100% {
+    height: 100%;
+    top: 0;
+  }
+}
+
+/* Recovery is exceptional; healthy profiles keep their existing layout. */
+.cfw-profile-recovery[data-v-820f0efe] {
+  margin: 18px 20px;
+  padding: 16px 18px;
+  border: 1px solid #c99a30;
+  border-radius: 8px;
+  background: var(--bgc);
+  color: var(--fgc);
+}
+.cfw-profile-recovery h2[data-v-820f0efe] {
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-weight: 600;
+}
+.cfw-profile-recovery p[data-v-820f0efe] {
+  margin: 0 0 14px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.cfw-profile-recovery-actions[data-v-820f0efe] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.cfw-profile-recovery-actions button[data-v-820f0efe] {
+  padding: 8px 14px;
+  border: 1px solid #8888;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.cfw-profile-recovery-actions button[data-v-820f0efe]:disabled {
+  cursor: wait;
+  opacity: .5;
+}
+.cfw-profile-recovery-actions button[data-v-820f0efe]:hover:not(:disabled) {
+  background: #8882;
+}

@@ -7,22 +7,22 @@ ARCHITECTURE="$(uname -m)"
 HOST_OS="$(uname -s)"
 case "$HOST_OS:$ARCHITECTURE" in
     Linux:x86_64|Linux:amd64)
-        DEFAULT_TARGET_ROOT="$REPOSITORY_ROOT/app/clash_core/linux-x64/static/files/linux/x64"
+        DEFAULT_TARGET_ROOT="$REPOSITORY_ROOT/app/build/native/linux-x64/static/files/linux/x64"
         CLASH_NAME="clash-linux"
         MIHOMO_NAME="mihomo-linux-amd64"
         ;;
     Linux:aarch64|Linux:arm64)
-        DEFAULT_TARGET_ROOT="$REPOSITORY_ROOT/app/clash_core/linux-arm64/static/files/linux/arm64"
+        DEFAULT_TARGET_ROOT="$REPOSITORY_ROOT/app/build/native/linux-arm64/static/files/linux/arm64"
         CLASH_NAME="clash-linux"
         MIHOMO_NAME="mihomo-linux-arm64"
         ;;
     Darwin:x86_64|Darwin:amd64)
-        DEFAULT_TARGET_ROOT="$REPOSITORY_ROOT/app/clash_core/darwin-x64/static/files/darwin/x64"
+        DEFAULT_TARGET_ROOT="$REPOSITORY_ROOT/app/build/native/darwin-x64/static/files/darwin/x64"
         CLASH_NAME="clash-darwin"
         MIHOMO_NAME="mihomo-darwin-amd64"
         ;;
     Darwin:aarch64|Darwin:arm64)
-        DEFAULT_TARGET_ROOT="$REPOSITORY_ROOT/app/clash_core/darwin-arm64/static/files/darwin/arm64"
+        DEFAULT_TARGET_ROOT="$REPOSITORY_ROOT/app/build/native/darwin-arm64/static/files/darwin/arm64"
         CLASH_NAME="clash-darwin"
         MIHOMO_NAME="mihomo-darwin-arm64"
         ;;

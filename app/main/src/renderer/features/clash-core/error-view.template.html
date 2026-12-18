@@ -1,0 +1,12 @@
+<div id="error-view-main">
+    <div v-if="logs" class="error-hints">
+        <div id="error-title">{{ labels.error() }}</div>
+        <div class="error-content">{{ logs }}</div>
+        <div class="error-btns">
+            <div class="error-hint" @click="openHomeDir">{{ labels.homeDirectory() }}</div>
+            <div class="error-hint" @click="openLogsFolder">{{ labels.logsFolder() }}</div>
+            <div class="error-hint" @click="autoFix">{{ labels.tryRepair() }}</div>
+        </div>
+    </div>
+    <div v-else class="loading-hint">{{ labels.loading() }}</div>
+</div>

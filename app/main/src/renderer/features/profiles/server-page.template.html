@@ -1,0 +1,146 @@
+<div id="main-server-view" @drop="dropProfile" @dragover="dragOverProfile">
+    <section v-if="profileRecoveryState" class="cfw-profile-recovery" role="alert">
+        <h2>{{ labels.profilesRecoveryTitle() }}</h2>
+        <p>{{ profileRecoveryState.unavailable ? labels.profilesUnavailable() : labels.profilesRecovered() }}</p>
+        <div class="cfw-profile-recovery-actions">
+            <button type="button" :disabled="!!profileSwitchBlocked" @click="homeOperations.retryProfiles()">
+                {{ labels.profilesRetry() }}
+            </button>
+            <button type="button" @click="homeOperations.openProfilesFolder()">
+                {{ labels.profilesOpenFolder() }}
+            </button>
+        </div>
+    </section>
+    <config-view
+        v-if="editProfileName && editProfileType === 0"
+        :clash-path="clashPath"
+        :profile-name="editProfileName"
+        @cancel="closeProfileEditor"
+        @done="editDone"
+        @error="closeProfileEditor"
+    />
+    <rule-view
+        v-else-if="editProfileName && editProfileType === 1"
+        :clash-path="clashPath"
+        :profile-name="editProfileName"
+        @cancel="closeProfileEditor"
+        @done="editDone"
+        @error="closeProfileEditor"
+    />
+    <div v-else class="main">
+        <div class="card remote-view">
+            <div class="input-container">
+                <input
+                    v-model="subUrl"
+                    v-focus="inputFocus"
+                    spellcheck="false"
+                    type="text"
+                    :placeholder="labels.downloadFromURL()"
+                    @keydown="handleURLConfirm"
+                />
+                <span
+                    v-if="subUrl !== ''"
+                    class="icon text-[color:var(--fgc)] opacity-50 clear-icon clickable"
+                    @click="subUrl = ''"
+                    >backspace</span
+                >
+                <span v-else class="icon clear-icon clickable text-[color:var(--fgc)] opacity-50" @click="pasteURL">
+                    content_copy
+                </span>
+            </div>
+            <div class="btns-container">
+                <div :class="getBtnClass" @click="handleDownload">{{ getBtnText }}</div>
+                <div class="confirm confirm-right update-all-btn" @click="handleUpdateAllProfiles">
+                    {{ labels.updateAll() }}
+                </div>
+                <div class="confirm confirm-right" @click="handleImport">{{ labels.import() }}</div>
+            </div>
+        </div>
+        <draggable
+            ref="mixin-scroll-content"
+            v-model="profiles"
+            class="list-view"
+            :delay="300"
+            :animation="200"
+            :delay-on-touch-only="true"
+            :disabled="!!profileSwitchBlocked"
+            item-key="time"
+            @start="handleDragStart"
+            @end="handleDragEnd"
+        >
+            <template #item="{ element: profile, index }">
+                <div
+                    :key="index"
+                    class="list-item"
+                    :class="{ 'item-cur': index === pfs.index, 'cfw-profile-switch-blocked': profileSwitchBlocked }"
+                    role="button"
+                    :tabindex="profileSwitchBlocked ? -1 : 0"
+                    :aria-disabled="String(!!profileSwitchBlocked)"
+                    :aria-busy="String(loadingProfileIndex.includes(index))"
+                    :title="profileSwitchBlocked ? labels.profileSwitching() : undefined"
+                    @click="handleProfileClick(index)"
+                    @keydown="handleProfileCardKeydown($event, index)"
+                    @contextmenu="handleProfileRightClick($event, profile, index)"
+                >
+                    <div class="indicator relative overflow-clip">
+                        <template v-if="index === pfs.index">
+                            <Transition name="expand">
+                                <div
+                                    v-if="!loadingProfileIndex.includes(index)"
+                                    class="absolute bg-[color:var(--proxy-item-selected-border-c)] w-full h-full"
+                                />
+                            </Transition>
+                            <div
+                                class="bg-[color:var(--proxy-item-selected-border-c)] absolute w-full h-3/5 rounded-[10px] animate-cycle"
+                            />
+                        </template>
+                    </div>
+                    <div class="item-info">
+                        <div class="item-name">
+                            <div class="item-name-top"><div :title="profile.name">{{ profile.name }}</div></div>
+                            <div class="item-name-bottom flex gap-1 w-full" :title="profile.url">
+                                <span class="overflow-hidden text-ellipsis">{{ parseDomain(profile.url) }}</span>
+                                <span
+                                    class="flex-shrink item-time"
+                                    :class="{ 'item-expired': isProifleExpired(profile) }"
+                                >
+                                    <template v-if="parseTime(profile)">({{ parseTime(profile) }})</template>
+                                </span>
+                            </div>
+                            <div v-if="subInfoArr(profile.subInfo || {})" class="item-subinfo">
+                                <div class="item-subinfo-texts">
+                                    <div
+                                        v-for="(value, subInfoIndex) in subInfoArr(profile.subInfo || {})"
+                                        :key="subInfoIndex"
+                                    >
+                                        {{ value }}
+                                    </div>
+                                </div>
+                                <div class="progress">
+                                    <div class="percent" :style="subInfoPercent(profile.subInfo || {})" />
+                                </div>
+                            </div>
+                        </div>
+                        <div class="h-full flex flex-col justify-center">
+                            <Hint
+                                v-if="profile.url !== ''"
+                                class="item-icon"
+                                :hint="labels.update()"
+                                @click.stop="refreshProfile(profile)"
+                            >
+                                <span class="icon" :class="{ rotating: profile.time in profileCancellations }"
+                                    >refresh</span
+                                >
+                            </Hint>
+                            <Hint v-else class="item-icon" :hint="labels.edit()" @click.stop="openProfile(profile)">
+                                <span class="icon">code</span>
+                            </Hint>
+                        </div>
+                    </div>
+                </div>
+            </template>
+            <template #footer><i v-for="hiddenIndex in 20" :key="`hidden${hiddenIndex - 1}`" /></template>
+        </draggable>
+    </div>
+    <QRCodeView v-if="qrcodeURL" :url="qrcodeURL" @hide="qrcodeURL = ''" />
+</div>

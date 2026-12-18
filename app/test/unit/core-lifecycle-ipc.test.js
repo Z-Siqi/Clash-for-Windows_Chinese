@@ -2,91 +2,267 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const path = require("node:path");
-const fs = require("node:fs");
-const os = require("node:os");
-const { registerCoreLifecycleIpc } = require("../../main/dist/electron/features/clash-core/register-core-lifecycle-ipc");
-const { createCoreLifecycleClient } = require("../../main/dist/electron/core/native/core-lifecycle-client");
+const { EventEmitter, once } = require("node:events");
+const { registerApplicationIpc } = require("../../main/src/main/features/application/register-application-ipc");
+const { registerCoreLifecycleIpc } = require("../../main/src/main/features/clash-core/register-core-lifecycle-ipc");
+const { registerCoreShutdown } = require("../../main/src/main/features/clash-core/register-core-shutdown");
+const { createCoreLifecycleClient } = require("../../main/src/renderer/core/native/core-lifecycle-client");
 
-function harness(t, overrides = {}) {
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), "cfw-core-ipc-"));
-    t.after(() => fs.rmSync(home, { recursive: true, force: true }));
-    const clashPath = path.join(home, ".config", "clash");
-    fs.mkdirSync(path.join(clashPath, "logs"), { recursive: true });
-    const calls = [];
+function harness() {
+    const notifications = [];
     const mainFrame = {};
-    const webContents = { mainFrame, isDestroyed: () => false, send: (...args) => calls.push(["send", ...args]) };
-    let handler;
-    const lifecycle = registerCoreLifecycleIpc({
-        ipcMain: { handle(channel, callback) { assert.equal(channel, "core-lifecycle"); handler = callback; } },
-        app: { getPath: name => name === "home" ? home : path.join(home, "app.exe"), once() {} },
-        getMainWindow: () => ({ webContents }), fs, path,
-        filesPath: path.join(home, "packaged"), platform: "win32", arch: "x64", clashApi: {},
-        runtime: {
-            async start(options) { calls.push(["start", options]); return { processHandle: { pid: 123, kill() {} } }; },
-            async stop(options) { calls.push(["stop", options]); },
-            async getStatus() { return { connected: false }; }, killProcess() {}, ...overrides
-        }
-    });
-    return { home, clashPath, handler, calls, lifecycle, event: { sender: webContents, senderFrame: mainFrame } };
+    const webContents = { mainFrame, isDestroyed: () => false, send: (...args) => notifications.push(args) };
+    const event = { sender: webContents, senderFrame: mainFrame };
+    return { notifications, event, webContents, getMainWindow: () => ({ webContents, isMaximized: () => false }) };
 }
 
-test("a lightweight skip preserves known ownership and cannot invent a service identity from renderer flags", async t => {
-    let result = { skipped: true };
-    const { handler, event, clashPath, lifecycle } = harness(t, { start: async () => result });
-    const request = { clashPath, coreType: "mihomo", lightweightMode: true, isLocalMode: false };
-    await handler(event, "start", request);
-    assert.equal(lifecycle.getActiveCore(), null);
-    result = { serviceMode: true };
-    await handler(event, "start", request);
-    const known = lifecycle.getActiveCore();
-    assert.equal(known.serviceMode, true);
-    result = { skipped: true };
-    await handler(event, "start", { ...request, coreType: "clash" });
-    assert.equal(lifecycle.getActiveCore(), known);
-});
-
-test("core lifecycle owns packaged filenames and process handles instead of trusting renderer paths or PIDs", async t => {
-    const { handler, event, clashPath, calls, home } = harness(t);
-    const result = await handler(event, "start", {
-        clashPath, coreType: "mihomo", logLevel: "info", isLocalMode: true,
-        binaryPath: "untrusted.exe", devMode: true
+test("core IPC authorizes the dashboard frame and suppresses events after navigation or delivery failure", () => {
+    const { event, webContents, getMainWindow, notifications } = harness();
+    let handle;
+    let report;
+    registerCoreLifecycleIpc({
+        ipcMain: {
+            handle(channel, callback) {
+                assert.equal(channel, "core-lifecycle");
+                handle = callback;
+            }
+        },
+        getMainWindow,
+        lifecycle: {
+            start(_request, publish) {
+                report = publish;
+            },
+            stop() {},
+            getStatus() {
+                return { connected: false };
+            }
+        }
     });
-    assert.deepEqual(result.processHandle, { pid: 123 });
-    assert.equal(calls[0][1].binaryPath, path.join(home, "packaged", "win", "x64", "mihomo-windows-amd64.exe"));
-    assert.equal(calls[0][1].devMode, false);
-    await handler(event, "stop", { processHandle: { pid: 999 } });
-    assert.equal(calls[1][1].processHandle.pid, 123);
+    assert.throws(() => handle({ ...event, sender: {} }, "start"), /main frame/);
+    assert.throws(() => handle({ ...event, senderFrame: {} }, "start"), /main frame/);
+    assert.throws(() => handle(event, "exec"), /Unsupported/);
+    assert.throws(() => handle(event, "start", []), /Invalid/);
+    assert.throws(() => handle(event, "start", { requestId: "1" }), /identity/);
+    assert.deepEqual(handle(event, "status"), { connected: false });
+
+    handle(event, "start", { requestId: 17 });
+    report("ready");
+    assert.deepEqual(notifications, [["core-lifecycle-event", { requestId: 17, type: "ready", value: undefined }]]);
+    webContents.send = () => {
+        throw new Error("the frame closed during send");
+    };
+    assert.doesNotThrow(() => report("ready"));
+    webContents.send = (...args) => notifications.push(args);
+    webContents.mainFrame = {};
+    report("ready");
+    assert.equal(notifications.length, 1, "a replacement frame cannot receive events from the previous frame");
 });
 
-test("core lifecycle rejects foreign senders, subframes, arbitrary binaries and data directories", async t => {
-    const { handler, event, clashPath, calls, home } = harness(t);
-    assert.throws(() => handler({ ...event, sender: {} }, "start"), /main frame/);
-    assert.throws(() => handler({ ...event, senderFrame: {} }, "start"), /main frame/);
-    assert.throws(() => handler(event, "exec"), /Unsupported/);
-    await assert.rejects(handler(event, "start", { clashPath, coreType: "other", logLevel: "info" }), /selection/);
-    await assert.rejects(handler(event, "start", { clashPath: home, coreType: "clash", logLevel: "info" }), /outside/);
-    await assert.rejects(handler(event, "start", { clashPath, coreType: "clash", logLevel: "info; whoami" }), /log level/);
+test("core client accepts events and service fallback only for its current start request", async () => {
+    const invocations = [];
+    const replies = [];
+    let listener;
+    const client = createCoreLifecycleClient({
+        ipcRenderer: {
+            on(channel, callback) {
+                assert.equal(channel, "core-lifecycle-event");
+                listener = callback;
+            },
+            invoke(...args) {
+                invocations.push(args);
+                if (args[1] === "stop") return Promise.resolve(null);
+                return new Promise((resolve) => replies.push(resolve));
+            }
+        }
+    });
+    const events = [];
+    const request = {
+        clashPath: "home",
+        coreType: "clash",
+        logLevel: "info",
+        isLocalMode: true,
+        lightweightMode: false,
+        binaryPath: "untrusted.exe",
+        onCoreReady: () => events.push("ready"),
+        onLogFile: (value) => events.push(value),
+        onServiceFallback: () => events.push("current fallback")
+    };
+    const old = client.start({
+        ...request,
+        onServiceFallback: () => assert.fail("stale fallback cannot start another core")
+    });
+    const current = client.start(request);
+    assert.equal(Object.hasOwn(invocations[0][2], "binaryPath"), false);
+    const [previousId, currentId] = invocations.map(([_channel, _operation, options]) => options.requestId);
+    assert.notEqual(previousId, currentId);
+    listener({}, { type: "ready", requestId: previousId });
+    listener({}, { type: "log", requestId: currentId, value: "core.log" });
+    listener({}, { type: "ready", requestId: currentId });
+    replies[0]({ fallback: true });
+    replies[1]({ fallback: true });
+    await Promise.all([old, current]);
+    await client.stop({ lightweightMode: false, processHandle: { pid: 999 } });
+    listener({}, { type: "ready", requestId: currentId });
+    assert.deepEqual(events, ["core.log", "ready", "current fallback"]);
+    assert.deepEqual(invocations.at(-1), ["core-lifecycle", "stop", { lightweightMode: false }]);
+});
+
+for (const mode of [undefined, "lightweight"]) {
+    test(`authorized ${mode || "normal"} close waits for core cleanup before Electron quits`, async () => {
+        const { event, getMainWindow } = harness();
+        const app = new EventEmitter();
+        const calls = [];
+        app.quit = () => {
+            let prevented = false;
+            app.emit("before-quit", {
+                preventDefault: () => {
+                    prevented = true;
+                }
+            });
+            if (!prevented) app.emit("will-quit");
+        };
+        let release;
+        const lifecycle = {
+            shutdown: (options) => {
+                calls.push(options);
+                return new Promise((resolve) => {
+                    release = resolve;
+                });
+            }
+        };
+        const { stopCore, preserveServiceOnQuit } = registerCoreShutdown({ app, lifecycle, logger: console });
+        const ipcListeners = {};
+        registerApplicationIpc({
+            app,
+            ipcMain: {
+                on(channel, listener) {
+                    ipcListeners[channel] = listener;
+                },
+                handle() {}
+            },
+            getMainWindow,
+            stopCore,
+            preserveServiceOnQuit
+        });
+        app.emit("before-quit", { preventDefault: () => assert.fail("close-to-tray must not start core disposal") });
+        assert.deepEqual(calls, []);
+
+        let exited = false;
+        app.once("will-quit", () => {
+            exited = true;
+        });
+        const done = once(app, "will-quit");
+        ipcListeners["cleanup-done"](event, mode);
+        assert.equal(exited, false);
+        app.quit();
+        assert.equal(exited, false);
+        assert.deepEqual(calls, [{ preserveService: mode === "lightweight" }]);
+        release();
+        await done;
+        assert.equal(exited, true);
+    });
+}
+
+test("a renderer-requested exit waits for core cleanup and preserves the requested exit code", async () => {
+    const { event, getMainWindow } = harness();
+    const app = new EventEmitter();
+    const calls = [];
+    let release;
+    let handle;
+    app.exit = (code) => calls.push(code);
+    const lifecycle = {
+        shutdown: () =>
+            new Promise((resolve) => {
+                release = resolve;
+            })
+    };
+    const { stopCore, preserveServiceOnQuit } = registerCoreShutdown({ app, lifecycle, logger: console });
+    registerApplicationIpc({
+        app,
+        ipcMain: {
+            on() {},
+            handle(_channel, callback) {
+                handle = callback;
+            }
+        },
+        getMainWindow,
+        stopCore,
+        preserveServiceOnQuit
+    });
+    const exit = handle(event, "exit", 7);
+    assert.deepEqual(calls, []);
+    release();
+    await exit;
+    assert.deepEqual(calls, [7]);
+});
+
+test("an explicit exit receives core cleanup failure and never requests native process exit", async () => {
+    const { event, getMainWindow } = harness(),
+        app = new EventEmitter(),
+        calls = [];
+    const failure = Error("fixture core cleanup failed");
+    let handle;
+    app.exit = (code) => calls.push(code);
+    const shutdown = registerCoreShutdown({
+        app,
+        lifecycle: {
+            async shutdown() {
+                throw failure;
+            }
+        },
+        logger: { error() {} }
+    });
+    registerApplicationIpc({
+        app,
+        ipcMain: {
+            on() {},
+            handle(_channel, callback) {
+                handle = callback;
+            }
+        },
+        getMainWindow,
+        stopCore: shutdown.stopCore,
+        preserveServiceOnQuit: shutdown.preserveServiceOnQuit
+    });
+    await assert.rejects(handle(event, "exit", 7), (error) => error === failure);
     assert.deepEqual(calls, []);
 });
 
-test("core lifecycle client sends only declarative settings and adapts readiness and service fallback", async () => {
-    const calls = [];
-    let listener;
-    const client = createCoreLifecycleClient({ ipcRenderer: {
-        on(channel, callback) { assert.equal(channel, "core-lifecycle-event"); listener = callback; },
-        async invoke(...args) { calls.push(args); return { fallback: true }; }
-    } });
-    let ready = false, fallback = false, log;
-    await client.start({
-        clashPath: "home", coreType: "clash", logLevel: "info", isLocalMode: true, lightweightMode: false,
-        binaryPath: "arbitrary.exe", onCoreReady: () => { ready = true; },
-        onLogFile: value => { log = value; }, onServiceFallback: () => { fallback = true; }
+test("native quit joins an already pending explicit cleanup and resumes only once", async () => {
+    const app = new EventEmitter(),
+        calls = [];
+    let release,
+        quits = 0;
+    app.isQuiting = true;
+    app.quit = () => {
+        quits++;
+        let prevented = false;
+        app.emit("before-quit", {
+            preventDefault() {
+                prevented = true;
+            }
+        });
+        if (!prevented) app.emit("will-quit");
+    };
+    const owner = registerCoreShutdown({
+        app,
+        lifecycle: {
+            shutdown(options) {
+                calls.push(options);
+                return new Promise((resolve) => {
+                    release = resolve;
+                });
+            }
+        },
+        logger: console
     });
-    assert.equal(Object.hasOwn(calls[0][2], "binaryPath"), false);
-    assert.equal(fallback, true);
-    listener({}, { type: "ready" });
-    listener({}, { type: "log", value: "core.log" });
-    assert.equal(ready, true);
-    assert.equal(log, "core.log");
+    const stopping = owner.stopCore(),
+        done = once(app, "will-quit");
+    app.quit();
+    app.emit("before-quit", { preventDefault() {} });
+    release();
+    await stopping;
+    await done;
+    assert.equal(quits, 2);
+    assert.deepEqual(calls, [{ preserveService: false }]);
 });

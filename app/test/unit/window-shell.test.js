@@ -3,19 +3,15 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { createTranslator } = require("../../main/dist/electron/core/i18n/language");
+const vm = require("node:vm");
+const { createTranslator } = require("../../main/src/shared/core/i18n/language");
 
 const root = path.resolve(__dirname, "../../..");
-const mainPath = path.join(root, "app/main/dist/electron/main.js");
-const preloadPath = path.join(root, "app/main/dist/electron/preload.js");
-const indexPath = path.join(root, "app/main/dist/electron/index.html");
-const preloadLoaderPath = path.join(root, "app/main/dist/electron/entry/main/load-sandboxed-renderer.js");
-const {
-    createMainWindow
-} = require(path.join(root, "app/main/dist/electron/features/window/create-main-window"));
-const {
-    createShowMainWindow
-} = require(path.join(root, "app/main/dist/electron/features/window/show-main-window"));
+const preloadPath = path.join(root, "app/main/src/preload/dashboard.js");
+const indexPath = path.join(root, "app/main/src/renderer/index.html");
+const preloadLoaderPath = path.join(root, "app/main/src/main/entry/load-sandboxed-renderer.js");
+const { createMainWindow } = require(path.join(root, "app/main/src/main/features/window/create-main-window"));
+const { createShowMainWindow } = require(path.join(root, "app/main/src/main/features/window/show-main-window"));
 
 async function main() {
     const calls = [];
@@ -49,7 +45,7 @@ async function main() {
         BrowserWindow: FakeBrowserWindow,
         nativeTheme: { shouldUseDarkColors: true },
         path,
-        dirname: "C:\\electron",
+        preloadPath: path.resolve("fixture/src/preload/dashboard.js"),
         staticRoot: "C:\\static",
         isLinux: () => true,
         app,
@@ -67,32 +63,38 @@ async function main() {
     assert.equal(createdWindow.options.width, 850);
     assert.equal(createdWindow.options.backgroundColor, "#272531");
     assert.match(createdWindow.options.icon, /icon_512\.png$/);
-    assert.match(createdWindow.options.webPreferences.preload, /preload\.js$/);
+    assert.match(createdWindow.options.webPreferences.preload, /dashboard\.js$/);
     assert.equal(createdWindow.options.webPreferences.nodeIntegration, false);
     assert.equal(createdWindow.options.webPreferences.nodeIntegrationInWorker, false);
     assert.equal(createdWindow.options.webPreferences.contextIsolation, true);
     assert.equal(createdWindow.options.webPreferences.sandbox, true);
     assert.equal(createdWindow.options.webPreferences.webSecurity, true);
-    assert.deepEqual(calls.at(-1), [
-        "load-url",
-        "file:///index.html",
-        { userAgent: "ClashforWindows/1.2.3" }
-    ]);
+    assert.deepEqual(calls.at(-1), ["load-url", "file:///index.html", { userAgent: "ClashforWindows/1.2.3" }]);
     let prevented = false;
     createdWindow.webContents.listeners.get("will-navigate")({
-        preventDefault: () => { prevented = true; }
+        preventDefault: () => {
+            prevented = true;
+        }
     });
     assert.equal(prevented, true);
     let pastePrevented = false;
     createdWindow.webContents.listeners.get("before-input-event")(
-        { preventDefault: () => { pastePrevented = true; } },
+        {
+            preventDefault: () => {
+                pastePrevented = true;
+            }
+        },
         { type: "keyDown", key: "v", control: true, meta: false, alt: false, shift: false, isAutoRepeat: false }
     );
     assert.equal(pastePrevented, true);
     assert.deepEqual(calls.at(-1), ["paste"]);
     pastePrevented = false;
     createdWindow.webContents.listeners.get("before-input-event")(
-        { preventDefault: () => { pastePrevented = true; } },
+        {
+            preventDefault: () => {
+                pastePrevented = true;
+            }
+        },
         { type: "keyDown", key: "v", control: true, meta: false, alt: false, shift: true, isAutoRepeat: false }
     );
     assert.equal(pastePrevented, false);
@@ -113,7 +115,7 @@ async function main() {
         isMinimized: () => true,
         restore: () => calls.push(["restore"]),
         show: () => calls.push(["show"]),
-        setVisibleOnAllWorkspaces: value => calls.push(["all-workspaces", value])
+        setVisibleOnAllWorkspaces: (value) => calls.push(["all-workspaces", value])
     };
     createShowMainWindow({
         getMainWindow: () => showWindow,
@@ -123,13 +125,9 @@ async function main() {
     createShowMainWindow({
         getMainWindow: () => showWindow,
         platform: "linux",
-        setTimeoutFn: callback => callback()
+        setTimeoutFn: (callback) => callback()
     })();
-    assert.deepEqual(calls.slice(-3), [
-        ["all-workspaces", true],
-        ["show"],
-        ["all-workspaces", false]
-    ]);
+    assert.deepEqual(calls.slice(-3), [["all-workspaces", true], ["show"], ["all-workspaces", false]]);
 
     verifyDelegation();
     console.log("window shell smoke: PASS");
@@ -145,30 +143,47 @@ function verifyDelegation() {
     assert.doesNotMatch(html, /unsafe-eval/, "page main-world CSP must not allow string evaluation");
     assert.match(html, /object-src 'none'/);
     assert.match(html, /base-uri 'none'/);
-    const preload = fs.readFileSync(preloadPath, "utf8");
-    assert.match(preload, /webFrame\.setIsolatedWorldInfo\(999, \{/);
-    assert.match(preload, /securityOrigin: "cfw-preload:\/\/renderer"/);
-    assert.match(preload, /script-src 'self' file:/);
-    assert.doesNotMatch(preload, /unsafe-eval/, "isolated renderer must not allow string evaluation");
-    assert.match(preload, /rendererSandboxed: process\.sandboxed === true/);
-    assert.deepEqual(Array.from(preload.matchAll(/require\("([^"]+)"\)/g), match => match[1]), ["electron"]);
-    assert.doesNotMatch(preload, /contextBridge\.exposeInMainWorld/, "main page must not receive a generic preload bridge");
-    const source = fs.readFileSync(mainPath, "utf8");
-    assert.match(source, /require\("\.\/features\/window\/create-main-window"\)/);
-    assert.match(source, /require\("\.\/features\/window\/show-main-window"\)/);
-    assert.match(source, /createMainWindowShell\(\{/);
-    assert.match(source, /createShowMainWindow\(\{/);
-    for (const oldOwner of [
-        "new host.BrowserWindow({",
-        'g.webContents.on("will-navigate"',
-        'g.webContents.on("render-process-gone"',
-        "function Launch()"
-    ]) {
-        assert.equal(source.includes(oldOwner), false, `main.js still owns ${oldOwner}`);
-    }
+    const requested = [],
+        worlds = [];
+    const ipcRenderer = {};
+    const context = {
+        process: { sandboxed: true },
+        require(name) {
+            requested.push(name);
+            assert.equal(name, "electron");
+            return {
+                ipcRenderer,
+                webFrame: { setIsolatedWorldInfo: (world, info) => worlds.push({ world, info }) },
+                contextBridge: {
+                    exposeInMainWorld() {
+                        assert.fail("The main page must not receive a preload bridge");
+                    }
+                }
+            };
+        }
+    };
+    vm.runInNewContext(fs.readFileSync(preloadPath, "utf8"), context, { filename: preloadPath });
+    assert.deepEqual(requested, ["electron"]);
+    assert.equal(worlds.length, 1);
+    assert.equal(worlds[0].world, 999);
+    assert.equal(worlds[0].info.securityOrigin, "cfw-preload://renderer");
+    const directives = Object.fromEntries(
+        worlds[0].info.csp
+            .split(";")
+            .map((value) => value.trim().split(/\s+/))
+            .filter(([name]) => name)
+            .map(([name, ...values]) => [name, values])
+    );
+    assert.deepEqual(directives["script-src"].sort(), ["'self'", "file:"].sort());
+    assert.deepEqual(directives["object-src"], ["'none'"]);
+    assert.deepEqual(directives["base-uri"], ["'none'"]);
+    assert.equal(context.__CFW_HOST__.rendererSandboxed, true);
+    assert.equal(context.__CFW_HOST__.electron.ipcRenderer, ipcRenderer);
+    assert.equal(Object.isFrozen(context.__CFW_HOST__), true);
+    assert.equal(Object.getOwnPropertyDescriptor(context, "__CFW_HOST__").writable, false);
 }
 
-main().catch(error => {
+main().catch((error) => {
     console.error(error);
     process.exitCode = 1;
 });

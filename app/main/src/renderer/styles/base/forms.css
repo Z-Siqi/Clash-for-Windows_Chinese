@@ -1,0 +1,41 @@
+/* renderer-base/forms: Default themed border, background, and placeholder rules for input and textarea */
+
+input {
+  border-radius: 0.25rem;
+  border-width: 1px;
+  border-style: solid;
+  border-color: var(--bc);
+  background-color: var(--bgc);
+}
+
+input::-moz-placeholder {
+  color: var(--input-phc);
+}
+
+input:-ms-input-placeholder {
+  color: var(--input-phc);
+}
+
+input::placeholder {
+  color: var(--input-phc);
+}
+
+textarea {
+  border-radius: 0.25rem;
+  border-width: 1px;
+  border-style: solid;
+  border-color: var(--bc);
+  background-color: var(--bgc);
+}
+
+textarea::-moz-placeholder {
+  color: var(--input-phc);
+}
+
+textarea:-ms-input-placeholder {
+  color: var(--input-phc);
+}
+
+textarea::placeholder {
+  color: var(--input-phc);
+}

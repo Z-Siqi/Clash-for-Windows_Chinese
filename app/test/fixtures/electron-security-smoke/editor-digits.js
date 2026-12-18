@@ -1,16 +1,16 @@
 "use strict";
 
 async function verifyEditorDigits(window) {
-    const evaluate = code => window.webContents.executeJavaScriptInIsolatedWorld(999, [{ code }]);
+    const evaluate = (code) => window.webContents.executeJavaScriptInIsolatedWorld(999, [{ code }]);
     await evaluate(`(async () => {
-        const root = document.querySelector('#app').__vue__;
+        const root = globalThis.__CFW_PROBE__.root();
         root.$code({ code: '# digits: ', language: 'yaml' }).catch(() => {});
         await root.$nextTick();
         await root.$nextTick();
-        let editor = document.querySelector('.main-code-view').__vue__;
+        let editor = globalThis.__CFW_PROBE__.componentFor(document.querySelector('.main-code-view'));
         while (editor && editor.$options.name !== 'CodeView') editor = editor.$parent;
         if (!editor?.editor) throw Error('Code editor did not open');
-        const descendants = vm => [vm, ...vm.$children.flatMap(descendants)];
+        const descendants = vm => [vm, ...globalThis.__CFW_PROBE__.children(vm).flatMap(descendants)];
         const home = descendants(root).find(vm => typeof vm.menuKeyboardClickTimes === 'number');
         globalThis.__digitSmoke = { editor, route: root.$route.path, root, home,
             navigationCount: home.menuKeyboardClickTimes };

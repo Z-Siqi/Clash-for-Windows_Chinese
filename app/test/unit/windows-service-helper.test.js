@@ -8,18 +8,18 @@ const path = require("node:path");
 const root = path.resolve(__dirname, "../../..");
 const variants = [
     {
-        root: "app/clash_core/win_x64/static/files/win",
+        root: "app/build/native/win-x64/static/files/win",
         arch: "x64",
         cores: ["clash-win64.exe", "mihomo-windows-amd64.exe"]
     },
     {
-        root: "app/clash_core/win32-arm64/static/files/win",
+        root: "app/build/native/win-arm64/static/files/win",
         arch: "arm64",
         cores: ["clash-win-arm64.exe", "mihomo-windows-arm64.exe"]
     }
 ];
 
-const sha256 = file => crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex").toUpperCase();
+const sha256 = (file) => crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex").toUpperCase();
 let canonicalScript = null;
 let canonicalTask = null;
 
@@ -29,10 +29,9 @@ for (const variant of variants) {
     const launcher = fs.readFileSync(path.join(variantRoot, "common/clash-core-service.cmd"), "utf8");
     const task = fs.readFileSync(path.join(variantRoot, "common/schtasks.xml"), "utf8");
     const serviceConfig = fs.readFileSync(path.join(variantRoot, "common/service.yml"), "utf8");
-    const manifest = JSON.parse(fs.readFileSync(
-        path.join(variantRoot, variant.arch, "service/core-hashes.json"),
-        "utf8"
-    ));
+    const manifest = JSON.parse(
+        fs.readFileSync(path.join(variantRoot, variant.arch, "service/core-hashes.json"), "utf8")
+    );
 
     if (canonicalScript === null) canonicalScript = script;
     else assert.equal(script, canonicalScript, `${variant.arch} helper drifted from the canonical copy`);
@@ -62,7 +61,7 @@ for (const variant of variants) {
     assert.match(task, /<Command>C:\\Windows\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe<\/Command>/);
     assert.match(task, /<Arguments>.*clash-core-service\.ps1.*core-hashes\.json.*<\/Arguments>/);
 
-    const entries = new Map(manifest.cores.map(entry => [entry.name, entry.sha256]));
+    const entries = new Map(manifest.cores.map((entry) => [entry.name, entry.sha256]));
     assert.deepEqual([...entries.keys()].sort(), [...variant.cores].sort());
     for (const core of variant.cores) {
         assert.equal(
@@ -71,7 +70,10 @@ for (const variant of variants) {
             `${variant.arch}/${core} hash allow-list is stale`
         );
     }
-    assert.deepEqual(manifest.dependencies.map(entry => [entry.core, entry.name]), [[variant.cores[0], "wintun.dll"]]);
+    assert.deepEqual(
+        manifest.dependencies.map((entry) => [entry.core, entry.name]),
+        [[variant.cores[0], "wintun.dll"]]
+    );
     assert.equal(manifest.dependencies[0].sha256, sha256(path.join(variantRoot, variant.arch, "wintun.dll")));
 }
 

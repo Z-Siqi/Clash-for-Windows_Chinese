@@ -1,0 +1,28 @@
+<EscCapture class="main-tun-settings-view bg-[color:var(--mask-c)]" @esc="$emit('close')" @mousedown="$emit('close')">
+    <div class="content bg-[color:var(--bgc)] text-[color:var(--fgc)]" @mousedown.stop>
+        <div class="title">{{ labels.resetDNSSettings() }}</div>
+        <div class="font-normal mb-1 text-sm hint">{{ labels.resetDNSSettingsDescribe() }}</div>
+        <div class="pannel">
+            <div class="left border-[1px] border-[color:var(--bc)]">
+                <div class="flex">
+                    <div>{{ labels.enable() }}</div>
+                    <SwitchView :on="isUsingCustom" @change="isUsingCustom = $event" />
+                </div>
+                <div>
+                    <div>{{ labels.customServers() }}:</div>
+                    <EditList :list="servers" @changed="servers = $event" />
+                </div>
+            </div>
+            <div class="right border-[1px] border-[color:var(--bc)]">
+                <div>
+                    <div>{{ labels.detectedServers() }}:</div>
+                    <EditList :disabled="true" :list="userDNS" @changed="userDNS = $event" />
+                </div>
+            </div>
+        </div>
+        <div class="btns">
+            <div />
+            <div class="btn clickable" @click="handleSave">{{ labels.save() }}</div>
+        </div>
+    </div>
+</EscCapture>

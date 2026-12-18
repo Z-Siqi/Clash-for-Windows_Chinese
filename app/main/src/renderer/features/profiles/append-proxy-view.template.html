@@ -1,0 +1,120 @@
+<div id="main-append-proxy-view" class="main">
+    <div v-if="type === 0" class="input-view">
+        <div class="title">{{ data ? labels.editProxyGroupTitle() : labels.newProxyGroupTitle() }}</div>
+        <input v-model="groupName" type="text" :placeholder="labels.proxyGroupName()" />
+        <div class="group-type-list">
+            <div v-for="(item, index) in gType" :key="index">
+                <input :id="item" v-model="groupType" type="radio" :value="item" /><label :for="item">{{ item }}</label>
+            </div>
+        </div>
+        <input v-if="groupType !== 'select'" v-model="groupUrl" type="text" placeholder="URL" />
+        <input
+            v-if="groupType !== 'select'"
+            v-model="groupInterval"
+            type="text"
+            :placeholder="labels.intervalSeconds()"
+        />
+    </div>
+    <div v-else-if="type === 1" class="input-view">
+        <div class="title">{{ data ? labels.editProxyTitle() : labels.newProxyTitle() }}</div>
+        <input v-model="proxyName" type="text" :placeholder="labels.proxyName()" />
+        <div class="proxy-type-list">
+            <div v-for="(item, index) in proxyTypes" :key="index">
+                <input :id="item" v-model="proxyType" type="radio" :value="item" /><label :for="item">{{ item }}</label>
+            </div>
+        </div>
+        <input v-model="proxyServer" type="text" :placeholder="labels.server()" />
+        <input v-model="proxyPort" type="text" :placeholder="labels.port()" />
+        <input
+            v-if="['ss', 'anytls'].includes(proxyType)"
+            v-model="proxyPassword"
+            type="text"
+            :placeholder="labels.password()"
+        />
+        <div v-if="proxyType === 'anytls'" class="input-view">
+            <input v-model="proxyClientFingerprint" type="text" :placeholder="labels.clientFingerprintPlaceholder()" />
+            <input v-model="proxySni" type="text" placeholder="SNI" />
+            <input v-model="proxyAlpn" type="text" :placeholder="labels.alpnPlaceholder()" />
+            <input
+                v-model="proxyIdleSessionCheckInterval"
+                type="number"
+                :placeholder="labels.idleSessionCheckInterval()"
+            />
+            <input v-model="proxyIdleSessionTimeout" type="number" :placeholder="labels.idleSessionTimeout()" />
+            <input v-model="proxyMinIdleSession" type="number" :placeholder="labels.minimumIdleSessions()" />
+            <label><input v-model="proxyUdp" type="checkbox" /> UDP</label>
+            <label><input v-model="proxySkipCertVerify" type="checkbox" /> {{ labels.skipCertVerify() }}</label>
+        </div>
+        <div v-if="['vmess', 'ss'].includes(proxyType)" class="cipher-list">
+            <div v-for="(item, index) in proxyType === 'vmess' ? vmessCipher : ssCipher" :key="index">
+                <input :id="item" v-model="proxyChipher" type="radio" :value="item" /><label :for="item"
+                    >{{ item }}</label
+                >
+            </div>
+        </div>
+        <div v-if="proxyType === 'ss'" class="ss-list">
+            <input
+                v-model="proxyObfs"
+                type="text"
+                :placeholder="labels.obfsPlaceholder()"
+                :readonly="!!(data?.plugin && data.plugin !== 'obfs')"
+            />
+            <input
+                v-model="proxyObfshost"
+                type="text"
+                :placeholder="labels.obfsHostPlaceholder()"
+                :readonly="!!(data?.plugin && data.plugin !== 'obfs')"
+            />
+        </div>
+        <div v-if="proxyType === 'vmess'" class="vmess-list">
+            <input v-model="proxyUuid" type="text" placeholder="UUID" />
+            <input v-model="proxyAlterid" type="text" placeholder="AlterId" />
+            <div class="cipher-list">
+                <div v-for="(item, index) in vmessType" :key="index">
+                    <input :id="item" v-model="proxyNetwork" type="radio" :value="item" /><label :for="item"
+                        >{{ item }}</label
+                    >
+                </div>
+            </div>
+        </div>
+        <div v-if="['http', 'socks5'].includes(proxyType)" class="input-view">
+            <input v-model="proxyUsername" type="text" :placeholder="labels.optionalUsername()" />
+            <input v-model="proxyPassword" type="text" :placeholder="labels.optionalPassword()" />
+        </div>
+        <input
+            v-if="proxyType === 'vmess' && proxyNetwork === 'ws'"
+            v-model="proxyWsPath"
+            type="text"
+            :placeholder="labels.webSocketPath()"
+        />
+        <input
+            v-if="proxyType === 'vmess' && proxyNetwork === 'ws'"
+            v-model="proxyWsHeaders"
+            type="text"
+            :placeholder="labels.webSocketHeaders()"
+        />
+        <div v-if="['vmess', 'socks5', 'http'].includes(proxyType)">
+            <div>
+                <input
+                    id="vmess-tls"
+                    type="checkbox"
+                    :checked="checkboxChecked('proxyTls')"
+                    @change="changeCheckbox('proxyTls', $event)"
+                /><label for="vmess-tls">TLS</label>
+            </div>
+            <div>
+                <input
+                    id="vmess-skip-cert-verify"
+                    type="checkbox"
+                    :checked="checkboxChecked('proxySkipCertVerify')"
+                    @change="changeCheckbox('proxySkipCertVerify', $event)"
+                /><label for="vmess-skip-cert-verify">{{ labels.skipCertVerify() }}</label>
+            </div>
+        </div>
+    </div>
+    <div v-if="validationError" class="text-red-500" role="alert">{{ validationError }}</div>
+    <div class="btns">
+        <div class="btn cancel" @click="$emit('inputCancel')">{{ labels.cancel() }}</div>
+        <div class="btn confirm" @click="confirmInput">{{ labels.ok() }}</div>
+    </div>
+</div>

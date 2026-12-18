@@ -1,0 +1,37 @@
+/* profiles/rule-editor: RuleEditor rule text colors, themed item border override, and list scrollbar */
+
+.rule[data-v-459dde1e] {
+  font-size: 13px;
+  color: var(--log-item-rule-c);
+}
+
+.log-item[data-v-459dde1e] {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 5px 20px;
+  border-bottom: 1px solid var(--log-item-border-c);
+}
+
+.log-list[data-v-459dde1e] {
+  width: calc(100% - 0px);
+  border: 0px solid rgba(50,50,50,.2);
+  height: calc(100% - 100px);
+  border-style: dashed;
+  padding: 10px 20px;
+  overflow-y: auto;
+}
+
+.log-list[data-v-459dde1e]::-webkit-scrollbar {
+  width: 16px;
+}
+
+.log-list[data-v-459dde1e]::-webkit-scrollbar-thumb {
+  background-color: var(--scroll-bar-bgc);
+  border-radius: 100px;
+  border: 3px solid var(--bgc);
+}
+
+.log-list[data-v-459dde1e]::-webkit-scrollbar-corner {
+  background-color: var(--bgc);
+}

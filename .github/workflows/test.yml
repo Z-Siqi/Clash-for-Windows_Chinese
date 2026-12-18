@@ -12,17 +12,31 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: [windows-latest, ubuntu-latest, macos-latest]
+        node: [18, '22.12']
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: ${{ matrix.node }}
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            app/main/package-lock.json
+      - uses: actions/cache@v4
+        with:
+          path: app/build/dependencies/native-assets
+          key: native-assets-${{ hashFiles('app/main/resources/native-assets-manifest.json') }}
+          enableCrossOsArchive: true
+      - uses: actions/cache@v4
+        with:
+          path: app/build/dependencies/runtime
+          key: runtime-${{ hashFiles('app/main/package-lock.json', 'app/main/runtime-dependencies-manifest.json') }}
+          enableCrossOsArchive: true
       - run: npm ci
       - uses: actions/cache@v4
         with:
           path: app/build/dependencies/mihomo
-          key: mihomo-${{ runner.os }}-${{ hashFiles('app/clash_core/mihomo-core-manifest.json') }}
+          key: mihomo-${{ runner.os }}-${{ hashFiles('app/main/resources/mihomo-core-manifest.json') }}
       - run: npm test

@@ -1,6 +1,13 @@
 "use strict";
 
-async function waitForInitialConfig({ request, child, mixedPort, now = Date.now, delay = () => new Promise(resolve => setTimeout(resolve, 20)), timeout = 12000 }) {
+async function waitForInitialConfig({
+    request,
+    child,
+    mixedPort,
+    now = Date.now,
+    delay = () => new Promise((resolve) => setTimeout(resolve, 20)),
+    timeout = 12000
+}) {
     const deadline = now() + timeout;
     while (now() < deadline) {
         if (child.exitCode !== null) throw new Error("Core exited before initial configuration was ready");

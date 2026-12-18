@@ -1,0 +1,28 @@
+/* tailwindcss: Tailwind CSS placeholder and hover state utilities */
+
+.placeholder\:text-\[color\:rgb\(163\2c 163\2c 163\)\]::-moz-placeholder {
+  --tw-text-opacity: 1;
+  color: rgb(163 163 163 / var(--tw-text-opacity));
+}
+
+.placeholder\:text-\[color\:rgb\(163\2c 163\2c 163\)\]:-ms-input-placeholder {
+  --tw-text-opacity: 1;
+  color: rgb(163 163 163 / var(--tw-text-opacity));
+}
+
+.placeholder\:text-\[color\:rgb\(163\2c 163\2c 163\)\]::placeholder {
+  --tw-text-opacity: 1;
+  color: rgb(163 163 163 / var(--tw-text-opacity));
+}
+
+.hover\:bg-\[color\:var\(--proxy-item-bgc\)\]:hover {
+  background-color: var(--proxy-item-bgc);
+}
+
+.hover\:bg-\[color\:var\(--status-close-hover\)\]:hover {
+  background-color: var(--status-close-hover);
+}
+
+.hover\:bg-\[\#ff5050d7\]:hover {
+  background-color: #ff5050d7;
+}

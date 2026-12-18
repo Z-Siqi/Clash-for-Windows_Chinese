@@ -1,0 +1,21 @@
+/* settings/more-hint: MoreHint action label and disclosure triangle */
+
+.main-more-hint[data-v-6a8f4af4] {
+  display: flex;
+  align-items: center;
+}
+
+.main-more-hint .text[data-v-6a8f4af4] {
+  color: var(--menu-fgc);
+  font-size: 13px;
+}
+
+.main-more-hint .tirangle[data-v-6a8f4af4] {
+  width: 0;
+  height: 0;
+  margin-left: 5px;
+  margin-top: 2px;
+  border-top: 4px solid rgba(0,0,0,0);
+  border-bottom: 4px solid rgba(0,0,0,0);
+  border-left: 6px solid var(--menu-fgc);
+}

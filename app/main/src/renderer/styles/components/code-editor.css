@@ -1,0 +1,99 @@
+/* renderer-ui/code-editor: CodeEditor ($code) Monaco modal container, error toast, and floating buttons */
+
+.main-code-view[data-v-35f836ea] {
+  width: 100%;
+  height: calc(100% - 25px);
+  position: fixed;
+  top: 25px;
+  left: 0px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  z-index: 100;
+}
+
+.main-code-view .card[data-v-35f836ea] {
+  width: calc(100% - 200px);
+  height: calc(100% - 100px);
+  border-radius: 5px;
+  position: absolute;
+  top: 50px;
+  left: 100px;
+  overflow: hidden;
+  box-shadow: 0px 0px 10px rgba(0,0,0,.5);
+}
+
+.main-code-view .card .editor[data-v-35f836ea] {
+  width: 100%;
+  height: calc(100% + 1px);
+}
+
+.main-code-view .card .error[data-v-35f836ea] {
+  position: absolute;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  box-shadow: 0px 0px 10px rgba(0,0,0,.3);
+  padding: 10px 12px;
+  border-radius: 10px;
+  background-color: #3d3d3d;
+  display: flex;
+  align-items: center;
+}
+
+.main-code-view .card .error div[data-v-35f836ea]:first-child {
+  color: #ff5252;
+  font-weight: normal;
+  font-size: 14px;
+  flex-shrink: 1;
+  white-space: pre-wrap;
+}
+
+.main-code-view .card .error div[data-v-35f836ea]:last-child {
+  height: 26px;
+  width: 26px;
+  padding: 3px;
+  flex-shrink: 0;
+}
+
+.main-code-view .card .error div[data-v-35f836ea]:last-child:hover {
+  background-color: rgba(160,160,160,.534);
+  border-radius: 3px;
+}
+
+.main-code-view .card .btns[data-v-35f836ea] {
+  position: absolute;
+  bottom: 0px;
+  right: 0px;
+  display: flex;
+  z-index: 100;
+  color: #fff;
+  margin-right: 35px;
+  margin-bottom: 10px;
+  font-size: 14px;
+}
+
+.main-code-view .card .btns div[data-v-35f836ea] {
+  margin-left: 10px;
+  width: 30px;
+  height: 30px;
+  text-align: center;
+  border-radius: 3px;
+  box-shadow: 0px 0px 10px rgba(0,0,0,.2);
+}
+
+.main-code-view .card .btns div svg[data-v-35f836ea] {
+  width: 24px;
+  height: 24px;
+  margin: 3px;
+  fill: #fff;
+}
+
+.main-code-view .card .btns .abort-btn[data-v-35f836ea] {
+  margin-bottom: 10px;
+  background-color: #ea4079;
+}
+
+.main-code-view .card .btns .save-btn[data-v-35f836ea] {
+  background-color: #41b883;
+}

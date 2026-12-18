@@ -1,0 +1,10 @@
+<div class="item">
+    <div>{{ labels.fontSize() }}</div>
+    <SimpleInput
+        v-bind="inputControl('editorFontSize', {
+                type: 'number',
+                placeholder: '13',
+                suffix: 'px'
+            })"
+    />
+</div>

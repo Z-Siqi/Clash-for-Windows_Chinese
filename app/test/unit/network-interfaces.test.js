@@ -6,13 +6,9 @@ const net = require("node:net");
 const {
     detectDefaultInterface,
     listNetworkInterfaces
-} = require("../../main/dist/electron/features/network/network-interfaces");
-const {
-    listWlanInterfaces
-} = require("../../main/dist/electron/features/network/wlan-interfaces");
-const {
-    createMacSystemProxyCommand
-} = require("../../main/dist/electron/features/network/mac-system-proxy-command");
+} = require("../../main/src/main/features/network/network-interfaces");
+const { listWlanInterfaces } = require("../../main/src/main/features/network/wlan-interfaces");
+const { createMacSystemProxyCommand } = require("../../main/src/main/features/network/mac-system-proxy-command");
 
 test("network interface listing excludes internal and IPv6 addresses", () => {
     const result = listNetworkInterfaces({
@@ -30,10 +26,11 @@ test("network interface listing excludes internal and IPv6 addresses", () => {
 test("Windows default interface follows the lowest-metric route and ignores cfw-tap", async () => {
     const result = await detectDefaultInterface({
         platform: "win32",
-        exec: (_command, _options, callback) => callback(null, [
-            "0.0.0.0 0.0.0.0 192.0.2.1 192.0.2.20 50",
-            "0.0.0.0 0.0.0.0 198.51.100.1 198.51.100.20 10"
-        ].join("\n")),
+        exec: (_command, _options, callback) =>
+            callback(
+                null,
+                ["0.0.0.0 0.0.0.0 192.0.2.1 192.0.2.20 50", "0.0.0.0 0.0.0.0 198.51.100.1 198.51.100.20 10"].join("\n")
+            ),
         networkInterfaces: () => ({
             "cfw-tap": [{ address: "198.51.100.20" }],
             Ethernet: [{ address: "192.0.2.20" }]
@@ -47,7 +44,8 @@ test("Windows default interface follows the lowest-metric route and ignores cfw-
 test("WLAN parsing separates repeated interface records", async () => {
     const result = await listWlanInterfaces({
         platform: "win32",
-        exec: (_command, _options, callback) => callback(null, "Name : Wi-Fi\nSSID : first\nName : Wi-Fi 2\nSSID : second\n")
+        exec: (_command, _options, callback) =>
+            callback(null, "Name : Wi-Fi\nSSID : first\nName : Wi-Fi 2\nSSID : second\n")
     });
     assert.deepEqual(result, [
         { Name: "Wi-Fi", SSID: "first" },

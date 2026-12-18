@@ -4,11 +4,12 @@ These rules apply to the whole repository. Preserve user work and keep changes s
 
 ## Repository shape
 
-- This project maintains an unpacked, production Electron application. There is no complete original Vue/Webpack source tree.
-- `app/main/dist/electron/main.js` and `renderer.js` are executable CommonJS entry points, not disposable build output.
-- Maintainable behavior belongs in CommonJS modules under `app/main/dist/electron/core`, `features`, or `entry`; executable entries only adapt and delegate.
-- `app/clash_core/<target>/static/files` contains packaged platform assets. The same source fix may need to be mirrored across target packages.
-- `scripts/refactor/apply-*.js` records historical byte-preserving migrations. Do not run an apply script blindly on an already-migrated tree.
+- Authored CommonJS source lives in `app/main/src/{main,preload,renderer,shared,workers}`. The renderer uses Vue 3, Vue Router 4 and Vuex 4. esbuild bundles Vue's runtime-only entry and the authored render functions.
+- `src/main/index.js` starts the main composition under `src/main/entry`; `src/renderer/index.js` starts renderer composition. Keep executable adapters small.
+- `app/main/static` owns UI/native images and tray assets. Builds assemble browser assets under ignored `app/build/generated`; packages contain generated assets and native host/worker sources, with no legacy `dist` forwarding aliases.
+- `app/main/resources` owns native manifests, shared notices, Windows scripts in `common/win`, Windows images in `windows/imgs` and per-target signatures and service allow-lists in `targets`. Edit source inputs, never generated target copies. Windows target directories are `win-x64` and `win-arm64`.
+- Native dependency bytes are pinned by `app/main/resources/native-assets-manifest.json`. Tests, packaging and `npm run mihomo:prepare` assemble `app/build/native/<target>/static/files` after root `npm ci`. Never replace unknown local bytes or change service allow-lists during routine restoration.
+- `scripts/refactor/` retains archive instructions and the active test wrapper. Historical pre-src JavaScript migrations live only in the pinned archive history described there; never restore them as maintenance commands.
 
 ## Safe editing
 
@@ -17,16 +18,19 @@ These rules apply to the whole repository. Preserve user work and keep changes s
 - Keep executable entries readable and free of numeric webpack module IDs or loaders.
 - Put behavior in testable modules and keep executable entries limited to adaptation and composition. Each behavior must have one owner.
 - Add short comments for non-obvious runtime constraints. Do not create session journals or temporary refactor narratives in `docs`.
-- Do not edit vendored `node_modules` unless the task explicitly requires a pinned vendor patch.
+- Run `npm ci` from the repository root for development and packaging. It restores ignored `app/main/node_modules` from the app lockfile and reviewed runtime tree/patch manifest before native or renderer builds. Never edit generated dependencies; deliberate upgrades update the lock, verified tree pins and reviewed patches together. Unknown local dependency edits are preserved by a failed preparation.
+- After a deliberate app dependency lock change, root `npm run runtime:update` derives fresh review pins without changing the active runtime; review them before root `npm ci`. Keep exact prior-tree migration pins and the original legacy transition pin, and never add checkout-local dependency links.
 - Never commit generated `app/output`, logs, user profiles, secrets, temporary data, or local settings.
 
 ## Architecture boundaries
 
-- `core/` is framework-neutral shared infrastructure. It must not import `features/` or `entry/`.
-- `features/<name>/` owns one capability. A feature may import its own files and `core/`, but not another feature.
-- `entry/<process>/` composes features and adapts Electron IPC.
-- Electron objects and system operations should be dependency-injected so unit tests can use fakes.
-- Renderer features call the semantic Clash API in `core/network/clash-api.js`; do not scatter endpoint strings or raw transport calls.
+- Process code imports only its own process and `shared/`. Browser workers cannot import utility workers; renderer code cannot import main, preload, or utility-process modules.
+- `shared/` contains genuinely reused policy/infrastructure, with no Electron or Vue imports. Process-local `core/` owns infrastructure for that process; core modules must not import features or entry adapters.
+- `features/<name>/` owns one capability. Imports may use its own capability (including shared files) and core infrastructure, never another feature.
+- `main/entry` and `renderer/entry` compose features and adapt Electron IPC. Electron objects and system operations must be dependency-injected into behavior modules for tests.
+- Renderer features use semantic Clash clients and the API contracts in `shared/core/network/clash-api.js`. Pass page dependencies through the composition entry. Use named component props, emits, slots or a scoped injection contract for communication.
+- Sandboxed preloads are standalone adapters requiring only Electron. Keep the page main world free of a generic Node/IPC bridge. Follow [Extending the Electron application](docs/development/extending-electron.md) for route and component examples.
+- Readable renderer markup may use sibling `*.template.html` imports exposing `{ render }`. The build compiler and test fixture loader share the same render body; packages retain runtime-only Vue. Keep behavior/DI in checked JavaScript, feature CSS and scope IDs intact, and test templates through the shared Vue fixtures before importing a page in direct Node tests.
 
 ## Product invariants
 
@@ -40,7 +44,8 @@ These rules apply to the whole repository. Preserve user work and keep changes s
 
 ## Tests
 
-- The canonical gate is `npm test` from the repository root. It must work on Windows and Linux with Node 18 or newer.
+- The canonical gate is `npm test` from the repository root. It must work on Windows and Linux with Node 18 or newer. Packaging requires Node 22.12 or newer for the pinned Electron tools.
+- Builds/tests read release metadata; version changes are synchronized only by explicit `npm run release:sync`.
 - Tests live under `app/test/architecture`, `app/test/unit`, and `app/test/integration`; fixtures live under `app/test/fixtures`.
 - Use `npm run test:unit`, `npm run test:integration`, or `npm run test:architecture` for focused work.
 - Add a regression test for every bug fix. Prefer a unit test for policy and an integration test when native-core compatibility is the claim.

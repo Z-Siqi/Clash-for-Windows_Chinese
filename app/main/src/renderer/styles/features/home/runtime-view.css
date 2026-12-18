@@ -1,0 +1,14 @@
+/* home/runtime-view: Sidebar session uptime timer layout */
+
+#main-run-time-view[data-v-05e7144a] {
+  display: flex;
+  align-items: flex-end;
+  /* The connection status occupies the bottom 40px of the same sidebar. */
+  padding-bottom: 40px;
+  box-sizing: border-box;
+}
+
+.timer-text[data-v-05e7144a] {
+  text-align: center;
+  width: 100%;
+}

@@ -1,0 +1,12 @@
+<div class="tray-order-main">
+    <div class="title">{{ labels.show() }}:</div>
+    <draggable class="list left-list" group="tray" :list="array[0]" :item-key="item => item" @change="handleDrag"
+        ><template #item="{ element }"
+            ><img :key="element" class="cursor-move" :src="'static/imgs/tray-' + element + '.png'" alt="" /></template
+    ></draggable>
+    <div class="title">{{ labels.hide() }}:</div>
+    <draggable class="list" group="tray" :list="array[1]" :item-key="item => item" @change="handleDrag"
+        ><template #item="{ element }"
+            ><img :key="element" class="cursor-move" :src="'static/imgs/tray-' + element + '.png'" alt="" /></template
+    ></draggable>
+</div>

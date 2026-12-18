@@ -1,0 +1,62 @@
+<EscCapture class="cfw-tap-dialog" @esc="close" @mousedown="close"
+    ><section
+        class="cfw-tap-card"
+        role="dialog"
+        aria-modal="true"
+        :aria-busy="String(busy)"
+        :aria-label="labels.TAPdeviceManagement()"
+        @mousedown.stop
+    >
+        <div class="cfw-tap-scroll">
+            <header>
+                <span>{{ labels.TAPdeviceManagement() }}</span><TapStatusIcon :installed="installed" :mode="mode" />
+            </header>
+            <p class="cfw-tap-summary">{{ status.label }}</p>
+            <div class="cfw-tap-segments" role="group" :aria-label="labels.tapPermission()">
+                <button
+                    v-for="choice in modeChoices"
+                    :key="choice.mode"
+                    type="button"
+                    :class="{ selected: mode === choice.mode }"
+                    :disabled="busy"
+                    :aria-pressed="String(mode === choice.mode)"
+                    :data-tap-mode="choice.mode"
+                    @click="selectMode(choice.mode)"
+                >
+                    {{ choice.label }}
+                </button>
+            </div>
+            <p class="cfw-tap-description">{{ modeDescription }}</p>
+            <label class="cfw-tap-multicast" style="display: flex; align-items: center; gap: 8px"
+                ><input
+                    type="checkbox"
+                    :disabled="busy"
+                    :checked="allowMulticast"
+                    @change="changeMulticast($event.target.checked)"
+                />{{ labels.tapAllowMulticast() }}</label
+            >
+            <p class="cfw-tap-description">{{ labels.tapAllowMulticastDescribe() }}</p>
+            <details v-if="mode === 'mixin'" class="cfw-tap-examples">
+                <summary>{{ labels.tapAuthorizationExample() }}</summary>
+                <p>{{ labels.tapYamlAuthorization() }}</p>
+                <pre>{{ yamlExample }}</pre>
+                <p>{{ labels.tapJsAuthorization() }}</p>
+                <pre>{{ scriptExample }}</pre>
+            </details>
+            <p class="cfw-tap-summary">{{ labels.TAPinstallDescribe() }}</p>
+            <div class="cfw-tap-actions">
+                <button
+                    v-for="(label, index) in [installed ? labels.update() : labels.install(), labels.uninstall(), labels.customize()]"
+                    :key="index"
+                    type="button"
+                    :disabled="busy"
+                    @click="runAction(index)"
+                >
+                    {{ label }}
+                </button>
+            </div>
+            <p v-if="busy" role="status">{{ labels.pleaseWait() }}</p>
+            <footer><button type="button" :disabled="busy" @click="close">{{ labels.close() }}</button></footer>
+        </div>
+    </section></EscCapture
+>

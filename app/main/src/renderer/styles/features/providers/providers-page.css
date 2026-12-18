@@ -1,0 +1,176 @@
+/* providers/providers-page: ProvidersPage header actions, provider rows, proxy grid, and refresh spinner */
+
+.main-provider-view[data-v-3e34584d] {
+  width: calc(100% - 170px);
+  height: calc(100% - 25px);
+  position: absolute;
+  top: 25px;
+  right: 0;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  z-index: 10;
+  font-size: 16px;
+}
+
+.main-provider-view .card[data-v-3e34584d] {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  width: 100%;
+}
+
+.main-provider-view .card .header[data-v-3e34584d] {
+  min-height: 80px;
+  height: 80px;
+  border-bottom: 1px solid var(--bc);
+  background-color: var(--bgc);
+  width: 100%;
+}
+
+.main-provider-view .card .header .buttons[data-v-3e34584d] {
+  height: 100%;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.main-provider-view .card .header .buttons .btn[data-v-3e34584d] {
+  font-size: 16px;
+  color: var(--mode-switcher-selected-fgc);
+  background-color: var(--mode-switcher-selected-bgc);
+  border-radius: 3px;
+  height: 35px;
+  padding: 0 20px;
+  width: fit-content;
+}
+
+.main-provider-view .card .header .buttons .btn[data-v-3e34584d]:first-child {
+  margin-right: 30px;
+}
+
+.main-provider-view .content[data-v-3e34584d] {
+  padding: 5px 0 40px 0;
+  flex-grow: 1;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  width: 100%;
+  overflow-y: auto;
+}
+
+.main-provider-view .content[data-v-3e34584d]::-webkit-scrollbar {
+  width: 16px;
+}
+
+.main-provider-view .content[data-v-3e34584d]::-webkit-scrollbar-thumb {
+  background-color: var(--scroll-bar-bgc);
+  border-radius: 100px;
+  border: 3px solid var(--bgc);
+}
+
+.main-provider-view .content[data-v-3e34584d]::-webkit-scrollbar-corner {
+  background-color: var(--bgc);
+}
+
+.main-provider-view .content .title[data-v-3e34584d] {
+  margin-top: 10px;
+  font-size: 16px;
+  text-align: center;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--bc);
+}
+
+.main-provider-view .content .items .provider-item[data-v-3e34584d] {
+  padding: 7px 35px 7px 45px;
+  border-bottom: 1px solid var(--bc);
+}
+
+.main-provider-view .content .items .provider-item .provider-item-main[data-v-3e34584d] {
+  display: flex;
+  align-items: center;
+}
+
+.main-provider-view .content .items .provider-item .provider-item-main .name-type[data-v-3e34584d] {
+  display: flex;
+  align-items: center;
+}
+
+.main-provider-view .content .items .provider-item .provider-item-main .name-type .name[data-v-3e34584d] {
+  font-size: 16px;
+  max-width: 180px;
+  overflow: clip;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.main-provider-view .content .items .provider-item .provider-item-main .update-hint[data-v-3e34584d] {
+  font-size: 14px;
+  color: var(--proxy-item-hint-c);
+}
+
+.main-provider-view .content .items .provider-item .provider-item-main .error-hint[data-v-3e34584d] {
+  color: var(--proxy-item-latency-offline-c);
+  font-size: 12px;
+  max-width: 500px;
+  text-overflow: ellipsis;
+  white-space: normal;
+  overflow: hidden;
+}
+
+.main-provider-view .content .items .provider-item .provider-item-main .empty[data-v-3e34584d] {
+  flex-grow: 1;
+}
+
+.main-provider-view .content .items .provider-item .provider-item-main .icon-btn[data-v-3e34584d] {
+  width: 30px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 3px;
+}
+
+.main-provider-view .content .items .provider-item .provider-item-main .icon-btn[data-v-3e34584d]:hover {
+  background-color: rgba(0,0,0,.123);
+}
+
+.main-provider-view .content .items .provider-item .provider-item-main .icon-btn:hover *[data-v-3e34584d] {
+  cursor: pointer;
+}
+
+.main-provider-view .content .items .provider-item .provider-item-main .icon-btn .rotating[data-v-3e34584d] {
+  animation: downloading-3e34584d 1s infinite;
+  animation-timing-function: linear;
+}
+
+@keyframes downloading-3e34584d {
+  from {
+    transform: rotate(0deg);
+  }
+
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.main-provider-view .content .items .provider-item .provider-item-main .icon-btn svg[data-v-3e34584d] {
+  width: 20px;
+  height: 20px;
+  fill: var(--fgc);
+}
+
+.main-provider-view .content .items .provider-item .time[data-v-3e34584d] {
+  font-size: 14px;
+}
+
+.main-provider-view .content .items .provider-item .proxies[data-v-3e34584d] {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, 130px);
+  font-size: 14px;
+}
+
+.main-provider-view .content .items .provider-item .proxies .proxy-item[data-v-3e34584d] {
+  height: 80px;
+}

@@ -1,0 +1,18 @@
+{
+    "compilerOptions": {
+        "allowJs": true,
+        "checkJs": true,
+        "resolveJsonModule": true,
+        "maxNodeModuleJsDepth": 0,
+        "strict": true,
+        "skipLibCheck": false,
+        "noEmit": true,
+        "target": "ES2022",
+        "module": "commonjs",
+        "moduleResolution": "node",
+        "paths": { "monaco-editor": ["./node_modules/monaco-editor/esm/vs/index.d.ts"] },
+        "types": ["node"]
+    },
+    "include": ["app/main/src/**/*.js", "app/main/src/**/*.d.ts", "app/test/types/**/*.js", "types/**/*.d.ts"],
+    "exclude": ["node_modules", "app/main/node_modules"]
+}

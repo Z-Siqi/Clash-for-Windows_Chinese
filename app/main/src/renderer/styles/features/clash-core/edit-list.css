@@ -1,0 +1,38 @@
+/* clash-core/edit-list-view: EditListView string list editor rows and add/remove buttons */
+
+.main-edit-list-view .item[data-v-3ea6d831] {
+  display: flex;
+  margin-bottom: 5px;
+  height: 25px;
+}
+
+.main-edit-list-view .item input[data-v-3ea6d831] {
+  width: calc(100% - 30px);
+  outline: none;
+  border-top-left-radius: 3px;
+  border-bottom-left-radius: 3px;
+  padding: 0 10px;
+  flex-grow: 1;
+}
+
+.main-edit-list-view .btn-add[data-v-3ea6d831] {
+  width: 100%;
+  height: 25px;
+  border-radius: 3px;
+  border: 1px solid #41b883;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+.main-edit-list-view .btn-remove[data-v-3ea6d831] {
+  height: 100%;
+  width: 30px;
+  border-top-right-radius: 3px;
+  border-bottom-right-radius: 3px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  background-color: #d44545;
+  border-left-color: rgba(0,0,0,0);
+}

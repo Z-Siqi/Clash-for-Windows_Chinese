@@ -1,0 +1,74 @@
+/* renderer-ui/diff-editor: DiffEditor ($diff) Monaco diff modal and action buttons */
+
+.main-diff-view[data-v-c878e8f6] {
+  width: 100%;
+  height: calc(100% - 25px);
+  position: fixed;
+  top: 25px;
+  left: 0px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  z-index: 100;
+}
+
+.main-diff-view .card[data-v-c878e8f6] {
+  width: calc(100% - 100px);
+  height: calc(100% - 100px);
+  border-radius: 5px;
+  position: absolute;
+  top: 50px;
+  left: 50px;
+  overflow: hidden;
+  box-shadow: 0px 0px 10px rgba(0,0,0,.5);
+}
+
+.main-diff-view .card .editor[data-v-c878e8f6] {
+  width: 100%;
+  height: calc(100% + 1px);
+}
+
+.main-diff-view .card .btns[data-v-c878e8f6] {
+  position: absolute;
+  bottom: 0px;
+  right: 0px;
+  display: flex;
+  z-index: 100;
+  color: #fff;
+  margin-right: 50px;
+  margin-bottom: 10px;
+  font-size: 14px;
+}
+
+.main-diff-view .card .btns div[data-v-c878e8f6] {
+  margin-left: 10px;
+  width: 30px;
+  height: 30px;
+  text-align: center;
+  border-radius: 3px;
+  box-shadow: 0px 0px 10px rgba(0,0,0,.2);
+}
+
+.main-diff-view .card .btns div svg[data-v-c878e8f6] {
+  width: 24px;
+  height: 24px;
+  margin: 3px;
+  fill: #fff;
+}
+
+.main-diff-view .card .btns .abort-btn[data-v-c878e8f6] {
+  margin-bottom: 10px;
+  background-color: #ea4079;
+}
+
+.main-diff-view .card .btns .save-btn[data-v-c878e8f6] {
+  background-color: #41b883;
+}
+
+.main-diff-view .card .btns .change-btn-off[data-v-c878e8f6] {
+  background-color: #797979;
+}
+
+.main-diff-view .card .btns .change-btn-on[data-v-c878e8f6] {
+  background-color: #41b883;
+}

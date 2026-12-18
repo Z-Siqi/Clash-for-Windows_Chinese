@@ -1,0 +1,13 @@
+<div class="main-key-capture">
+    <input
+        :class="{ recording: isRecording }"
+        style="padding: 10px"
+        :placeholder="hint"
+        readonly
+        :value="shortcut"
+        @click="handleClick"
+        @keydown="handleKeyDown"
+        @blur="handleBlur"
+    />
+    <div class="hint" :class="{ 'hint-hide': !isRecording }">{{ labels.pressEnterStop() }}</div>
+</div>

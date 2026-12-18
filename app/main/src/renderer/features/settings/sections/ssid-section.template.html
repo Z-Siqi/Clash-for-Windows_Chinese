@@ -1,0 +1,25 @@
+<div class="item">
+    <div class="relative flex items-center">
+        <div>{{ labels.strategy() }}</div>
+        <Info
+            ><div>{{ labels.strategyDescribe() }} <a :href="SSID_DOCS_URL">{{ labels.onlineDocs() }}</a></div></Info
+        >
+    </div>
+
+    <div class="flex-grow" />
+
+    <MoreHint v-bind="actionControl(labels.edit(), viewModel.handleEditSSIDStrategy, true)" />
+</div>
+
+<div class="item">
+    <div class="relative flex items-center">
+        <div>{{ labels.getCurrentSSID() }}</div>
+        <Info
+            ><div>{{ labels.getCurrentSSIDDescribe() }} <span class="quote">,</span></div></Info
+        >
+    </div>
+
+    <div class="flex-grow" />
+
+    <MoreHint v-bind="actionControl(labels.fetch(), viewModel.handleFetchCurrentSSID, false)" />
+</div>

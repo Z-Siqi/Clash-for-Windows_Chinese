@@ -2,12 +2,18 @@
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { createConnectionPipeline } = require("../../main/dist/electron/features/connections/connection-pipeline");
+const { createConnectionPipeline } = require("../../main/src/renderer/features/connections/connection-pipeline");
 
 function fixture() {
-    const sent = [], views = [];
-    const worker = { postMessage: message => sent.push(message), terminate() { this.stopped = true; } };
-    return { worker, sent, views, pipeline: createConnectionPipeline({ worker, onView: view => views.push(view) }) };
+    const sent = [],
+        views = [];
+    const worker = {
+        postMessage: (message) => sent.push(message),
+        terminate() {
+            this.stopped = true;
+        }
+    };
+    return { worker, sent, views, pipeline: createConnectionPipeline({ worker, onView: (view) => views.push(view) }) };
 }
 
 test("worker backpressure retains one latest raw snapshot and does not starve live views", () => {
@@ -33,7 +39,8 @@ test("worker backpressure retains one latest raw snapshot and does not starve li
 
 test("disposing a page rejects pending worker commands and ignores late results", async () => {
     const { worker, pipeline, views } = fixture();
-    const first = pipeline.command("beginClose"), second = pipeline.command("closeBatch");
+    const first = pipeline.command("beginClose"),
+        second = pipeline.command("closeBatch");
     pipeline.dispose();
     await assert.rejects(first, /stopped/);
     await assert.rejects(second, /stopped/);

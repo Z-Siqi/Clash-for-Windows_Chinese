@@ -1,0 +1,28 @@
+/* renderer-ui/simple-input: SimpleInput text field and unit suffix */
+
+.main-simple-input[data-v-0f00486f] {
+  position: relative;
+  width: 250px;
+}
+
+.main-simple-input input[data-v-0f00486f] {
+  width: 100%;
+  text-align: center;
+  border: none;
+  outline-style: none;
+  background-color: var(--setting-input-bgc);
+  color: var(--fgc);
+  height: 25px;
+  box-shadow: 1px 1px 4px 1px rgba(50,50,50,.04);
+  border-radius: 2px;
+}
+
+.main-simple-input .suffix[data-v-0f00486f] {
+  position: absolute;
+  right: 10px;
+  top: 0;
+  height: 25px;
+  line-height: 25px;
+  color: var(--menu-fgc);
+  font-size: 13px;
+}

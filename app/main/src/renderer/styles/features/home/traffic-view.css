@@ -1,0 +1,28 @@
+/* home/clash-traffic-view: ClashTrafficView sidebar upload/download speed grid */
+
+.grid[data-v-4f5120b9] {
+  background-color: var(--mbgc);
+  padding: 0;
+  width: 100%;
+  text-align: center;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  font-size: .8em;
+  letter-spacing: .5px;
+}
+
+.grid div[data-v-4f5120b9] {
+  width: 100%;
+  display: flex;
+  align-items: baseline;
+  padding: 0 40px;
+  justify-content: space-between;
+}
+
+.main-clash-traffic-view[data-v-4f5120b9] {
+  height: 80px;
+  display: flex;
+  flex-direction: column;
+  border-bottom: 1px solid var(--bc);
+}

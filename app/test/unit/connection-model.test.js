@@ -3,20 +3,29 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { performance } = require("node:perf_hooks");
-const { createConnectionModel, windowRange, MAX_VISIBLE } = require("../../main/dist/electron/features/connections/connection-model");
-const { normalizeConnectionsSnapshot } = require("../../main/dist/electron/features/clash-core/core-api-compat");
+const {
+    createConnectionModel,
+    windowRange,
+    MAX_VISIBLE
+} = require("../../main/src/shared/features/connections/connection-model");
+const { normalizeConnectionsSnapshot } = require("../../main/src/shared/features/clash-core/core-api-compat");
 const { largeConnections } = require("../fixtures/large-connections");
 
-test("100,000 connections: linear previous-ID lookup, bounded viewport, full search and detail", t => {
+test("100,000 connections: linear previous-ID lookup, bounded viewport, full search and detail", (t) => {
     const model = createConnectionModel({ normalizeSnapshot: normalizeConnectionsSnapshot });
     model.ingest({ connections: largeConnections(), uploadTotal: 12 }, 1000);
     const input = largeConnections(100000, 2048).reverse();
     // A regression to Array.find(previous) fails immediately instead of hanging the suite.
     const originalFind = Array.prototype.find;
-    Array.prototype.find = () => { throw Error("quadratic previous connection lookup"); };
+    Array.prototype.find = () => {
+        throw Error("quadratic previous connection lookup");
+    };
     const started = performance.now();
-    try { model.ingest({ connections: input, uploadTotal: 24 }, 3000); }
-    finally { Array.prototype.find = originalFind; }
+    try {
+        model.ingest({ connections: input, uploadTotal: 24 }, 3000);
+    } finally {
+        Array.prototype.find = originalFind;
+    }
     const view = model.view({ sort: 4, detailId: "connection-99999", top: 6400000 });
     assert.equal(view.count, 100000);
     assert.ok(view.rows.length <= MAX_VISIBLE);
@@ -31,7 +40,11 @@ test("100,000 connections: linear previous-ID lookup, bounded viewport, full sea
     assert.equal(exact.rows[0].id, "connection-99999");
     assert.ok(exact.labels.length <= MAX_VISIBLE);
     assert.equal(exact.labelRange.height, 3200000);
-    assert.equal(model.view({ search: "[", sort: 4 }).count, 100000, "invalid regex preserves legacy match-all behavior");
+    assert.equal(
+        model.view({ search: "[", sort: 4 }).count,
+        100000,
+        "invalid regex preserves legacy match-all behavior"
+    );
     t.diagnostic(`100k ingest/sort/filter: ${(performance.now() - started).toFixed(1)}ms in worker model`);
 });
 
@@ -43,7 +56,8 @@ test("sorting, reversal, counter resets and stable filtered-close batches", () =
     assert.equal(model.view({ sort: 4, reverse: true }).rows[0].id, "connection-34");
     model.beginClose({ search: "network=tcp", sort: 4 });
     model.ingest({ connections: [] }, 3000);
-    const first = model.closeBatch(), second = model.closeBatch();
+    const first = model.closeBatch(),
+        second = model.closeBatch();
     assert.equal(first.length, 16);
     assert.deepEqual(second, ["connection-32", "connection-34"]);
     assert.deepEqual(model.closeBatch(), []);
@@ -57,7 +71,10 @@ test("sort messages accept only supported numeric choices without invoking inher
     model.ingest({ connections: largeConnections(5).reverse() });
     for (const sort of ["sort", "reverse", "constructor", "__proto__", "toString", "0", -1, 99, null, {}]) {
         const view = model.view({ sort });
-        assert.deepEqual(view.rows.map(row => row.id), ["connection-0", "connection-1", "connection-2", "connection-3", "connection-4"]);
+        assert.deepEqual(
+            view.rows.map((row) => row.id),
+            ["connection-0", "connection-1", "connection-2", "connection-3", "connection-4"]
+        );
         model.beginClose({ sort });
         assert.equal(model.closeBatch().length, 5);
     }

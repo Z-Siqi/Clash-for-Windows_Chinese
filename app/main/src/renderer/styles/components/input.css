@@ -1,0 +1,118 @@
+/* renderer-ui/input: InputView ($input) prompt modal, fields, and validation messages */
+
+.main-input-view-plugin[data-v-15034054] {
+  width: 100%;
+  height: calc(100% - 25px);
+  position: fixed;
+  top: 25px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: #000;
+  z-index: 1000;
+}
+
+.card-main[data-v-15034054] {
+  border-radius: 2px;
+  max-width: 390px;
+  max-height: calc(100% - 40px);
+}
+
+.card-content[data-v-15034054] {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-around;
+}
+
+.content-title[data-v-15034054] {
+  margin: 15px 20px 0 20px;
+  font-size: 1.2em;
+  margin-bottom: 15px;
+}
+
+.content-hint[data-v-15034054] {
+  font-size: .9em;
+  margin: -5px 20px 5px 20px;
+  color: #179bbb;
+}
+
+.content-items[data-v-15034054] {
+  border-top: 1px solid rgba(128,128,128,.178);
+  border-bottom: 1px solid rgba(128,128,128,.178);
+  overflow-y: auto;
+  overflow-x: hidden;
+  max-height: 360px;
+  padding: 0 20px;
+}
+
+.content-items[data-v-15034054]::-webkit-scrollbar {
+  width: 4px;
+  background-color: rgba(151,151,151,0.4117647059);
+}
+
+.content-items[data-v-15034054]::-webkit-scrollbar-thumb {
+  background-color: #3e3c4d;
+}
+
+.content-item[data-v-15034054] {
+  display: flex;
+  margin: 5px 0px 10px 0px;
+  align-items: baseline;
+  flex-direction: column;
+  justify-content: space-between;
+  height: fit-content;
+}
+
+.item-key[data-v-15034054] {
+  margin-bottom: 5px;
+  font-size: 16px;
+}
+
+.error-hint[data-v-15034054] {
+  font-size: .9em;
+  color: red;
+  margin: 10px 20px 0 20px;
+}
+
+.card-btns[data-v-15034054] {
+  margin-top: 10px;
+  margin-bottom: 20px;
+  display: flex;
+  justify-content: space-around;
+}
+
+.btn[data-v-15034054] {
+  cursor: pointer;
+  color: #fff;
+  width: 100px;
+  height: 40px;
+  text-align: center;
+  line-height: 40px;
+  border-radius: 3px;
+}
+
+.btn-cancel[data-v-15034054] {
+  background-color: #676475;
+}
+
+.btn-ok[data-v-15034054] {
+  background-color: #3e3c4d;
+}
+
+span[data-v-15034054] {
+  color: red;
+}
+
+textarea[data-v-15034054] {
+  cursor: pointer;
+  font-size: 14px;
+  outline: none;
+  padding: 10px 5px;
+  width: 350px;
+  resize: none;
+  font-family: inherit;
+  max-height: 200px;
+  overflow-y: auto;
+}

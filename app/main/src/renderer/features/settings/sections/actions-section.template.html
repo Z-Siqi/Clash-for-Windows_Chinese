@@ -1,0 +1,16 @@
+<div class="item">
+    <div :title="labels.actionScriptsEnabledDescribe()">{{ labels.actionScriptsEnabled() }}</div>
+    <SwitchView v-bind="switchControl('actionScriptsEnabled', viewModel.settings.actionScriptsEnabled !== false)" />
+</div>
+<div class="item">
+    <div class="flex items-center">
+        <div>{{ labels.script() }}</div>
+        <Info>{{ labels.scriptActionDescribe() }}, <a :href="ACTIONS_DOCS_URL">{{ labels.onlineDocs() }}</a></Info>
+    </div>
+    <MoreHint v-bind="actionControl(labels.edit(), viewModel.handleEditActionScripts, false)" />
+</div>
+
+<div class="item">
+    <div>{{ labels.consoleOutput() }}</div>
+    <MoreHint v-bind="actionControl(labels.openFile(), viewModel.handleOpenActionScriptsConsoleFile, false)" />
+</div>

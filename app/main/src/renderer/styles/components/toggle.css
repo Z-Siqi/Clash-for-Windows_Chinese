@@ -1,0 +1,78 @@
+/* renderer-ui/toggle: Toggle switch control and thumb slide transitions */
+
+.main[data-v-37d0be30] {
+  border: 2px solid var(--switch-bgc);
+  background-color: var(--switch-bgc);
+  border-radius: 40px;
+  width: 34px;
+  height: 20px;
+  box-shadow: 0px 0px 5px 1px rgba(50,50,50,0);
+  display: flex;
+  padding: 0 2px;
+  align-items: center;
+}
+
+.main *[data-v-37d0be30] {
+  cursor: pointer;
+}
+
+.text[data-v-37d0be30] {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: calc(100% - 0px);
+  height: calc(100% - 4px);
+}
+
+.base[data-v-37d0be30] {
+  width: calc(100% - 17px);
+  height: 100%;
+}
+
+.text-font[data-v-37d0be30] {
+  letter-spacing: 0px;
+  text-align: center;
+  font-size: 12px;
+  margin-bottom: 8px;
+  color: #fff;
+}
+
+.tint-right[data-v-37d0be30] {
+  background-color: #d44545;
+  border-radius: 20px;
+  width: 12px;
+}
+
+.tint-left[data-v-37d0be30] {
+  background-color: #13af42;
+  border-radius: 20px;
+  width: 12px;
+}
+
+.move-left-enter-active[data-v-37d0be30] {
+  transition: all .2s ease;
+}
+
+.move-left-leave-active[data-v-37d0be30] {
+  transition: all .1s ease-out;
+}
+
+.move-left-enter-from[data-v-37d0be30],
+.move-left-leave-to[data-v-37d0be30] {
+  transform: translateX(-10px);
+  opacity: 0;
+}
+
+.move-right-enter-active[data-v-37d0be30] {
+  transition: all .2s ease;
+}
+
+.move-right-leave-active[data-v-37d0be30] {
+  transition: all .1s ease-out;
+}
+
+.move-right-enter-from[data-v-37d0be30],
+.move-right-leave-to[data-v-37d0be30] {
+  transform: translateX(10px);
+  opacity: 0;
+}

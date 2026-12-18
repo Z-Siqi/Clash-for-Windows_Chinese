@@ -1,0 +1,78 @@
+/* connections/connection-info-view: ConnectionInfoView detail overlay card and selectable metadata rows */
+
+.main[data-v-947c6bac] {
+  width: 100%;
+  height: 100%;
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: #000;
+  z-index: 10;
+}
+
+.main *[data-v-947c6bac] {
+  user-select: text;
+}
+
+.main[data-v-947c6bac] * {
+  user-select: text;
+}
+
+.card-main[data-v-947c6bac] {
+  border-radius: 2px;
+  max-width: 60%;
+  max-height: 90%;
+  min-width: 420px;
+  height: fit-content;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-around;
+  box-shadow: 0px 0px 10px 3px rgba(14,14,14,.164);
+}
+
+.card-content[data-v-947c6bac] {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.content-title[data-v-947c6bac] {
+  font-size: 20px;
+  line-height: 60px;
+  height: 60px;
+}
+
+.content-list[data-v-947c6bac] {
+  overflow-y: auto;
+  overflow-x: hidden;
+  flex-grow: 1;
+}
+
+.content-list[data-v-947c6bac]::-webkit-scrollbar {
+  width: 4px;
+  background-color: rgba(151,151,151,0.4117647059);
+}
+
+.content-list[data-v-947c6bac]::-webkit-scrollbar-thumb {
+  background-color: #3e3c4d;
+}
+
+.content-item[data-v-947c6bac] {
+  border-bottom: 1px solid rgba(50,50,50,.1);
+  display: flex;
+  align-items: baseline;
+  flex-direction: column;
+  justify-content: center;
+  word-break: break-word;
+}
+
+.item-key[data-v-947c6bac] {
+  font-size: 16px;
+}
+
+.item-value[data-v-947c6bac] {
+  font-size: 14px;
+}

@@ -5,61 +5,30 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const root = path.resolve(__dirname, "../../..");
-const electronRoot = path.join(root, "app/main/dist/electron");
-const featureRoot = path.join(electronRoot, "features");
-const coreRoot = path.join(electronRoot, "core");
-
-const jsFiles = directory => fs.readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
-    const value = path.join(directory, entry.name);
-    return entry.isDirectory() ? jsFiles(value) : entry.name.endsWith(".js") ? [value] : [];
-});
-const localRequires = file => {
-    const source = fs.readFileSync(file, "utf8");
-    return [...source.matchAll(/require\(["'](\.[^"']+)["']\)/g)].map(match => match[1]);
-};
-const normalized = value => path.normalize(value).toLowerCase();
-
-for (const file of jsFiles(featureRoot)) {
-    const relative = path.relative(featureRoot, file);
-    const owner = relative.split(path.sep)[0];
-    for (const request of localRequires(file)) {
-        const target = normalized(path.resolve(path.dirname(file), request));
-        assert.equal(
-            target.startsWith(normalized(path.join(featureRoot, owner)) + path.sep)
-                || target.startsWith(normalized(coreRoot) + path.sep),
-            true,
-            `${relative} crosses its feature boundary via ${request}`
-        );
-    }
+const electronRoot = path.join(root, "app/main/src");
+const featureRoot = path.join(electronRoot, "renderer/features");
+const jsFiles = (directory) =>
+    fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+        const value = path.join(directory, entry.name);
+        return entry.isDirectory() ? jsFiles(value) : entry.name.endsWith(".js") ? [value] : [];
+    });
+const { assertSourceBoundaries } = require("../helpers/source-boundaries");
+for (const file of jsFiles(electronRoot)) {
+    assertSourceBoundaries(electronRoot, file, fs.readFileSync(file, "utf8"));
 }
-
-for (const file of jsFiles(coreRoot)) {
-    for (const request of localRequires(file)) {
-        const target = normalized(path.resolve(path.dirname(file), request));
-        assert.equal(
-            target.startsWith(normalized(coreRoot) + path.sep),
-            true,
-            `${path.relative(coreRoot, file)} makes core depend on ${request}`
-        );
-    }
-}
-
-assert.equal(
-    fs.existsSync(path.join(featureRoot, "register-core-ipc.js")),
-    false,
-    "cross-feature composition belongs in entry/, not features/"
-);
-assert.equal(
-    fs.existsSync(path.join(electronRoot, "entry/main/register-core-ipc.js")),
-    true
+assert.ok(fs.existsSync(path.join(electronRoot, "main/entry/register-core-ipc.js")));
+assert.ok(
+    fs.readFileSync(path.join(electronRoot, "main/index.js"), "utf8").includes('require("./entry/start-application")')
 );
 
-const rendererSource = fs.readFileSync(path.join(electronRoot, "renderer.js"), "latin1");
-const mainSource = fs.readFileSync(path.join(electronRoot, "main.js"), "utf8");
+const rendererSource = fs.readFileSync(path.join(electronRoot, "renderer/index.js"), "latin1");
+const mainSource = fs.readFileSync(path.join(electronRoot, "main/index.js"), "utf8");
 const homePageSource = jsFiles(path.join(featureRoot, "home"))
-    .map(file => fs.readFileSync(file, "utf8")).join("\n");
-const rendererEntrySource = jsFiles(path.join(electronRoot, "entry/renderer"))
-    .map(file => fs.readFileSync(file, "utf8")).join("\n");
+    .map((file) => fs.readFileSync(file, "utf8"))
+    .join("\n");
+const rendererEntrySource = jsFiles(path.join(electronRoot, "renderer/entry"))
+    .map((file) => fs.readFileSync(file, "utf8"))
+    .join("\n");
 const rendererDelegationSource = `${rendererSource}\n${rendererEntrySource}\n${homePageSource}`;
 assert.doesNotMatch(
     rendererEntrySource,
@@ -86,19 +55,46 @@ assert.doesNotMatch(
     "renderer features must not invoke Axios transport directly"
 );
 
-for (const call of ["refreshRendererProfile(this,", "createRendererAppModule({", "createRendererStore({", "createRendererConfiguration(this,", "mountRendererApplication({", "createRendererRouter({", "createRendererCapabilities({", "persistSelection({"]) {
+for (const call of [
+    "refreshRendererProfile(this,",
+    "createRendererAppModule({",
+    "createRendererStore({",
+    "createRendererConfiguration(this)",
+    "mountRendererApplication({",
+    "createRendererRouter({",
+    "createRendererCapabilities({",
+    "persistSelection({"
+]) {
     assert.equal(rendererDelegationSource.includes(call), true, `renderer composition must delegate via ${call}`);
 }
 for (const factory of [
-    "createProfileDownloadClient", "createUserScriptClient", "createFeedbackPage",
-    "createIntervalScheduler", "createServerPageWorkflow",
-    "createProfileEditor", "createRuleEditor", "createServerPage", "createProvidersPage",
-    "createRouterPage", "createGeneralPageWorkflow", "createGeneralPage", "createHomePage",
-    "createSettingsPage", "createProxiesPage", "createConnectionsPage", "createLogsPage"
+    "createProfileDownloadClient",
+    "createUserScriptClient",
+    "createFeedbackPage",
+    "createIntervalScheduler",
+    "createServerPageWorkflow",
+    "createProfileEditor",
+    "createRuleEditor",
+    "createServerPage",
+    "createProvidersPage",
+    "createRouterPage",
+    "createGeneralPageWorkflow",
+    "createGeneralPage",
+    "createHomePage",
+    "createSettingsPage",
+    "createProxiesPage",
+    "createConnectionsPage",
+    "createLogsPage"
 ]) {
     assert.equal(rendererEntrySource.includes(factory), true, `missing renderer feature delegation: ${factory}`);
 }
-for (const oldOwner of ["SAVE_SETTINGS_OBJECT: function", "SAVE_PROFILES: function", "restore at index:", "./providers/proxy/", "new(s().Store)"]) {
+for (const oldOwner of [
+    "SAVE_SETTINGS_OBJECT: function",
+    "SAVE_PROFILES: function",
+    "restore at index:",
+    "./providers/proxy/",
+    "new(s().Store)"
+]) {
     assert.equal(rendererSource.includes(oldOwner), false, `extracted owner returned to renderer: ${oldOwner}`);
 }
 
@@ -107,12 +103,12 @@ for (const oldOwner of [
     'message: "[Parser Error] "',
     'const c = require("original-fs");',
     'id: "lazy-image-view clickable"',
-    'https://github.com/Z-Siqi/Clash-for-Windows_Chinese-Attached',
-    'hdiutil attach',
-    'intervalId: r,',
-    'handleUpdateAllProfiles: function',
-    'handleEditMixedPort: function',
-    'serviceNeedUpdate: !1',
+    "https://github.com/Z-Siqi/Clash-for-Windows_Chinese-Attached",
+    "hdiutil attach",
+    "intervalId: r,",
+    "handleUpdateAllProfiles: function",
+    "handleEditMixedPort: function",
+    "serviceNeedUpdate: !1",
     'name: "TunSettingsView"',
     'name: "EditListView"',
     'name: "EditObjectView"',
@@ -140,25 +136,68 @@ for (const oldOwner of [
     "startLatencyTest: function",
     "openLogStream: function"
 ]) {
-    assert.equal(rendererSource.includes(oldOwner), false, `extracted remaining page owner returned to bundle: ${oldOwner}`);
+    assert.equal(
+        rendererSource.includes(oldOwner),
+        false,
+        `extracted remaining page owner returned to bundle: ${oldOwner}`
+    );
 }
 
-for (const oldOwner of ["class Language {", "mixinScrollTop: 0", "h.ZP.mixin({", "name: \"EscCapture\"", "name: \"AlertView\"", "name: \"CodeView\"", "name: \"DiffView\"", "name: \"ScriptView\"", "name: \"ToastView\"", "registerCompletionItemProvider(\"yaml\""]) {
+for (const oldOwner of [
+    "class Language {",
+    "mixinScrollTop: 0",
+    "h.ZP.mixin({",
+    'name: "EscCapture"',
+    'name: "AlertView"',
+    'name: "CodeView"',
+    'name: "DiffView"',
+    'name: "ScriptView"',
+    'name: "ToastView"',
+    'registerCompletionItemProvider("yaml"'
+]) {
     assert.equal(rendererSource.includes(oldOwner), false, `renderer foundation owner returned to bundle: ${oldOwner}`);
 }
-for (const name of ["simple-input", "esc-capture", "hint", "info-icon", "navigator", "select-view", "toggle", "alert", "code-editor", "diff-editor", "dns", "input", "menu", "script-editor", "select", "toast"]) {
-    const factory = `create${name.split("-").map(part => part[0].toUpperCase() + part.slice(1)).join("")}`;
+for (const name of [
+    "simple-input",
+    "esc-capture",
+    "hint",
+    "info-icon",
+    "navigator",
+    "select-view",
+    "toggle",
+    "alert",
+    "code-editor",
+    "diff-editor",
+    "dns",
+    "input",
+    "menu",
+    "script-editor",
+    "select",
+    "toast"
+]) {
+    const factory = `create${name
+        .split("-")
+        .map((part) => part[0].toUpperCase() + part.slice(1))
+        .join("")}`;
     assert.equal(rendererEntrySource.includes(factory), true, `missing component delegation: ${name}`);
 }
 for (const file of jsFiles(path.join(featureRoot, "renderer-ui"))) {
     const source = fs.readFileSync(file, "utf8");
     assert.doesNotMatch(source, /\bi\(\d+\)/, `shared UI must not depend on numeric webpack IDs: ${file}`);
-    assert.doesNotMatch(source, /\.clashAxiosClient\.(get|put|patch|delete|post)\(/, `shared UI must use semantic Clash API: ${file}`);
+    assert.doesNotMatch(
+        source,
+        /\.clashAxiosClient\.(get|put|patch|delete|post)\(/,
+        `shared UI must use semantic Clash API: ${file}`
+    );
 }
 
 const generalPageSource = fs.readFileSync(path.join(featureRoot, "clash-core/general-page.js"), "utf8");
 assert.doesNotMatch(generalPageSource, /\bi\(\d+\)/, "General page must not depend on numeric webpack module IDs");
-assert.doesNotMatch(generalPageSource, /\b(modifyState|VERSION)\b/, "General page globals must be injected by its adapter");
+assert.doesNotMatch(
+    generalPageSource,
+    /\b(modifyState|VERSION)\b/,
+    "General page globals must be injected by its adapter"
+);
 
 for (const relative of [
     "providers/page.js",

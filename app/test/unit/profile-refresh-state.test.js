@@ -2,11 +2,16 @@
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { trackProfileRefresh, readStableProfileState } = require("../../main/dist/electron/core/network/profile-refresh-state");
+const {
+    trackProfileRefresh,
+    readStableProfileState
+} = require("../../main/src/shared/core/network/profile-refresh-state");
 
 function deferred() {
     let resolve;
-    const promise = new Promise(done => { resolve = done; });
+    const promise = new Promise((done) => {
+        resolve = done;
+    });
     return { promise, resolve };
 }
 
@@ -17,7 +22,10 @@ test("entering Proxies during queued TUN refreshes waits for restored selection"
     let selected = "default";
     let reads = 0;
     trackProfileRefresh(api, first.promise);
-    const reading = readStableProfileState(api, async () => { reads++; return selected; });
+    const reading = readStableProfileState(api, async () => {
+        reads++;
+        return selected;
+    });
     trackProfileRefresh(api, second.promise);
     first.resolve();
     await Promise.resolve();
@@ -33,7 +41,7 @@ test("a controller response overlapping a refresh is discarded and read again", 
     const response = deferred();
     const refresh = deferred();
     let reads = 0;
-    const reading = readStableProfileState(api, () => ++reads === 1 ? response.promise : "chosen");
+    const reading = readStableProfileState(api, () => (++reads === 1 ? response.promise : "chosen"));
     trackProfileRefresh(api, refresh.promise);
     response.resolve("default");
     refresh.resolve();

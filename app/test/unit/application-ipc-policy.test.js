@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { registerApplicationIpc } = require("../../main/dist/electron/features/application/register-application-ipc");
+const { registerApplicationIpc } = require("../../main/src/main/features/application/register-application-ipc");
 
 test("application IPC rejects subframes and strips executable overrides from login settings", () => {
     const handlers = {};
@@ -10,8 +10,22 @@ test("application IPC rejects subframes and strips executable overrides from log
     const webContents = { mainFrame };
     const settings = [];
     registerApplicationIpc({
-        ipcMain: { handle(channel, callback) { handlers[channel] = callback; }, on(channel, callback) { handlers[channel] = callback; } },
-        getMainWindow: () => ({ webContents }), platform: "win32", app: { setLoginItemSettings: value => settings.push(value), quit() { throw new Error("Unauthorized quit"); } }
+        ipcMain: {
+            handle(channel, callback) {
+                handlers[channel] = callback;
+            },
+            on(channel, callback) {
+                handlers[channel] = callback;
+            }
+        },
+        getMainWindow: () => ({ webContents }),
+        platform: "win32",
+        app: {
+            setLoginItemSettings: (value) => settings.push(value),
+            quit() {
+                throw new Error("Unauthorized quit");
+            }
+        }
     });
     const event = { sender: webContents, senderFrame: mainFrame };
     assert.throws(() => handlers.app({ ...event, senderFrame: {} }, "getVersion"), /sender/);

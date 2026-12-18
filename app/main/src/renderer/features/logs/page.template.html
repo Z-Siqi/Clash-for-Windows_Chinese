@@ -1,0 +1,77 @@
+<div class="main-log-view w-full">
+    <div class="title">
+        <div class="text flex-shrink-0">
+            <div>{{ labels.requestLogs() }}</div>
+            <div class="hint">{{ labels.chains() + selectedModeLabel }}</div>
+        </div>
+        <div class="relative w-full mx-4" :title="searchTextReg">
+            <input
+                ref="search-text-input"
+                v-model="searchText"
+                class="outline-none text-base w-full h-[35px] pl-3 pr-6"
+                :type="labels.text()"
+                :placeholder="labels.search()"
+            />
+            <span
+                v-if="searchText"
+                class="icon text-sm absolute right-2 h-full flex top-0 items-center clickable"
+                @click="clearSearch"
+                >close</span
+            >
+        </div>
+        <div class="btns">
+            <div class="flex gap-y-1 flex-col text-base">
+                <SelectView
+                    class="mr-4"
+                    :items="labels.simpleAndDetailed()"
+                    :index="logStyle"
+                    @select="logStyle = $event"
+                />
+                <SelectView class="mr-4" :items="labels.infoAndDebug()" :index="logLevel" @select="logLevel = $event" />
+            </div>
+            <div class="button button-clear mr-2" @click="handleClear">{{ labels.clear() }}</div>
+            <div :class="buttonStyle" @click="handleBtnClick">{{ buttonText }}</div>
+        </div>
+    </div>
+    <div ref="list" class="log-list w-full">
+        <div v-if="listData.length === 0" class="empty-list">
+            <div>{{ labels.emptyLogList() }}</div>
+            <div>{{ labels.refreshBrowserMakeRequest() }}</div>
+        </div>
+        <div
+            v-for="item in logList"
+            :key="item.id"
+            class="clickable log-item w-full"
+            @click="handleItemClick(item)"
+            @contextmenu="handleItemRightClick($event, item)"
+        >
+            <div class="text-sm w-full">
+                <div class="flex justify-between">
+                    <div class="text-xs" :class="logItemClasses(item)">
+                        {{ logTypeEmoji[item.type] }} {{ item.msg }}
+                    </div>
+                    <div class="text-xs opacity-60">{{ item.time }}</div>
+                </div>
+                <div v-if="addrFieldStr(item)" class="text-[14px] flex items-center gap-x-1">
+                    <span
+                        class="opacity-40 text-[10px] rotate-90 inline-block transition-all duration-200 ease-in-out"
+                        :style="{ transform: isShowDetails(item) ? 'rotate(180deg)' : '' }"
+                        >▲</span
+                    >
+                    {{ addrFieldStr(item) }}
+                </div>
+                <div v-if="isShowDetails(item)" class="flex text-xs flex-wrap gap-x-3">
+                    <template v-for="field in item.fields" :key="field.key">
+                        <div v-if="field.key !== 'rAddr'" class="flex gap-x-[2px] items-baseline w-fit">
+                            <div class="text-xs items-baseline text-[color:var(--log-item-payload-c)] flex-shrink-0">
+                                {{ field.key === 'lAddr' ? 'FROM' : field.key.toUpperCase() }}
+                            </div>
+                            <span>⇢</span>
+                            <div class="break-all max-w-full opacity-80">{{ field.value }}</div>
+                        </div>
+                    </template>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>

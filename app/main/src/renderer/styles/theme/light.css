@@ -1,0 +1,59 @@
+/* renderer-theme/light: Default :root and .theme-light custom properties */
+
+.theme-light {
+  animation: fade 0.2s ease-in-out;
+}
+
+:root {
+  --bgc: #fff;
+  --fgc: #000;
+  --bc: #dcdcdc;
+  --mbgc: #f5f5f5;
+  --shadow: rgba(50, 50, 50, 0.1);
+  --general-item-bgc: #f1f1f1;
+  --general-title-c: #2c3e50;
+  --general-clickable-border-c: rgba(50, 50, 50, 0.2);
+  --general-interface-card-bgc: #fff;
+  --general-interface-card-fgc: #17224f;
+  --general-interface-card-quote-bgc: rgb(213, 213, 213);
+  --general-settings-icon-c: #2c3e50;
+  --proxy-fake-item-bgc: #e3e3e3;
+  --proxy-item-now-fgc: #ffffff;
+  --proxy-item-now-bgc: rgb(146, 146, 146);
+  --proxy-item-type-bgc: rgb(146, 146, 146);
+  --proxy-item-type-fgc: #fff;
+  --proxy-item-border-c: rgba(75, 75, 75, 0.185);
+  --proxy-item-selected-border-c: #41b883;
+  --proxy-item-bgc: rgba(41, 41, 41, 0.05);
+  --proxy-item-hint-c: rgb(128, 128, 128);
+  --proxy-item-subs-fgc: #fff;
+  --proxy-item-subs-bgc: rgb(226, 226, 226);
+  --proxy-item-subs-used-bgc: #f57983;
+  --proxy-item-latency-online-c: #41b883;
+  --proxy-item-latency-offline-c: rgb(236, 5, 5);
+  --mode-switcher-selected-bgc: #4c4b4b;
+  --mode-switcher-selected-fgc: #fff;
+  --mode-switcher-normal-bgc: #fff;
+  --mode-switcher-normal-fgc: #747474;
+  --log-item-border-c: rgba(50, 50, 50, 0.1);
+  --log-item-rule-c: rgba(50, 50, 50, 0.7);
+  --log-item-payload-c: rgb(4, 92, 133);
+  --log-list-border-c: rgba(202, 202, 202, 0.342);
+  --profile-card-bgc: #f5f5f5;
+  --profile-card-hint-c: #1d2b63;
+  --profile-list-item-bgc: #7e7b7b;
+  --profile-list-item-cur-bgc: #464646;
+  --feedback-link-c: rgb(1, 159, 245);
+  --status-bgc: #ebebeb;
+  --status-close-hover: rgba(50, 50, 50, 0.2);
+  --switch-bgc: #c7bfbf;
+  --switch-bgc-second: #bdb3b3;
+  --menu-fgc: rgb(116, 125, 136);
+  --scroll-bar-bgc: rgb(202, 200, 198);
+  --input-bgc: #f1f1f1;
+  --input-phc: rgb(163, 163, 163);
+  --error-text: rgb(250, 19, 19);
+  --mask-c: rgba(50, 50, 50, 0.6);
+  --setting-input-bgc: #fff;
+  --setting-item-hover-bgc: rgba(50, 50, 50, 0.2);
+}

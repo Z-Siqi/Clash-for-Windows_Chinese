@@ -1,0 +1,69 @@
+<div class="wrapper bg-[color:var(--bgc)] text-[color:var(--fgc)]">
+    <img v-if="theme === '2077'" class="cloud opacicy" src="static/imgs/2077.png" />
+    <img v-if="theme === 'mc'" class="cloud opacicy" src="static/imgs/minecraft.png" />
+    <StatusBar :inert="serviceOperation ? '' : null" />
+    <main :inert="serviceOperation ? '' : null">
+        <div class="left-side">
+            <main-menu
+                :start-time="startTime"
+                :failed-profile-times="failedProfileTimes"
+                :keyboard-click-times="menuKeyboardClickTimes"
+            />
+        </div>
+        <div class="right-side">
+            <div
+                v-if="profilesRecovery && currentRoutePath !== '/home/server'"
+                role="alert"
+                class="cfw-profiles-recovery"
+                style="padding: 12px; border: 1px solid currentColor"
+            >
+                <p>{{ profilesRecoveryHint }}</p>
+                <button type="button" @click="reviewProfiles">{{ profilesRecoveryAction }}</button>
+            </div>
+            <RouterView v-slot="{ Component, route }" @refresh-profile="refreshProfile">
+                <KeepAlive><component :is="Component" v-if="route.meta.keepAlive" :key="route.path" /></KeepAlive>
+                <component :is="Component" v-if="!route.meta.keepAlive" :key="route.path" />
+            </RouterView>
+        </div>
+        <div class="clash-status-main">
+            <div :class="statusIcon" />
+            <div class="clash-status-hint" @click="showLogsFolder">{{ statusHint }}</div>
+        </div>
+    </main>
+    <div
+        v-if="serviceOperation"
+        role="status"
+        aria-live="polite"
+        :aria-busy="String(serviceOperation !== 'recovery')"
+        style="
+            position: fixed;
+            inset: 0;
+            z-index: 10000;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 16px;
+            background: var(--bgc);
+            color: var(--fgc);
+        "
+        :style="{ cursor: serviceOperation === 'recovery' ? 'default' : 'wait' }"
+        @click.stop
+    >
+        <span
+            v-if="serviceOperation !== 'recovery'"
+            class="icon cfw-operation-spinner"
+            style="display: inline-block; font-size: 32px"
+            >autorenew</span
+        >
+        <div>{{ serviceOperationHint }}</div>
+        <button
+            v-if="serviceOperation === 'recovery'"
+            type="button"
+            class="px-4 py-2 border rounded clickable"
+            @click="offerDirectoryRecoveryExit"
+        >
+            {{ directoryRecoveryExitLabel }}
+        </button>
+    </div>
+</div>

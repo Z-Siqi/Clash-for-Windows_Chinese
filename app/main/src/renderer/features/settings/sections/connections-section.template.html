@@ -1,0 +1,49 @@
+<div class="item">
+    <div class="flex items-center">
+        <div>{{ labels.breakWhenProxyChange() }}</div>
+        <Info
+            ><div>{{ labels.breakWhenProxyChangeDescribeFirst() }}</div>
+            <li>
+                <b>{{ labels.breakWhenProxyChangeDescribeSecond() }}</b> - {{ labels.breakWhenProxyChangeDescribeThird()
+                }}
+            </li>
+            <li>
+                <b>{{ labels.breakWhenProxyChangeDescribeFourth() }}</b> - {{ labels.breakWhenProxyChangeDescribeFifth()
+                }}
+            </li>
+            <li><b>{{ labels.all() }}</b> - {{ labels.breakWhenProxyChangeDescribeSeventh() }}</li></Info
+        >
+    </div>
+    <SelectView v-bind="selectControl('connProxy', labels.breakWhenProxyChangeOption())" />
+</div>
+
+<div class="item">
+    <div class="flex items-center">
+        <div>{{ labels.breakWhenProfileChange() }}</div>
+        <Info>{{ labels.breakWhenProfileChangeDescribe() }} </Info>
+    </div>
+    <SwitchView v-bind="switchControl('connProfile')" />
+</div>
+
+<component v-for="(row, index) in disconnectRows" :key="index" :is="row" />
+
+<div class="item">
+    <div class="flex items-center">
+        <div>{{ labels.showProcessIfPresent() }}</div>
+        <Info>{{ labels.showProcessIfPresentDescribe() }} </Info>
+    </div>
+    <SwitchView v-bind="switchControl('connShowProcess')" />
+</div>
+
+<div class="item">
+    <div class="flex items-center">
+        <div>{{ labels.displayChainType() }}</div>
+        <Info
+            ><div>{{ labels.displayChainTypeDescribe() }}</div>
+            <li><b>{{ labels.proxy() }}</b> {{ labels.proxyName() }}</li>
+            <li><b>{{ labels.group() }}</b> {{ labels.groupName() }}</li>
+            <li><b>{{ labels.both() }}</b> {{ labels.bothName() }}</li></Info
+        >
+    </div>
+    <SelectView v-bind="selectControl('connChainType', labels.displayChainTypeOption())" />
+</div>

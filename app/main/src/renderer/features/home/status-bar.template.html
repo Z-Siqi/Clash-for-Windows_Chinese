@@ -1,0 +1,33 @@
+<div class="main relative" :style="{ color: theme === 'dark' ? 'white' : 'black' }">
+    <div class="empty">
+        <div class="top">
+            <div class="left" style="width: 0%" />
+            <div class="right" />
+        </div>
+        <div class="bottom" />
+    </div>
+    <span class="fixed left-1/2 -translate-x-1/2 text-xs whitespace-pre">{{ titleText }}</span>
+    <div
+        v-if="(isWindows || isLinux) && !isFullScreen && pinSupported"
+        class="clickable close hover:bg-[color:var(--status-close-hover)]"
+        :style="{ color: isPinned ? '#0C7D9D' : '' }"
+        @click="pinApp"
+    >
+        <span class="icon text-sm">push_pin</span>
+    </div>
+    <div
+        v-if="(isWindows || isLinux) && !isFullScreen"
+        class="clickable close hover:bg-[color:var(--status-close-hover)]"
+        @click="miniApp"
+    >
+        <span style="display: block; width: 10px; height: 1px; background-color: currentColor" aria-hidden="true" />
+    </div>
+    <div v-if="isWindows || isLinux" class="clickable close hover:bg-[color:var(--status-close-hover)]" @click="maxApp">
+        <span class="icon text-sm"
+            >{{ isWinMax || isFullScreen ? 'close_fullscreen' : 'check_box_outline_blank' }}</span
+        >
+    </div>
+    <div v-if="(isWindows || isLinux) && !isFullScreen" class="clickable close hover:bg-[#ff5050d7]" @click="closeApp">
+        <span class="icon text-sm">close</span>
+    </div>
+</div>

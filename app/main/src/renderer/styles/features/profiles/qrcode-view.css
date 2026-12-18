@@ -1,0 +1,56 @@
+/* profiles/qrcode-view: QRCodeView subscription sharing modal */
+
+.qrcode-view-main[data-v-2c37fa0d] {
+  position: fixed;
+  left: 170px;
+  top: 25px;
+  height: 100%;
+  width: calc(100vw - 170px);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  background-color: rgba(50,50,50,.6);
+  z-index: 100;
+}
+
+.qrcode-view-main .content[data-v-2c37fa0d] {
+  width: 250px;
+  background-color: #fff;
+  box-shadow: 0px 0px 10px 3px rgba(14,14,14,.164);
+  border-radius: 2px;
+  padding: 10px 10px 20px 10px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.qrcode-view-main .content img[data-v-2c37fa0d] {
+  width: 230px;
+  height: 230px;
+}
+
+.qrcode-view-main .content .url[data-v-2c37fa0d] {
+  font-size: 12px;
+  width: 200px;
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  cursor: pointer;
+  color: #0f7bd3;
+}
+
+.qrcode-view-main .content .btn[data-v-2c37fa0d] {
+  margin-top: 10px;
+  height: 45px;
+  color: #fff;
+  cursor: pointer;
+  line-height: 45px;
+  text-align: center;
+  background-color: #7e7b7b;
+  border-radius: 3px;
+  padding-left: 10px;
+  padding-right: 10px;
+  font-size: .85em;
+  box-shadow: 0px 2px 20px 2px rgba(50,50,50,.1);
+  width: 200px;
+}

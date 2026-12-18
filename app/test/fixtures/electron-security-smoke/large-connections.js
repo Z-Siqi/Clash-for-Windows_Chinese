@@ -1,28 +1,72 @@
 "use strict";
 
-async function verifyLargeConnections() {
-    const wait = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
-    const root = document.querySelector("#app").__vue__;
+async function verifyLargeConnections(measure = false, snapshotCount = 5) {
+    const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+    const root = globalThis.__CFW_PROBE__.root();
     async function until(predicate, label) {
         const deadline = Date.now() + 15000;
-        while (Date.now() < deadline) { if (predicate()) return; await wait(20); }
+        while (Date.now() < deadline) {
+            if (predicate()) return;
+            await wait(20);
+        }
         throw Error(`Large connections timed out: ${label}`);
     }
     await root.$router.push("/home/connection");
-    const page = document.querySelector(".main-connection-view").__vue__;
+    const page = globalThis.__CFW_PROBE__.componentFor(document.querySelector(".main-connection-view"));
     page.searchText = "";
-    let maxDelay = 0, previous = performance.now();
+    let maxDelay = 0,
+        previous = performance.now();
     const delays = [];
     const timer = setInterval(() => {
         const now = performance.now();
         const delay = Math.max(0, now - previous - 10);
-        delays.push(delay); maxDelay = Math.max(maxDelay, delay); previous = now;
+        delays.push(delay);
+        maxDelay = Math.max(maxDelay, delay);
+        previous = now;
     }, 10);
     const rowCount = () => document.querySelectorAll(".main-connection-view .conn-item").length;
     try {
         await until(() => page.data.count === 100000, "live snapshot");
         const initialTotal = page.data.uploadTotal;
         await until(() => page.data.uploadTotal > initialTotal, "second live snapshot");
+        let snapshots;
+        if (measure) {
+            const start = performance.now(),
+                firstTotal = page.data.uploadTotal;
+            let previousTotal = firstTotal,
+                completed = 0;
+            const checkpoints = [];
+            let maxRows = 0,
+                skipped = 0;
+            while (completed < snapshotCount) {
+                await until(() => page.data.uploadTotal > previousTotal, "throughput snapshot");
+                // The fixture advances its sequence by ten per 1 Hz offer.
+                skipped += Math.max(0, (page.data.uploadTotal - previousTotal) / 10 - 1);
+                previousTotal = page.data.uploadTotal;
+                completed++;
+                const visibleRows = rowCount();
+                if (visibleRows < 1 || visibleRows > 100 || page.data.count !== 100000)
+                    throw Error("Connection viewport lost virtualization under sustained load");
+                maxRows = Math.max(visibleRows, maxRows);
+                if (completed === 1 || completed % 15 === 0 || completed === snapshotCount) {
+                    checkpoints.push({
+                        completed,
+                        elapsedMs: performance.now() - start,
+                        rows: visibleRows,
+                        heapBytes: performance.memory?.usedJSHeapSize ?? null
+                    });
+                }
+            }
+            const elapsedMs = performance.now() - start;
+            snapshots = {
+                completed,
+                elapsedMs,
+                perSecond: (completed * 1000) / elapsedMs,
+                skipped,
+                maxRows,
+                checkpoints
+            };
+        }
         const rows = rowCount();
         if (rows < 1 || rows > 100 || page.data.__ob__) throw Error("Full connections dataset entered Vue/DOM");
         const viewport = page.$refs.connectionsViewport;
@@ -36,11 +80,17 @@ async function verifyLargeConnections() {
             await root.$router.push("/home/general");
             await wait(50);
             await root.$router.push("/home/connection");
-            await until(() => page.$refs.connectionsViewport?.scrollTop === savedTop
-                && page.data.range.end === 100000 && page.$el.textContent.includes("host-99999.test"), label);
+            await until(
+                () =>
+                    page.$refs.connectionsViewport?.scrollTop === savedTop &&
+                    page.data.range.end === 100000 &&
+                    page.$el.textContent.includes("host-99999.test"),
+                label
+            );
             const list = page.$refs.connectionsViewport;
-            const visible = [...list.querySelectorAll(".conn-item")].some(item => {
-                const row = item.getBoundingClientRect(), area = list.getBoundingClientRect();
+            const visible = [...list.querySelectorAll(".conn-item")].some((item) => {
+                const row = item.getBoundingClientRect(),
+                    area = list.getBoundingClientRect();
                 return row.bottom > area.top && row.top < area.bottom;
             });
             if (!visible) throw Error(`Connections rendered outside its viewport: ${label}`);
@@ -59,8 +109,10 @@ async function verifyLargeConnections() {
         page.isShowTypeFilter = false;
         page.searchText = "network=udp";
         await until(() => page.data.count === 50000, "exact metadata filter");
+        const searchStarted = performance.now();
         page.searchText = "host-99999";
         await until(() => page.data.count === 1, "full dataset search");
+        const searchMs = performance.now() - searchStarted;
         page.searchText = "";
         page.handleLabelSelect(3);
         await until(() => page.data.count === 100000 && page.data.rows[0]?.id === "connection-99999", "traffic sort");
@@ -80,9 +132,23 @@ async function verifyLargeConnections() {
         await until(() => page.data.count === 100000, "resume");
         delays.sort((a, b) => a - b);
         const p95Delay = delays[Math.floor(delays.length * 0.95)] || 0;
-        if (maxDelay > 250 || p95Delay > 50) throw Error(`100k renderer stalled: max=${maxDelay.toFixed(1)}ms, p95=${p95Delay.toFixed(1)}ms`);
-        return { connections: 100000, renderedRows: rows, maxDelayMs: +maxDelay.toFixed(1), p95DelayMs: +p95Delay.toFixed(1),
-            samples: delays.length, liveUpdates: true, search: true, sort: true, filterLabels: true, pauseResume: true, navigationRestoresBottom: true };
+        if (maxDelay > 250 || p95Delay > 50)
+            throw Error(`100k renderer stalled: max=${maxDelay.toFixed(1)}ms, p95=${p95Delay.toFixed(1)}ms`);
+        return {
+            connections: 100000,
+            renderedRows: rows,
+            maxDelayMs: +maxDelay.toFixed(1),
+            p95DelayMs: +p95Delay.toFixed(1),
+            snapshots,
+            searchMs,
+            samples: delays.length,
+            liveUpdates: true,
+            search: true,
+            sort: true,
+            filterLabels: true,
+            pauseResume: true,
+            navigationRestoresBottom: true
+        };
     } finally {
         clearInterval(timer);
         page.searchText = "";

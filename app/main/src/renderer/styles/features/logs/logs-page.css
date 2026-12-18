@@ -1,0 +1,111 @@
+/* logs/logs-page: LogsPage header, log entries, rule/payload labels, and scrollable list */
+
+.main-log-view[data-v-6acd51f2] {
+  height: 100%;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.main-log-view .title[data-v-6acd51f2] {
+  padding: 0 20px;
+  font-size: 20px;
+  height: 80px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--bc);
+}
+
+.main-log-view .title .text .hint[data-v-6acd51f2] {
+  font-size: 16px;
+  font-weight: normal;
+}
+
+.log-item[data-v-6acd51f2] {
+  display: flex;
+  justify-content: space-between;
+  flex-direction: column;
+  padding: 5px 10px 5px 20px;
+  border-bottom: 1px solid var(--log-item-border-c);
+}
+
+.rule[data-v-6acd51f2] {
+  font-size: 14px;
+  color: var(--log-item-rule-c);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.rule div[data-v-6acd51f2] {
+  margin-right: 5px;
+}
+
+.rule .payload[data-v-6acd51f2] {
+  color: var(--log-item-payload-c);
+}
+
+.log-list[data-v-6acd51f2] {
+  height: calc(100% - 80px);
+  overflow-y: auto;
+}
+
+.log-list[data-v-6acd51f2]::-webkit-scrollbar {
+  width: 16px;
+}
+
+.log-list[data-v-6acd51f2]::-webkit-scrollbar-thumb {
+  background-color: var(--scroll-bar-bgc);
+  border-radius: 100px;
+  border: 3px solid var(--bgc);
+}
+
+.log-list[data-v-6acd51f2]::-webkit-scrollbar-corner {
+  background-color: var(--bgc);
+}
+
+.log-list .empty-list[data-v-6acd51f2] {
+  font-size: 18px;
+  color: gray;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.log-list .empty-list div[data-v-6acd51f2]:last-child {
+  font-size: 14px;
+}
+
+.url[data-v-6acd51f2] {
+  word-break: break-all;
+  white-space: normal;
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+}
+
+.url .name[data-v-6acd51f2] {
+  font-size: 16px;
+}
+
+.url div[data-v-6acd51f2] {
+  margin-right: 5px;
+}
+
+.proxy-name[data-v-6acd51f2] {
+  font-size: 14px;
+  margin: auto 0px auto 20px;
+  min-width: 50%;
+  display: flex;
+  justify-content: flex-end;
+  word-break: break-all;
+}
+
+.left[data-v-6acd51f2] {
+  display: flex;
+}

@@ -1,0 +1,55 @@
+/* logs/logs-page: Logs page stream control buttons and log severity colors */
+
+.warning[data-v-6acd51f2] {
+  color: red;
+}
+
+.btns[data-v-6acd51f2] {
+  display: flex;
+  width: 280px;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.button[data-v-6acd51f2] {
+  font-size: 0.8em;
+  height: 30px;
+  line-height: 30px;
+  color: #fff;
+  width: 70px;
+  text-align: center;
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.button-on[data-v-6acd51f2] {
+  background-color: rgba(14, 151, 185, 0.959);
+}
+
+.button-off[data-v-6acd51f2] {
+  background-color: rgba(243, 61, 61, 0.801);
+}
+
+.button-clear[data-v-6acd51f2] {
+  background-color: rgba(23, 156, 6, 0.904);
+}
+
+.debugdark[data-v-6acd51f2] {
+  color: rgb(155, 155, 2);
+}
+
+.debug[data-v-6acd51f2] {
+  color: rgb(238, 238, 57);
+}
+
+.info[data-v-6acd51f2] {
+  color: #13af42;
+}
+
+.warn[data-v-6acd51f2] {
+  color: #d44545;
+}
+
+.error[data-v-6acd51f2] {
+  color: #d44545;
+}

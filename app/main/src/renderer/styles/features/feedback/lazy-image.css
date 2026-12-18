@@ -1,0 +1,63 @@
+/* feedback/lazy-image-view: LazyImageView banner dimensions, loading shimmer, and error placeholder */
+
+.ad-img[data-v-34599eb0] {
+  width: 100%;
+  width: 620px;
+  height: 150px;
+  border-radius: 3px;
+}
+
+.placeholder[data-v-34599eb0] {
+  line-height: 150px;
+  color: #fff;
+  background-color: #e2e2e2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.placeholder div[data-v-34599eb0] {
+  margin-right: 10px;
+  color: #fff;
+}
+
+.placeholder img[data-v-34599eb0] {
+  width: 30px;
+}
+
+.error-img[data-v-34599eb0] {
+  display: flex;
+  width: 620px;
+  height: 150px;
+  background-color: #e2e2e2;
+  align-items: center;
+  justify-content: center;
+}
+
+.error-img div[data-v-34599eb0] {
+  margin-right: 10px;
+  color: #858585;
+}
+
+.error-img img[data-v-34599eb0] {
+  width: 30px;
+}
+
+.twinkling[data-v-34599eb0] {
+  animation: twinkling-34599eb0 2s infinite;
+  animation-timing-function: ease-in-out;
+}
+
+@keyframes twinkling-34599eb0 {
+  0% {
+    background-color: #e9e9e9;
+  }
+
+  50% {
+    background-color: #d4d4d4;
+  }
+
+  100% {
+    background-color: #e9e9e9;
+  }
+}

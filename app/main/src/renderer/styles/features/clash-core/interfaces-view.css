@@ -1,0 +1,27 @@
+/* clash-core/interfaces-view: InterfacesView network adapter list scrollbar and text selection */
+
+.list[data-v-d9b850ea] {
+  overflow-y: auto;
+}
+
+.list[data-v-d9b850ea]::-webkit-scrollbar {
+  width: 16px;
+}
+
+.list[data-v-d9b850ea]::-webkit-scrollbar-thumb {
+  background-color: var(--scroll-bar-bgc);
+  border-radius: 100px;
+  border: 3px solid var(--bgc);
+}
+
+.list[data-v-d9b850ea]::-webkit-scrollbar-corner {
+  background-color: var(--bgc);
+}
+
+.if-list *[data-v-d9b850ea] {
+  user-select: text;
+}
+
+.if-list[data-v-d9b850ea] * {
+  user-select: text;
+}

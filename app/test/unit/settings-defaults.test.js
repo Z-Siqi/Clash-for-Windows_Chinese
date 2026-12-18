@@ -1,23 +1,28 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
+const { test } = require("node:test");
+const { createGlobalMixin } = require("../../main/src/renderer/entry/global-mixin");
+const { mountComponent, Vue } = require("../fixtures/vue-dom");
+const { defineComponent } = require("../../main/src/renderer/features/renderer-ui/component");
+const { createSettingsPageComponents } = require("../../main/src/renderer/features/settings/page-components");
 const path = require("node:path");
 
 const root = path.resolve(__dirname, "../../..");
-const rendererPath = path.join(root, "app/main/dist/electron/renderer.js");
-const { readRendererCompositionSource } = require("../fixtures/renderer-composition-source");
-const { mergeSettings } = require(
-    path.join(root, "app/main/dist/electron/features/settings/settings-defaults")
-);
-const { loadSettingsFromDisk } = require(
-    path.join(root, "app/main/dist/electron/features/settings/load-settings")
-);
+const { mergeSettings } = require(path.join(root, "app/main/src/shared/features/settings/settings-defaults"));
+const { SettingsFile } = require(path.join(root, "app/main/src/shared/features/settings/load-settings"));
 
 const defaults = mergeSettings({});
 assert.deepEqual(defaults, {
-    shortcutSystemProxy: "", shortcutTun: "", shortcutMixin: "", shortcutGlobalMode: "",
-    shortcutRuleMode: "", shortcutDirectMode: "", shortcutScriptMode: "", shortcutRunTrayScript: "", shortcutShowHideDashboard: "",
+    shortcutSystemProxy: "",
+    shortcutTun: "",
+    shortcutMixin: "",
+    shortcutGlobalMode: "",
+    shortcutRuleMode: "",
+    shortcutDirectMode: "",
+    shortcutScriptMode: "",
+    shortcutRunTrayScript: "",
+    shortcutShowHideDashboard: "",
     showNewVersionIcon: true,
     hideAfterStartup: false,
     randomControllerPort: true,
@@ -75,58 +80,134 @@ const defaultsAgain = mergeSettings({});
 defaults.trayOrders[0].push("mutated");
 assert.deepEqual(defaultsAgain.trayOrders, [["icon"], ["status", "traffic", "text"]]);
 
-let profileLanguage;
-const loaded = loadSettingsFromDisk({
-    fs: { readFileSync: file => {
-        assert.equal(file, path.join("C:\\clash", "cfw-settings.yaml"));
-        return Buffer.from("language: 0");
-    } },
-    path,
-    yaml: { parse: () => ({ language: 0, hideTrayIcon: true }) },
-    clashPath: "C:\\clash",
-    onProfileLanguage: language => { profileLanguage = language; }
-});
-assert.equal(profileLanguage, 0);
-assert.equal(loaded.hideTrayIcon, true);
-assert.equal(loaded.randomControllerPort, true);
+test("settings files load asynchronously and recover defaults", async () => {
+    let profileLanguage;
+    const loaded = await new SettingsFile({
+        fs: {
+            promises: {
+                readFile: async (file) => {
+                    assert.equal(file, path.join("C:\\clash", "cfw-settings.yaml"));
+                    return "language: 0";
+                }
+            }
+        },
+        path,
+        yaml: { parse: () => ({ language: 0, hideTrayIcon: true }) }
+    }).loadAsync("C:\\clash", (language) => {
+        profileLanguage = language;
+    });
+    assert.equal(profileLanguage, 0);
+    assert.equal(loaded.hideTrayIcon, true);
+    assert.equal(loaded.randomControllerPort, true);
 
-const recovered = loadSettingsFromDisk({
-    fs: { readFileSync: () => { throw new Error("missing"); } },
-    path,
-    yaml: { parse: () => { throw new Error("should not parse"); } },
-    clashPath: "C:\\missing"
+    const recovered = await new SettingsFile({
+        fs: {
+            promises: {
+                readFile: async () => {
+                    throw new Error("missing");
+                }
+            }
+        },
+        path,
+        yaml: {
+            parse: () => {
+                throw new Error("should not parse");
+            }
+        }
+    }).loadAsync("C:\\missing");
+    assert.deepEqual(recovered, mergeSettings({}));
 });
-assert.deepEqual(recovered, mergeSettings({}));
 
-const rendererSource = readRendererCompositionSource(root);
-const settingsPageComponentsSource = fs.readFileSync(path.join(
-    path.dirname(rendererPath), "features/settings/page-components.js"
-), "utf8");
-assert.match(
-    rendererSource,
-    /require\("\.\/settings-defaults"\)/
-);
-const mixinSource = fs.readFileSync(path.join(path.dirname(rendererPath), "entry/renderer/global-mixin.js"), "utf8");
-assert.match(mixinSource, /require\("..\/..\/features\/settings\/load-settings"\)/);
-assert.match(mixinSource, /settingsRepository\.load\(this\.clashPath, onProfileLanguage\)/);
-assert.match(mixinSource, /loadSettingsFromDisk\(\{/);
 assert.equal(mergeSettings({ proxyCore: "mihomo" }).proxyCore, "mihomo");
 assert.equal(mergeSettings({ proxyCore: "unknown" }).proxyCore, "mihomo");
 assert.equal(mergeSettings({ proxyCore: "clash" }).proxyCore, "clash");
-assert.match(
-    settingsPageComponentsSource,
-    /viewModel\.\$slots\.default\?\.length/,
-    "empty Settings sections must render without dereferencing a missing slot"
-);
-assert.equal(settingsPageComponentsSource.includes("return viewModel.$slots.default.length ?"), false);
-const rendererEntrySource = fs.readFileSync(rendererPath, "utf8");
-assert.equal(rendererEntrySource.includes("fs.readFileSync(configPath)"), false);
-assert.equal(
-    settingsPageComponentsSource.includes(
-        "const showNewVersionIcon = settings.showNewVersionIcon !== false;"
-    ),
-    false,
-    "renderer.js still owns extracted settings-default logic"
-);
-
+const { Section } = createSettingsPageComponents({ defineComponent, Vuex: require("vuex") });
+const emptySection = mountComponent(Section, { props: { title: "empty" } });
+assert.equal(emptySection.element.querySelector(".main-setting-section"), null);
+emptySection.unmount();
+const section = mountComponent({
+    render: () => Vue.h(Section, { title: "General" }, { default: () => Vue.h("span", "setting") })
+});
+assert.equal(section.element.querySelector(".main-setting-section .content").textContent, "setting");
+section.unmount();
 console.log("settings defaults smoke: PASS");
+
+test("global settings initialization awaits the injected asynchronous repository before publishing", async () => {
+    let release;
+    const gate = new Promise((resolve) => {
+        release = resolve;
+    });
+    const events = [];
+    const settings = { proxyCore: "clash", language: "0", hideTrayIcon: true };
+    const mixin = createGlobalMixin({
+        Vuex: require("vuex"),
+        setLanguageIndex: (value) => events.push(["language", value]),
+        settingsRepository: {
+            load() {
+                throw Error("synchronous load must not run");
+            },
+            async loadAsync(home, onLanguage) {
+                assert.equal(home, "isolated-home");
+                await gate;
+                onLanguage(settings.language);
+                return settings;
+            }
+        }
+    });
+    const context = { clashPath: "isolated-home", setSettingsObject: ({ obj }) => events.push(["publish", obj]) };
+    const loading = mixin.methods.loadSettings.call(context);
+    await Promise.resolve();
+    assert.deepEqual(events, []);
+    release();
+    await loading;
+    assert.deepEqual(events, [
+        ["language", "0"],
+        ["publish", settings]
+    ]);
+    const previous = events.slice();
+    const failing = createGlobalMixin({
+        Vuex: require("vuex"),
+        setLanguageIndex() {
+            throw Error("must not change language");
+        },
+        settingsRepository: {
+            async loadAsync() {
+                throw Error("synthetic unavailable repository");
+            }
+        }
+    });
+    await assert.rejects(failing.methods.loadSettings.call(context), /unavailable repository/);
+    assert.deepEqual(events, previous);
+});
+
+test("global settings startup dispatches its serialized async action and fallback reads use async IO", async () => {
+    const calls = [];
+    const mixin = createGlobalMixin({
+        Vuex: require("vuex"),
+        setLanguageIndex() {},
+        settingsRepository: new SettingsFile({
+            fs: { promises: { readFile: async () => "proxyCore: clash" } },
+            path,
+            yaml: require("../../main/node_modules/yaml")
+        })
+    });
+    const dispatched = await mixin.methods.loadSettings.call({
+        $store: {
+            dispatch: async (name, payload) => {
+                calls.push([name, typeof payload.onLanguage]);
+                return true;
+            }
+        }
+    });
+    assert.equal(dispatched, true);
+    assert.deepEqual(calls, [["LOAD_SETTINGS", "function"]]);
+    let saved;
+    await mixin.methods.loadSettings.call({
+        clashPath: "isolated-home",
+        setSettingsObject: ({ obj }) => {
+            saved = obj;
+        }
+    });
+    assert.equal(saved.proxyCore, "clash");
+    assert.equal(saved.randomControllerPort, true);
+});

@@ -1,0 +1,52 @@
+/* renderer-ui/dialog-surfaces: Shared 10px dialog card radius override and bounded SelectDialog choice list */
+
+.main-select-view-plugin .card-main[data-v-0826c2c0],
+.main-input-view-plugin .card-main[data-v-15034054],
+.main-alert-view-plugin .card-main[data-v-12619986],
+.card-main[data-v-6e0989c7] {
+  border-radius: 10px;
+}
+
+.main-select-view-plugin .cfw-select-bounded {
+  max-height: calc(100vh - 65px);
+  overflow: hidden;
+}
+
+.cfw-select-bounded .card-content {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+}
+
+.cfw-select-bounded .content-message {
+  max-height: 20vh !important;
+  flex-shrink: 1;
+}
+
+.cfw-select-bounded .btns {
+  flex-shrink: 0;
+}
+
+.cfw-select-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  margin-bottom: 10px;
+}
+
+.cfw-select-choices select {
+  height: min(30vh,240px);
+  min-height: 70px;
+  width: 100%;
+  border: 1px solid var(--bc);
+  border-radius: 6px;
+  color: var(--fgc);
+  background: var(--bgc);
+  font: inherit;
+}
+
+.cfw-select-choices option {
+  padding: 4px 8px;
+}

@@ -7,13 +7,16 @@ const path = require("node:path");
 
 const root = path.resolve(__dirname, "../../..");
 const appRoot = path.join(root, "app");
-const manifestPath = path.join(appRoot, "clash_core/mihomo-core-manifest.json");
+const manifestPath = path.join(appRoot, "main/resources/mihomo-core-manifest.json");
 const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8").replace(/^\uFEFF/, ""));
 
 assert.equal(manifest.project, "MetaCubeX/mihomo");
 assert.match(manifest.version, /^\d+\.\d+\.\d+$/);
 assert.equal(manifest.targets.length, 6);
-assert.equal(manifest.targets.some(target => /win32-ia32|windows-386/.test(target.output)), false);
+assert.equal(
+    manifest.targets.some((target) => /win32-ia32|windows-386/.test(target.output)),
+    false
+);
 
 for (const target of manifest.targets) {
     const binaryPath = path.join(appRoot, target.output);

@@ -1,0 +1,19 @@
+/* renderer-theme/transitions: Hidden unknown-theme fallback and theme fade animation */
+
+.theme-unknown {
+  display: none;
+}
+
+@keyframes fade {
+  0% {
+    opacity: 0;
+  }
+
+  100% {
+    opacity: 1;
+  }
+}
+
+.fade {
+  animation: fade 0.2s ease-in-out;
+}

@@ -1,0 +1,27 @@
+<div class="main-edit-object-view">
+    <div v-for="([key, value]) in Object.entries(object)" :key="key" class="item gap-1">
+        <div class="max-w-[120px] text-ellipsis overflow-hidden whitespace-normal flex-shrink-0" :title="key">
+            {{ key }}
+        </div>
+        <span>:</span
+        ><input
+            type="text"
+            :disabled="disabled"
+            :placeholder="valuePlaceHolder"
+            :value="value"
+            @input="handleChangeValue($event, key)"
+        />
+        <div v-if="!disabled" class="btn btn-remove clickable flex-shrink-0" @click="handleRemoveItem(key)">
+            <span class="icon text-white">remove</span>
+        </div>
+    </div>
+    <div v-if="!disabled" class="flex items-center gap-2">
+        <input v-model="addKey" type="text" :placeholder="keyPlaceHolder" /><button
+            class="btn btn-add clickable icon text-[#41b883]"
+            type="button"
+            @click="handleAddItem"
+        >
+            add
+        </button>
+    </div>
+</div>

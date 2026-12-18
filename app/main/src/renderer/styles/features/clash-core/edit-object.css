@@ -1,0 +1,37 @@
+/* clash-core/edit-object-view: EditObjectView key-value editor rows and add/remove buttons */
+
+.main-edit-object-view input[data-v-352b843a] {
+  width: calc(100% - 30px);
+  outline: none;
+  border-top-left-radius: 3px;
+  border-bottom-left-radius: 3px;
+  padding: 0 10px;
+  flex-grow: 1;
+}
+
+.main-edit-object-view .item[data-v-352b843a] {
+  display: flex;
+  margin-bottom: 5px;
+  height: 25px;
+}
+
+.main-edit-object-view .btn-add[data-v-352b843a] {
+  width: 100%;
+  height: 25px;
+  border-radius: 3px;
+  border: 1px solid #41b883;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+.main-edit-object-view .btn-remove[data-v-352b843a] {
+  height: 100%;
+  width: 30px;
+  border-radius: 3px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  background-color: #d44545;
+  border-left-color: rgba(0,0,0,0);
+}

@@ -1,0 +1,249 @@
+<div class="main-general-view">
+    <div class="header">
+        <img class="w-[90px] h-[90px] mr-[20px]" :src="iconPath" />
+        <div class="title">
+            <div class="title-name" @click="handleTitleClick">Clash for Windows</div>
+            <div class="version" @click="openGithubRelease">
+                {{ versionText }}
+                <div v-if="isShowNewIcon" class="new-version-tag">New</div>
+            </div>
+        </div>
+    </div>
+    <div v-if="!coreErrorVisible" class="content" :inert="homeState.coreRestorePending ? '' : null">
+        <div class="item">
+            <div class="item-left">{{ labels.port() }}</div>
+            <div class="item-right">
+                <Hint class="mr-2" :hint="labels.terminal()"
+                    ><span class="icon control-icon" @click.stop="openCmdWithProxy">terminal</span></Hint
+                >
+                <Hint :hint="labels.randomMixedPort()"
+                    ><span
+                        class="icon control-icon cursor-pointer"
+                        :style="{ color: settings.randomMixedPort ? '#41b883' : '#b3b3b3' }"
+                        @click="settings.randomMixedPort = !settings.randomMixedPort"
+                        >{{ settings.randomMixedPort ? 'sync' : 'sync_disabled' }}</span
+                    ></Hint
+                >
+                <div class="clickable" @click="handleEditMixedPort">{{ port }}</div>
+            </div>
+        </div>
+        <div class="item">
+            <div class="item-left">
+                <div>{{ labels.allowLAN() }}</div>
+                <info-icon
+                    >{{ labels.infoAllowLAN() }}
+                    <a href="https://github.com/Dreamacro/clash/pull/2818">{{ labels.inbound() }}</a></info-icon
+                >
+                <Hint
+                    class="tun-settings-icon"
+                    :hint="labels.networkInterfaces()"
+                    position="right"
+                    @click.stop="isInterfacesVisible = true"
+                    ><span class="icon text-[color:var(--general-settings-icon-c)]">device_hub</span></Hint
+                >
+            </div>
+            <div class="item-right">
+                <div v-if="bindAddress" class="clickable mr-2" @click="handleEditBindAddress">
+                    {{ labels.bind() }}{{ bindAddress }}
+                </div>
+                <switch-view
+                    v-bind="switchBindings(isAllowLan, allowLanLoading)"
+                    @change="handleAllowLANChange(isAllowLan)"
+                />
+            </div>
+        </div>
+        <div class="item">
+            <div class="item-left">{{ labels.logLevel() }}</div>
+            <div class="item-right"><div class="clickable" @click="handleEditLogLevel">{{ logLevelLabel }}</div></div>
+        </div>
+        <div class="item">
+            <div class="item-left">IPv6</div>
+            <div class="item-right">
+                <switch-view v-bind="switchBindings(isIPV6, ipv6Loading)" @change="handleIPV6Change(isIPV6)" />
+            </div>
+        </div>
+        <div class="item">
+            <div class="item-left">
+                <div>{{ labels.clashCore() }}</div>
+                <Hint
+                    v-if="isWindows"
+                    class="tun-settings-icon"
+                    :hint="labels.addFirewallRules()"
+                    position="right"
+                    @click="handleAddFirewallRules"
+                    ><span
+                        v-if="firewallChecking"
+                        class="cfw-status-loading"
+                        role="status"
+                        :aria-label="labels.loading()"
+                    ></span
+                    ><span
+                        v-else
+                        class="icon text-[color:var(--general-settings-icon-c)]"
+                        :class="{ 'animate-bounce': isFetchingFirewallRule }"
+                        :style="isFetchingFirewallRule ? undefined : { color: isFirewallRuleExist ? '#41b883' : '#b3b3b3' }"
+                        >{{ isFetchingFirewallRule ? 'edit' : isFirewallRuleExist ? 'verified_user' : 'gpp_maybe'
+                        }}</span
+                    ></Hint
+                >
+                <Hint
+                    class="tun-settings-icon"
+                    :hint="labels.previewCfgToClashCore()"
+                    position="right"
+                    @click.stop="handlePreviewCurrentPayload"
+                    ><span class="icon text-[color:var(--general-settings-icon-c)]">memory</span></Hint
+                >
+                <Hint
+                    class="tun-settings-icon"
+                    :hint="labels.useClashCoreSeeHost()"
+                    position="right"
+                    @click.stop="handleShowDNSQueryDialog"
+                    ><span class="icon text-[color:var(--general-settings-icon-c)]">dns</span></Hint
+                >
+                <Hint
+                    v-if="scriptModeVisible"
+                    class="tun-settings-icon"
+                    :hint="labels.testByScriptMode()"
+                    position="right"
+                    @click.stop="handleShowScriptTestDialog"
+                    ><span class="icon text-[color:var(--general-settings-icon-c)]">play_arrow</span></Hint
+                >
+            </div>
+            <div class="item-right">
+                <div class="clickable" @click="handleCopyControllerURL">
+                    {{ clashCoreVersion }} ({{ controllerPort }})
+                </div>
+            </div>
+        </div>
+        <div class="item">
+            <div class="item-left">{{ labels.homeDirectory() }}</div>
+            <div class="item-right">
+                <div class="clickable" @click="handleHomeDirectoryOpen">{{ labels.openFolder() }}</div>
+            </div>
+        </div>
+        <div v-if="!isWindows" class="item">
+            <div class="item-left">{{ labels.geoIPDatabase() }}</div>
+            <div class="item-right">
+                <div class="clickable" @click="handleGeoipDatabaseUpdate">{{ geoipUpdateTime }}</div>
+            </div>
+        </div>
+        <div v-if="isWindows" class="item">
+            <div class="item-left">{{ labels.loopbackUWP() }}</div>
+            <div class="item-right">
+                <div class="clickable" @click="spawnLoopback">{{ labels.launchHelper() }}</div>
+            </div>
+        </div>
+        <div v-if="isWindows" class="item">
+            <div class="item-left">
+                {{ labels.tapAdapter() }}<info-icon>{{ labels.tapPermissionDescribe() }}</info-icon
+                ><span
+                    v-if="tapChecking"
+                    class="cfw-status-loading ml-[5px]"
+                    role="status"
+                    :aria-label="labels.loading()"
+                ></span>
+                <TapStatusIcon v-else class="cfw-tap-status-home" :installed="tapInstalled" :mode="legacyTapMode" />
+            </div>
+            <div class="item-right">
+                <div class="clickable" @click="!proxyBusy && installTapDevice($event)">{{ labels.manage() }}</div>
+            </div>
+        </div>
+        <div class="item">
+            <div class="item-left">{{ labels.serviceMode() }}</div>
+            <span
+                v-if="serviceChecking"
+                class="cfw-status-loading ml-[5px]"
+                role="status"
+                :aria-label="labels.loading()"
+            ></span>
+            <Hint v-else :hint="serviceModeText" position="right" class="ml-[5px]">
+                <span class="icon" role="img" :aria-label="serviceModeText" :style="{ color: serviceModeColor }"
+                    >public</span
+                >
+            </Hint>
+            <div style="flex-grow: 1" />
+            <div class="item-right clickable" @click="installService">{{ labels.manage() }}</div>
+        </div>
+        <div class="item">
+            <div class="item-left">
+                <div>{{ labels.TUNmode() }}</div>
+                <info-icon>{{ labels.TUNmodeDescribe() }}</info-icon>
+                <Hint
+                    class="tun-settings-icon"
+                    :hint="labels.settings()"
+                    position="right"
+                    @click.stop="isTunSettingsVisible = !isTunSettingsVisible"
+                    ><span class="icon text-[color:var(--general-settings-icon-c)]">settings</span></Hint
+                >
+                <Hint
+                    v-if="isMacOS"
+                    class="tun-settings-icon"
+                    :hint="labels.resetDNSSettingsHint()"
+                    position="right"
+                    @click.stop="isResetDNSSettingsVisible = !isResetDNSSettingsVisible"
+                    ><span class="icon text-[color:var(--general-settings-icon-c)]">manage_history</span></Hint
+                >
+            </div>
+            <switch-view v-bind="switchBindings(isTunEnable, tunLoading)" @change="handleTunSwitchClick" />
+        </div>
+        <div class="item">
+            <div class="item-left">
+                <div>{{ labels.mixin() }}</div>
+                <info-icon
+                    >{{ labels.mixinAllowsDescribe() }}
+                    <a href="https://web.archive.org/web/20230304232259/docs.cfw.lbyczf.com/contents/mixin.html"
+                        >{{ labels.onlineDocs() }}</a
+                    ></info-icon
+                ><Hint
+                    class="tun-settings-icon"
+                    :hint="labels.editMixinContent()"
+                    position="right"
+                    @click.stop="handleEditMixin"
+                    ><span class="icon text-[color:var(--general-settings-icon-c)]">settings</span></Hint
+                >
+            </div>
+            <switch-view v-bind="switchBindings(isMixinEnable, mixinLoading)" @change="handleMixinSwitchClick" />
+        </div>
+        <div v-if="!isLinux" class="item">
+            <div class="item-left">{{ labels.sysProxy() }}</div>
+            <div class="item-right">
+                <switch-view
+                    v-bind="switchBindings(isSystemProxyOn, systemProxyBusy)"
+                    @change="handleSystemProxySwitchClick"
+                />
+            </div>
+        </div>
+        <div class="item">
+            <div class="item-left">{{ autoLaunchHint }}</div>
+            <div class="item-right">
+                <switch-view
+                    v-bind="switchBindings(autoLaunch, autoLaunchLoading)"
+                    @change="handleAutoLaunchSwitchClick"
+                />
+            </div>
+        </div>
+    </div>
+    <div
+        v-if="matchedSSID"
+        class="font-normal text-xs flex items-center justify-center absolute bottom-3 left-[calc(50%+85px)] -translate-x-1/2 gap-x-1 rounded-md bg-[color:var(--proxy-item-bgc)] border-opacity-50 px-3 py-1 clickable !border-b-0"
+        @click="handleEditSSIDStrategyText"
+    >
+        <span>{{ labels.ssidStrategy() }}:</span><span>{{ matchedSSID }}</span>
+    </div>
+    <error-view v-if="coreErrorVisible" @repair="autoFix" />
+    <ResetDNSSettingsView v-if="isResetDNSSettingsVisible" @close="isResetDNSSettingsVisible = false" />
+    <TapManagementView
+        v-if="isTapManagementVisible"
+        :mode="legacyTapMode"
+        :installed="tapInstalled"
+        :busy="proxyBusy"
+        :allow-multicast="settings.tapAllowMulticast === true"
+        @close="!proxyBusy && (isTapManagementVisible = false)"
+        @change-mode="handleTapModeChange"
+        @change-multicast="handleTapMulticastChange"
+        @action="handleTapManagementAction"
+    />
+    <tun-settings-view v-if="isTunSettingsVisible" @close="isTunSettingsVisible = false" />
+    <interfaces-view v-if="isInterfacesVisible" @close="isInterfacesVisible = false" />
+    <div class="empty-div" />
+</div>

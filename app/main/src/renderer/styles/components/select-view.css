@@ -1,0 +1,42 @@
+/* renderer-ui/select-view: SelectView inline segmented control */
+
+.main-select-view[data-v-e458e7bc] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.item[data-v-e458e7bc] {
+  color: #fff;
+  height: 26px;
+  font-size: .8em;
+  line-height: 25px;
+  padding: 0 6px;
+  text-align: center;
+  cursor: pointer;
+  min-width: 50px;
+  transition: all .3s;
+}
+
+.item-single[data-v-e458e7bc] {
+  background-color: var(--switch-bgc);
+}
+
+.item-double[data-v-e458e7bc] {
+  background-color: var(--switch-bgc-second);
+}
+
+.item-first[data-v-e458e7bc] {
+  border-top-left-radius: 6px;
+  border-bottom-left-radius: 6px;
+}
+
+.item-last[data-v-e458e7bc] {
+  border-top-right-radius: 6px;
+  border-bottom-right-radius: 6px;
+}
+
+.item-selected[data-v-e458e7bc] {
+  background-color: #179bbb;
+  flex-grow: 1;
+}

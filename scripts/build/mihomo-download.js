@@ -20,12 +20,11 @@ function sizeLimit(maximum) {
     });
 }
 
-async function downloadFile(source, destination, {
-    request = https.get,
-    env = process.env,
-    timeout = 180000,
-    maximum = MAX_ARCHIVE_BYTES
-} = {}) {
+async function downloadFile(
+    source,
+    destination,
+    { request = https.get, env = process.env, timeout = 180000, maximum = MAX_ARCHIVE_BYTES } = {}
+) {
     const signal = AbortSignal.timeout(timeout);
     let url = new URL(source);
     let proxyAgent;
@@ -40,11 +39,15 @@ async function downloadFile(source, destination, {
                 proxyAgent = new HttpsProxyAgent(proxy);
             }
             const response = await new Promise((resolve, reject) => {
-                const req = request(url, {
-                    agent: proxyAgent,
-                    signal,
-                    headers: { "User-Agent": "CFW-Mihomo-Dependency", Accept: "application/octet-stream" }
-                }, resolve);
+                const req = request(
+                    url,
+                    {
+                        agent: proxyAgent,
+                        signal,
+                        headers: { "User-Agent": "CFW-Mihomo-Dependency", Accept: "application/octet-stream" }
+                    },
+                    resolve
+                );
                 req.on("error", reject);
                 req.setTimeout(30000, () => req.destroy(new Error("Mihomo download timed out")));
             });
@@ -62,7 +65,9 @@ async function downloadFile(source, destination, {
                 response.destroy();
                 throw new Error("Mihomo download exceeds the size limit");
             }
-            await pipeline(response, sizeLimit(maximum), fs.createWriteStream(destination, { flags: "wx" }), { signal });
+            await pipeline(response, sizeLimit(maximum), fs.createWriteStream(destination, { flags: "wx" }), {
+                signal
+            });
             return;
         }
         throw new Error("Too many Mihomo download redirects");
@@ -73,8 +78,12 @@ async function downloadFile(source, destination, {
 
 async function extractBinary(archive, destination, target) {
     if (target.asset.endsWith(".gz")) {
-        await pipeline(fs.createReadStream(archive), createGunzip(), sizeLimit(MAX_BINARY_BYTES),
-            fs.createWriteStream(destination, { flags: "wx", mode: 0o755 }));
+        await pipeline(
+            fs.createReadStream(archive),
+            createGunzip(),
+            sizeLimit(MAX_BINARY_BYTES),
+            fs.createWriteStream(destination, { flags: "wx", mode: 0o755 })
+        );
         return;
     }
     const yauzl = require("yauzl");
@@ -91,8 +100,11 @@ async function extractBinary(archive, destination, target) {
         }
         if (!executable) throw new Error("Mihomo ZIP contains no core executable");
         // Write to our own fixed filename; archive paths are never extracted to disk.
-        await pipeline(await zip.openReadStreamPromise(executable), sizeLimit(MAX_BINARY_BYTES),
-            fs.createWriteStream(destination, { flags: "wx", mode: 0o755 }));
+        await pipeline(
+            await zip.openReadStreamPromise(executable),
+            sizeLimit(MAX_BINARY_BYTES),
+            fs.createWriteStream(destination, { flags: "wx", mode: 0o755 })
+        );
     } finally {
         zip.close();
     }

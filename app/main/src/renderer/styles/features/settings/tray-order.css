@@ -1,0 +1,35 @@
+/* settings/tray-order: TrayOrder draggable tray-status icon lists */
+
+.tray-order-main[data-v-40749f51] {
+  display: flex;
+  align-items: center;
+  font-size: 13px;
+}
+
+.tray-order-main .title[data-v-40749f51] {
+  margin-right: 5px;
+}
+
+.tray-order-main .list[data-v-40749f51] {
+  height: 28px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-width: 40px;
+  border-radius: 3px;
+  background-color: #e2e2e2;
+  padding: 3px 5px;
+}
+
+.tray-order-main .list img[data-v-40749f51] {
+  -webkit-user-drag: element;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 16px;
+  margin: 0 2px;
+}
+
+.tray-order-main .left-list[data-v-40749f51] {
+  margin-right: 10px;
+}

@@ -1,0 +1,18 @@
+<div class="main-edit-list-view">
+    <div v-for="(item, index) in list" :key="index" class="item">
+        <input
+            class="rounded-br-none rounded-tr-none"
+            type="text"
+            :disabled="disabled"
+            :placeholder="placeHolder"
+            :value="item"
+            @input="handleChangeItem($event, index)"
+        />
+        <div v-if="!disabled" class="btn btn-remove clickable" @click="handleRemoveItem(index)">
+            <span class="icon text-white">remove</span>
+        </div>
+    </div>
+    <div v-if="!disabled" class="btn btn-add clickable" @click="handleAddItem">
+        <span class="icon text-[#41b883]">add</span>
+    </div>
+</div>

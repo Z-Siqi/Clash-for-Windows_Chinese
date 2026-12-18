@@ -1,0 +1,14 @@
+/* home/clash-traffic-view: Sidebar traffic counter hint and directional icon typography */
+
+.hint[data-v-4f5120b9] {
+  font-size: 0.8em;
+  color: #000;
+  letter-spacing: 1px;
+  text-align: left;
+}
+
+.bold-icon[data-v-4f5120b9] {
+  font-size: 0.75em;
+  letter-spacing: 1px;
+  padding: 0 1px;
+}

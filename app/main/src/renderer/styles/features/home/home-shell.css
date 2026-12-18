@@ -1,0 +1,123 @@
+/* home/home-page: Home application shell panes, core status indicator, and seasonal decorations */
+
+main[data-v-68cbbc92] {
+  display: flex;
+  justify-content: space-between;
+}
+
+main > div[data-v-68cbbc92] {}
+
+.left-side[data-v-68cbbc92] {
+  display: flex;
+  flex-direction: column;
+  width: 170px;
+  height: calc(100vh - 25px);
+}
+
+.right-side[data-v-68cbbc92] {
+  z-index: 2;
+  flex-grow: 1;
+  width: calc(100vw - 170px);
+  height: calc(100vh - 25px);
+}
+
+.welcome[data-v-68cbbc92] {
+  color: #555;
+  font-size: 23px;
+  margin-bottom: 10px;
+}
+
+.title[data-v-68cbbc92] {
+  color: #2c3e50;
+  font-size: 20px;
+  font-weight: bold;
+  margin-bottom: 6px;
+}
+
+.title.alt[data-v-68cbbc92] {
+  font-size: 18px;
+  margin-bottom: 10px;
+}
+
+.doc p[data-v-68cbbc92] {
+  color: black;
+  margin-bottom: 10px;
+}
+
+.doc button[data-v-68cbbc92] {
+  font-size: 0.8em;
+  cursor: pointer;
+  outline: none;
+  padding: 0.75em 2em;
+  border-radius: 2em;
+  display: inline-block;
+  color: #fff;
+  background-color: #4fc08d;
+  transition: all 0.15s ease;
+  box-sizing: border-box;
+  border: 1px solid #4fc08d;
+}
+
+.doc button.alt[data-v-68cbbc92] {
+  color: #42b983;
+  background-color: transparent;
+}
+
+.clash-status-main[data-v-68cbbc92] {
+  display: flex;
+  align-items: center;
+  position: absolute;
+  height: 40px;
+  bottom: 0px;
+  width: 170px;
+  left: 0px;
+  justify-content: center;
+  z-index: 2;
+}
+
+.clash-status-hint[data-v-68cbbc92] {
+  margin-left: 6px;
+  font-size: 0.75em;
+  letter-spacing: 0px;
+  cursor: pointer;
+}
+
+.clash-status-icon[data-v-68cbbc92] {
+  width: 12px;
+  height: 12px;
+  border-radius: 10px;
+}
+
+.clash-running[data-v-68cbbc92] {
+  background-color: #41b883;
+}
+
+.clash-set-dns[data-v-68cbbc92] {
+  background-color: rgb(231, 217, 26);
+}
+
+.clash-stopped[data-v-68cbbc92] {
+  background-color: red;
+}
+
+.cloud[data-v-68cbbc92] {
+  position: fixed;
+  bottom: 110px;
+  left: calc(50% + 80px);
+  transform: translateX(-50%);
+  width: 40%;
+  pointer-events: none;
+}
+
+.opacicy[data-v-68cbbc92] {
+  opacity: 0.2;
+}
+
+.latern[data-v-68cbbc92] {
+  position: fixed;
+  opacity: 0.7;
+  top: 30px;
+  left: 125px;
+  width: 50px;
+  pointer-events: none;
+}

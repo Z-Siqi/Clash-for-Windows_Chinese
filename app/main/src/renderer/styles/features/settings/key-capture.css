@@ -1,0 +1,57 @@
+/* settings/key-capture: KeyCapture shortcut recorder input and recording hint badge */
+
+input[data-v-2ddf36e7]::-webkit-outer-spin-button,
+input[data-v-2ddf36e7]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+}
+
+.main-key-capture[data-v-2ddf36e7] {
+  position: relative;
+  width: 200px;
+}
+
+.main-key-capture input[data-v-2ddf36e7] {
+  width: 100%;
+  text-align: center;
+  border: none;
+  outline-style: none;
+  background-color: var(--setting-input-bgc);
+  color: var(--fgc);
+  height: 26px;
+  box-shadow: 1px 1px 4px 1px rgba(50,50,50,.04);
+  border-radius: 2px;
+}
+
+.main-key-capture input[data-v-2ddf36e7]::placeholder {
+  color: var(--input-phc);
+}
+
+.main-key-capture .suffix[data-v-2ddf36e7] {
+  position: absolute;
+  right: 10px;
+  top: 0;
+  height: 25px;
+  line-height: 25px;
+  color: var(--menu-fgc);
+  font-size: 13px;
+}
+
+.main-key-capture .hint[data-v-2ddf36e7] {
+  position: absolute;
+  font-size: 12px;
+  top: 0;
+  padding: 0 10px;
+  border-radius: 13px;
+  height: 26px;
+  line-height: 26px;
+  text-align: center;
+  color: #fff;
+  background-color: #535353;
+  opacity: 1;
+  transform: translateX(calc(-100% - 10px));
+  transition: all 300ms;
+}
+
+.main-key-capture .hint-hide[data-v-2ddf36e7] {
+  opacity: 0;
+}

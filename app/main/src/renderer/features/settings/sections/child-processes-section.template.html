@@ -1,0 +1,7 @@
+<div class="item">
+    <div class="flex items-center">
+        <div>{{ labels.processes() }}</div>
+        <Info>{{ labels.processesDescribe() }}, <a :href="CHILD_PROCESS_DOCS_URL">{{ labels.onlineDocs() }}</a></Info>
+    </div>
+    <MoreHint v-bind="actionControl(labels.edit(), viewModel.handleEditChildProcess, true)" />
+</div>

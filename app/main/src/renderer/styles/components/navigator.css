@@ -1,0 +1,49 @@
+/* renderer-ui/navigator: Navigator vertical section index and item states */
+
+.main-proxy-navigator[data-v-298f5540] {
+  position: absolute;
+  height: calc(100% - 105px);
+  display: flex;
+  flex-direction: column;
+  top: 105px;
+  right: 20px;
+  overflow-y: scroll;
+  overflow-x: clip;
+  transition: transform .2s;
+  background-color: var(--bgc);
+  border-color: var(--bc);
+  border-width: 0;
+  border-style: solid;
+}
+
+.main-proxy-navigator[data-v-298f5540]::before,
+.main-proxy-navigator[data-v-298f5540]::after {
+  content: "";
+  margin: auto;
+}
+
+.main-proxy-navigator[data-v-298f5540]::-webkit-scrollbar {
+  display: none;
+}
+
+.main-proxy-navigator .item[data-v-298f5540] {
+  font-size: 12px;
+  font-weight: normal;
+  transition: all .1s;
+  white-space: nowrap;
+  padding-left: 5px;
+  z-index: 2;
+  color: var(--fgc);
+}
+
+.main-proxy-navigator .item-selected[data-v-298f5540] {
+  color: var(--proxy-item-selected-border-c);
+}
+
+.main-proxy-navigator .item-hover[data-v-298f5540] {
+  font-weight: bold;
+}
+
+.main-proxy-navigator .item-error[data-v-298f5540] {
+  color: var(--proxy-item-latency-offline-c);
+}

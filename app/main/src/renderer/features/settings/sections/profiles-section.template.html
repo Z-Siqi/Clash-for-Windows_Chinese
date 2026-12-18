@@ -1,0 +1,59 @@
+<div class="item">
+    <div class="flex items-center">
+        <div>{{ labels.parsers() }}</div>
+        <Info
+            >{{ labels.parsersDescribeStart() }}
+            <a :href="PARSER_DIFF_DOCS_URL">Diff</a>
+            {{ labels.parsersDescribeEnd() }}
+            <ul>
+                <li><a :href="PARSER_DOCS_URL">{{ labels.onlineDocs() }}</a></li>
+            </ul></Info
+        >
+    </div>
+    <MoreHint v-bind="actionControl(labels.edit(), viewModel.handleEditProfileParsers, false)" />
+</div>
+<div class="item">
+    <div>{{ labels.consoleOutput() }}</div>
+    <MoreHint v-bind="actionControl(labels.openFile(), viewModel.handleOpenConsoleFile, false)" />
+</div>
+<Separator />
+<div class="item">
+    <div class="flex items-center">
+        <div>{{ labels.folderPath() }}</div>
+        <Info>{{ labels.folderPathDescribe() }}</Info>
+    </div>
+
+    <div class="item">
+        <SimpleInput v-bind="inputControl('profilePathDraft', profilePathDraftOptions)" />
+
+        <MoreHint v-bind="actionControl(labels.select(), viewModel.handleChooseProfilePath, true)" />
+
+        <MoreHint v-bind="actionControl(labels.saveAndRestart(), viewModel.handleSaveProfilePath, true)" />
+    </div>
+</div>
+<div class="item">
+    <div class="flex items-center">
+        <div>{{ labels.requestHeaders() }}</div>
+        <Info
+            >{{ labels.requestHeadersDescribeFirst() }}
+            <br />
+            <br />
+            {{ labels.requestHeadersDescribeSecond() }}
+        </Info>
+    </div>
+    <MoreHint v-bind="actionControl(labels.edit(), viewModel.handleEditHeaders, false)" />
+</div>
+<div class="item">
+    <div class="flex items-center">
+        <div>{{ labels.selectAfterUpdated() }}</div>
+        <Info>{{ labels.selectAfterUpdatedDescribe() }}</Info>
+    </div>
+    <SwitchView v-bind="switchControl('selectAfterUpdated')" />
+</div>
+<div class="item">
+    <div class="flex items-center">
+        <div>{{ labels.updateThroughBuiltInProxy() }}</div>
+        <Info>{{ labels.updateThroughBuiltInProxyDescribe() }}</Info>
+    </div>
+    <SwitchView v-bind="switchControl('updateProfileThroughClashProxy')" />
+</div>

@@ -1,0 +1,8 @@
+<div class="main-clash-traffic-view">
+    <div v-for="(sample, index) in [withUnit(speed.up), withUnit(speed.down)]" :key="index" class="grid">
+        <div>
+            <span class="bold-icon">{{ index === 0 ? '↑' : '↓' }}</span> {{ sample.speed }}
+            <span class="bold-icon">{{ sample.unit }}</span>
+        </div>
+    </div>
+</div>

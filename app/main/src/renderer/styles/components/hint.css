@@ -1,0 +1,18 @@
+/* renderer-ui/hint: Hint floating tooltip */
+
+.main-hint-view[data-v-6e240a95] {
+  position: relative;
+}
+
+.main-hint-view .hint[data-v-6e240a95] {
+  font-size: 12px;
+  background-color: #242424;
+  padding: 3px 5px;
+  border-radius: 3px;
+  color: #fff;
+  position: fixed;
+  z-index: 1000;
+  white-space: nowrap;
+  line-height: 13px;
+  font-weight: normal;
+}

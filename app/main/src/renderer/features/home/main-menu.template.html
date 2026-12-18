@@ -1,0 +1,35 @@
+<div class="main-main-menu item-none" :class="{ 'item-draggable': isAllowSort }" @contextmenu="handleRightClick">
+    <clash-traffic-view class="traffic" />
+    <draggable
+        ref="list"
+        v-model="tabs"
+        class="menu"
+        :animation="200"
+        :delay-on-touch-only="true"
+        :disabled="!isAllowSort"
+        drag-class="drag-item"
+        ghost-class="ghost-item"
+        item-key="path"
+    >
+        <template #item="{ element: tab, index }">
+            <li :key="tab.path" class="item" :class="itemStyle(index)" @click="itemClick(tab)">
+                <div class="clickable flex items-center justify-center gap-1">
+                    <span
+                        class="text-xs absolute left-3 transition-all"
+                        :style="{ left: isShowKeyboardShortcuts ? '12px' : '-20px' }"
+                        >{{ index + 1 }}</span
+                    >
+                    <span>{{ tab.title }}</span>
+                    <hint
+                        v-if="failedProfileTimes.length > 0 && tab.path === '/home/server'"
+                        hint="At least one profile failed to update while dashboard is closed."
+                        position="right"
+                        ><span class="icon text-sm text-[color:var(--proxy-item-latency-offline-c)]">error</span></hint
+                    >
+                </div>
+            </li>
+        </template>
+    </draggable>
+    <run-time-view class="running-time" :start-time="startTime" />
+    <div v-if="isAllowSort" class="stop-btn" @click="isAllowSort = false">{{ labels.stopSorting() }}</div>
+</div>

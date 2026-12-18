@@ -1,0 +1,19 @@
+/* settings/setting-section: SettingSection titled group card */
+
+.main-setting-section[data-v-18adce47] {
+  margin: 0px 2% 10px 2%;
+  font-size: 15px;
+  width: 96%;
+}
+
+.main-setting-section .title[data-v-18adce47] {
+  font-size: 16px;
+  height: 34px;
+  line-height: 34px;
+}
+
+.main-setting-section .content[data-v-18adce47] {
+  background-color: var(--general-item-bgc);
+  padding: 5px 5px;
+  border-radius: 3px;
+}

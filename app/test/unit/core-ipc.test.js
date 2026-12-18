@@ -5,18 +5,13 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const root = path.resolve(__dirname, "../../..");
-const mainPath = path.join(root, "app/main/dist/electron/main.js");
-const featureRoot = path.join(root, "app/main/dist/electron/features");
-const { registerCoreIpc } = require(path.join(
-    root,
-    "app/main/dist/electron/entry/main/register-core-ipc"
-));
-const {
-    registerDownloadIpc
-} = require(path.join(featureRoot, "download/register-download-ipc"));
-const {
-    registerMainWindowLifecycle
-} = require(path.join(featureRoot, "window/register-main-window-lifecycle"));
+const isolatedRoot = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "cfw-core-ipc-"));
+const settingsHome = path.join(isolatedRoot, ".config", "clash");
+fs.mkdirSync(settingsHome, { recursive: true });
+const featureRoot = path.join(root, "app/main/src/main/features");
+const { registerCoreIpc } = require(path.join(root, "app/main/src/main/entry/register-core-ipc"));
+const { registerDownloadIpc } = require(path.join(featureRoot, "download/register-download-ipc"));
+const { registerMainWindowLifecycle } = require(path.join(featureRoot, "window/register-main-window-lifecycle"));
 
 async function main() {
     const handlers = new Map();
@@ -46,6 +41,8 @@ async function main() {
             windowListeners.set(event, callback);
         },
         webContents: {
+            mainFrame: {},
+            isDestroyed: () => false,
             send(...args) {
                 sent.push(args);
             },
@@ -74,7 +71,10 @@ async function main() {
         hide: operation("hide"),
         minimize: operation("minimize"),
         maximize: operation("maximize"),
-        setAlwaysOnTop: value => { calls.push(["setAlwaysOnTop", value]); pinned = value; },
+        setAlwaysOnTop: (value) => {
+            calls.push(["setAlwaysOnTop", value]);
+            pinned = value;
+        },
         isAlwaysOnTop: () => pinned,
         isVisible: operation("isVisible"),
         setFullScreen: operation("setFullScreen"),
@@ -90,7 +90,11 @@ async function main() {
             show: operation("dock-show"),
             hide: operation("dock-hide")
         },
-        getPath: operation("getPath"),
+        getPath(name) {
+            if (name === "home") return isolatedRoot;
+            if (name === "exe") return path.join(isolatedRoot, "app.exe");
+            return operation("getPath")(name);
+        },
         getAppPath: operation("getAppPath"),
         getName: operation("getName"),
         getVersion: operation("getVersion"),
@@ -138,40 +142,58 @@ async function main() {
         clipboard,
         getMainWindow: () => mainWindow
     });
-    registerDownloadIpc({ ipcMain, getMainWindow: () => mainWindow, app: { getPath: () => "C:/temp" }, fs: { mkdtempSync: () => "C:/temp/private-update" }, path });
+    registerDownloadIpc({
+        ipcMain,
+        getMainWindow: () => mainWindow,
+        app: { getPath: () => "C:/temp" },
+        fs: {
+            promises: {
+                mkdtemp: async () => "C:/temp/private-update",
+                lstat: async (file) => ({
+                    dev: 1n,
+                    ino: file.endsWith("private-update") ? 1n : 2n,
+                    isFile: () => !file.endsWith("private-update"),
+                    isDirectory: () => file.endsWith("private-update"),
+                    isSymbolicLink: () => false
+                }),
+                rm: async () => {},
+                rmdir: async () => {}
+            }
+        },
+        path
+    });
     registerMainWindowLifecycle({
         mainWindow,
         app,
         globalShortcut,
-        getTray: () => ({}) ,
+        getTray: () => ({}),
         platform: "win32"
     });
 
-    assert.deepEqual(
-        [...handlers.keys()].sort(),
-        [
-            "app",
-            "clipboard",
-            "dialog",
-            "globalShortcut",
-            "native-admin",
-            "nativeTheme",
-            "network-info",
-            "powerSaveBlocker",
-            "profile-directory",
-            "profile-files",
-            "start-download",
-            "webContent",
-            "window"
-        ]
-    );
+    assert.deepEqual([...handlers.keys()].sort(), [
+        "app",
+        "cfw-repository",
+        "clipboard",
+        "dialog",
+        "globalShortcut",
+        "native-admin",
+        "nativeTheme",
+        "network-info",
+        "powerSaveBlocker",
+        "profile-directory",
+        "profile-files",
+        "profiles-repository",
+        "start-download",
+        "webContent",
+        "window"
+    ]);
 
     assert.equal(await invoke("app", "isPackaged"), true);
     assert.equal(await invoke("app", "getPath", "temp"), "getPath-result");
     assert.deepEqual(calls.at(-1), ["getPath", "temp"]);
     assert.equal(await invoke("app", "exit", 7), "exit-result");
     assert.deepEqual(calls.slice(-2), [["unmaximize"], ["exit", 7]]);
-    ipcListeners.get("cleanup-done")({ sender: mainWindow.webContents });
+    ipcListeners.get("cleanup-done")({ sender: mainWindow.webContents, senderFrame: mainWindow.webContents.mainFrame });
     assert.equal(app.isQuiting, true);
     assert.deepEqual(calls.at(-1), ["quit"]);
 
@@ -194,13 +216,20 @@ async function main() {
     assert.equal(await invoke("powerSaveBlocker", "start", "prevent-app-suspension"), "power-start-result");
     assert.deepEqual(calls.at(-1), ["power-start", "prevent-app-suspension"]);
 
-    const readClipboardEvent = { sender: mainWindow.webContents };
+    const readClipboardEvent = { sender: mainWindow.webContents, senderFrame: mainWindow.webContents.mainFrame };
     assert.equal(await handlers.get("clipboard")(readClipboardEvent, "readText"), "clipboard-value");
-    await handlers.get("clipboard")({ sender: mainWindow.webContents }, "writeText", "copy me");
+    await handlers.get("clipboard")(
+        { sender: mainWindow.webContents, senderFrame: mainWindow.webContents.mainFrame },
+        "writeText",
+        "copy me"
+    );
     assert.deepEqual(calls.at(-1), ["clipboard-write", "copy me"]);
 
     const updateUrl = "https://github.com/Z-Siqi/Clash-for-Windows_Chinese/releases/download/v1/update.exe";
-    const updateTarget = await handlers.get("start-download")({ sender: mainWindow.webContents, senderFrame: mainWindow.webContents.mainFrame }, updateUrl);
+    const updateTarget = await handlers.get("start-download")(
+        { sender: mainWindow.webContents, senderFrame: mainWindow.webContents.mainFrame },
+        updateUrl
+    );
     assert.deepEqual(calls.at(-1), ["downloadURL", updateUrl]);
     const itemListeners = new Map();
     const downloadItem = {
@@ -236,82 +265,71 @@ async function main() {
     app.isQuiting = true;
     const quitting = calls.length;
     windowListeners.get("close")(closeEvent);
-    assert.equal(calls.slice(quitting).some(([name]) => name === "exit" || name === "preventDefault"), false,
-        "app.quit must reach will-quit cleanup rather than app.exit or close-to-tray");
+    assert.equal(
+        calls.slice(quitting).some(([name]) => name === "exit" || name === "preventDefault"),
+        false,
+        "app.quit must reach will-quit cleanup rather than app.exit or close-to-tray"
+    );
 
-    verifyEnforcedDelegation();
+    const settingsEvent = { sender: mainWindow.webContents, senderFrame: mainWindow.webContents.mainFrame };
+    const settingsHandler = handlers.get("cfw-repository");
+    assert.equal(
+        (
+            await settingsHandler(settingsEvent, "settings-save", {
+                home: settingsHome,
+                settings: { proxyCore: "clash", randomMixedPort: false }
+            })
+        ).ok,
+        true
+    );
+    const loaded = await settingsHandler(settingsEvent, "settings-load", { home: settingsHome });
+    assert.equal(loaded.value.settings.proxyCore, "clash");
+    assert.equal(loaded.value.settings.randomMixedPort, false);
+    for (const [event, method] of [
+        [{ ...settingsEvent, sender: {} }, "settings-save"],
+        [{ ...settingsEvent, senderFrame: {} }, "settings-save"],
+        [settingsEvent, "profiles-load"]
+    ])
+        assert.equal((await settingsHandler(event, method, { home: settingsHome, settings: {} })).ok, false);
+    assert.equal(
+        (await settingsHandler(settingsEvent, "settings-load", { home: settingsHome })).value.settings.proxyCore,
+        "clash"
+    );
+
+    // Inspect actual registered adapters, then exercise lifecycle output rather
+    // than matching source spellings in the composition entry.
+    assert.equal(ipcListeners.has("cleanup-done"), true);
+    assert.equal(sessionListeners.has("will-download"), true);
+    for (const eventName of ["hide", "show", "maximize", "unmaximize", "enter-full-screen", "leave-full-screen"]) {
+        assert.equal(typeof windowListeners.get(eventName), "function");
+        windowListeners.get(eventName)();
+        assert.deepEqual(sent.at(-1), ["window-event", eventName]);
+    }
+    assert.throws(
+        () => registerCoreIpc({ ipcMain, app, getMainWindow: () => mainWindow }),
+        /duplicate IPC handler: app/
+    );
     console.log("core IPC smoke: PASS");
 
     function operation(name) {
-        return function(...args) {
+        return function (...args) {
             calls.push([name, ...args]);
             return `${name}-result`;
         };
     }
 
     function invoke(channel, operationName, ...args) {
-        return handlers.get(channel)({ sender: mainWindow.webContents }, operationName, ...args);
-    }
-}
-
-function verifyEnforcedDelegation() {
-    const source = fs.readFileSync(mainPath, "utf8");
-    assert.match(source, /require\("\.\/entry\/main\/register-core-ipc"\)/);
-    assert.match(source, /registerCoreIpc\(\{/);
-    assert.match(source, /require\("\.\/features\/download\/register-download-ipc"\)/);
-    assert.match(source, /registerDownloadIpc\(\{/);
-    assert.match(source, /require\("\.\/features\/window\/register-main-window-lifecycle"\)/);
-    assert.match(source, /registerMainWindowLifecycle\(\{/);
-
-    for (const channel of [
-        "app",
-        "window",
-        "webContent",
-        "dialog",
-        "globalShortcut",
-        "nativeTheme",
-        "powerSaveBlocker"
-    ]) {
-        assert.equal(
-            source.includes(`host.ipcMain.handle("${channel}"`),
-            false,
-            `main.js still owns extracted ${channel} handler`
-        );
-    }
-    assert.equal(
-        source.includes('host.ipcMain.on("cleanup-done"'),
-        false,
-        "main.js still owns extracted cleanup-done listener"
-    );
-    assert.equal(
-        source.includes('host.ipcMain.handle("start-download"'),
-        false,
-        "main.js still owns extracted start-download handler"
-    );
-    assert.equal(
-        source.includes('webContents.session.on("will-download"'),
-        false,
-        "main.js still owns extracted will-download listener"
-    );
-    for (const eventName of [
-        "hide",
-        "show",
-        "close",
-        "maximize",
-        "unmaximize",
-        "enter-full-screen",
-        "leave-full-screen",
-        "session-end"
-    ]) {
-        assert.equal(
-            source.includes(`g.on("${eventName}"`),
-            false,
-            `main.js still owns extracted ${eventName} lifecycle listener`
+        return handlers.get(channel)(
+            { sender: mainWindow.webContents, senderFrame: mainWindow.webContents.mainFrame },
+            operationName,
+            ...args
         );
     }
 }
 
-main().catch(error => {
-    console.error(error);
-    process.exitCode = 1;
-});
+main()
+    .finally(() => fs.rmSync(isolatedRoot, { recursive: true, force: true }))
+    .catch((error) => {
+        console.error(error);
+        process.exitCode = 1;
+    });

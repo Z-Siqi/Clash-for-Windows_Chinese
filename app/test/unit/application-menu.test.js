@@ -3,16 +3,13 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const vm = require("node:vm");
 
 const root = path.resolve(__dirname, "../../..");
-const featureRoot = path.join(root, "app/main/dist/electron/features");
-const mainPath = path.join(root, "app/main/dist/electron/main.js");
-const {
-    installApplicationMenu
-} = require(path.join(featureRoot, "application/install-application-menu"));
-const {
-    createWindowBoundsNormalizer
-} = require(path.join(featureRoot, "window/normalize-window-bounds"));
+const featureRoot = path.join(root, "app/main/src/main/features");
+const mainPath = path.join(root, "app/main/src/main/entry/start-application.js");
+const { installApplicationMenu } = require(path.join(featureRoot, "application/install-application-menu"));
+const { createWindowBoundsNormalizer } = require(path.join(featureRoot, "window/normalize-window-bounds"));
 
 const calls = [];
 const Menu = {
@@ -27,16 +24,16 @@ const Menu = {
 const menu = installApplicationMenu({
     Menu,
     app: { name: "CFW" },
-    shell: { openExternal: url => calls.push(["open", url]) },
+    shell: { openExternal: (url) => calls.push(["open", url]) },
     requestQuit: () => calls.push(["quit"])
 });
 
 assert.equal(menu.template[0].label, "CFW");
 assert.equal(calls.at(-1)[0], "install");
-const quit = menu.template[0].submenu.find(item => item.accelerator === "Command+Q");
+const quit = menu.template[0].submenu.find((item) => item.accelerator === "Command+Q");
 quit.click();
 assert.deepEqual(calls.at(-1), ["quit"]);
-const help = menu.template.find(item => item.role === "help").submenu;
+const help = menu.template.find((item) => item.role === "help").submenu;
 help[0].click();
 help[1].click();
 assert.deepEqual(calls.slice(-2), [
@@ -47,7 +44,7 @@ assert.deepEqual(calls.slice(-2), [
 const normalize = createWindowBoundsNormalizer({
     screen: {
         getAllDisplays: () => [{ bounds: { x: 0, y: 0, width: 1920, height: 1080 } }],
-        getDisplayNearestPoint: point => {
+        getDisplayNearestPoint: (point) => {
             calls.push(["nearest", point]);
             return { bounds: { x: 1920, y: 0, width: 1920, height: 1080 } };
         }
@@ -57,10 +54,147 @@ assert.deepEqual(normalize({ x: 100, y: 100, width: 800, height: 600 }), { x: 10
 assert.deepEqual(normalize({ x: 5000, y: 5000, width: 800, height: 600 }), { x: 1920, y: 0 });
 assert.deepEqual(calls.at(-1), ["nearest", { x: 5000, y: 5000 }]);
 
-const mainSource = fs.readFileSync(mainPath, "utf8");
-assert.match(mainSource, /installApplicationMenu\(\{/);
-assert.match(mainSource, /createWindowBoundsNormalizer\(\{/);
-assert.doesNotMatch(mainSource, /function B\(e\)/);
-assert.doesNotMatch(mainSource, /host\.Menu\.setApplicationMenu/);
-
-console.log("application menu smoke: PASS");
+// Exercise the real entry composition with native effects replaced by stubs.
+// The menu and bounds implementations remain the real feature owners.
+let lifecycle,
+    trayActions,
+    installedMenu,
+    releaseShell,
+    windowCreated = false,
+    accelerationDisabled = false;
+const bounds = [];
+const registrations = [];
+let closeWindow;
+const window = {
+    once(event, listener) {
+        if (event === "closed") closeWindow = listener;
+    },
+    getBounds: () => ({ x: 5000, y: 5000, width: 800, height: 600 }),
+    setBounds: (value) => bounds.push(value),
+    isMaximized: () => false
+};
+const electron = {
+    app: {
+        name: "CFW",
+        getName: () => "Clash for Windows",
+        getPath: () => "/tmp/cfw-test",
+        isReady: () => false,
+        disableHardwareAcceleration() {
+            accelerationDisabled = true;
+        },
+        on() {},
+        once() {}
+    },
+    screen: {
+        getAllDisplays: () => [{ bounds: { x: 0, y: 0, width: 1920, height: 1080 } }],
+        getDisplayNearestPoint: () => ({ bounds: { x: 1920, y: 0, width: 1920, height: 1080 } })
+    },
+    Menu: {
+        buildFromTemplate: (template) => ({ template }),
+        setApplicationMenu: (value) => {
+            installedMenu = value;
+        }
+    },
+    shell: {},
+    TouchBar: { TouchBarButton: {} }
+};
+const noEffect = () => undefined;
+const exportsByName = {
+    DashboardWindowBounds: class {
+        async load() {}
+        attach() {}
+        async flush() {}
+    },
+    nativeDialogs: () => ({ showMessageBox: noEffect }),
+    installApplicationMenu,
+    createWindowBoundsNormalizer: createWindowBoundsNormalizer,
+    resolveRuntimePaths: () => ({ staticRoot: "/tmp/static" }),
+    createAuthorizedIpcMain: () => ({}),
+    createUnsafeUrlPolicy: () => ({}),
+    createClashClientRegistry: () => ({ dispose() {}, getClient() {} }),
+    createClashApi: () => ({}),
+    createShowMainWindow: () => Object.assign(noEffect, { dispose() {} }),
+    createTrayIconController: () => ({ setTray() {} }),
+    createNetworkChangeMonitor: () => ({}),
+    registerWlanStatus: () => noEffect,
+    registerCoreIpc: () => registrations.push("core"),
+    registerDownloadIpc: () => registrations.push("download"),
+    registerPowerMonitor: () => registrations.push("power"),
+    registerMainWindowLifecycle: () => registrations.push("window"),
+    createMainWindow: () => window,
+    createTrayState: () => ({ language: 1 }),
+    createContextMenuBuilder: (options) => {
+        trayActions = options.actions;
+        return noEffect;
+    },
+    createTrayLifecycle: () => ({ create() {}, getOpenMenu() {} }),
+    buildStaticTrayMenu: () => ({}),
+    createTrayProxyProgress: () => ({ dispose() {} }),
+    registerSpeedIndicator: () => ({}),
+    registerAppLifecycle: (options) => {
+        lifecycle = options;
+        return { closed: false };
+    },
+    createTranslator: () => ({}),
+    getSystemLanguage: () => 1,
+    initialLanguageIndex: () => 1
+};
+const featureExports = new Proxy({}, { get: (_, key) => exportsByName[key] || noEffect });
+const entryModule = { exports: {} };
+const load = (name) => {
+    if (name === "electron") return electron;
+    if (name === "../features/application/fix-shell-path")
+        return () =>
+            new Promise((resolve) => {
+                releaseShell = resolve;
+            });
+    if (name === "../features/window/create-main-window")
+        return {
+            createMainWindow: ({ dialog }) => {
+                assert.equal(dialog.showMessageBox, noEffect);
+                windowCreated = true;
+                return window;
+            }
+        };
+    if (name.startsWith(".") || name === "axios") return featureExports;
+    return require(name);
+};
+vm.runInNewContext(
+    fs.readFileSync(mainPath, "utf8"),
+    {
+        require: load,
+        module: entryModule,
+        global: {},
+        process: { platform: "linux", arch: "x64", cwd: () => root }
+    },
+    { filename: mainPath }
+);
+const started = entryModule.exports.startApplication({ mainDirname: root });
+assert.equal(accelerationDisabled, true);
+assert.ok(lifecycle, "OS event and single-instance handlers are registered before startup IO");
+const ready = lifecycle.createMainWindow();
+assert.equal(windowCreated, false);
+releaseShell();
+started
+    .then(async () => {
+        await ready;
+        assert.equal(windowCreated, true);
+        assert.equal(installedMenu.template[0].label, "CFW");
+        trayActions.moveToNearestMonitor();
+        assert.deepEqual(bounds, [{ x: 1920, y: 0 }]);
+        closeWindow();
+        await lifecycle.createMainWindow();
+        assert.deepEqual(registrations, ["window", "download", "core", "power", "window"]);
+        // Late bootstrap still installs lifecycle hooks, but Electron rejects accelerator changes.
+        electron.app.isReady = () => true;
+        electron.app.disableHardwareAcceleration = () => {
+            throw Error("too late");
+        };
+        exportsByName.registerAppLifecycle = () => ({ closed: true });
+        await entryModule.exports.startApplication({ mainDirname: root });
+        console.log("application menu smoke: PASS");
+    })
+    .catch((error) => {
+        console.error(error);
+        process.exitCode = 1;
+    });

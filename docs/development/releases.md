@@ -1,6 +1,6 @@
 # Release configuration and update delivery
 
-`app/main/dist/electron/core/release/release-config.json` is the editable source
+`app/main/src/shared/core/release/release-config.json` is the editable source
 for the application version, Electron version, display revision, repository,
 update branch, application identity, default subscription User-Agent and
 published platform targets. `version` is a four-component numeric version
@@ -10,6 +10,8 @@ and regular package filenames. Changing only the label does not make a
 newer release; increase `version` to trigger update detection. Dependency
 versions and the historical upstream version mentioned in credits are
 independent of this release version.
+
+Packaging uses Node 22.12 or newer, as required by the pinned Electron Packager/ASAR tools. The canonical test gate continues to support Node 18+.
 
 ## Preparing a release
 
@@ -31,8 +33,7 @@ running the release checks. See [native dependencies](native-dependencies.md).
    `CFW/BuildRelease/InnoSetup/release.generated.iss`. These are generated compatibility
    files; do not edit their version fields independently. Existing feed release
    notes are preserved and can be edited in `update`.
-3. Run `npm test` and `npm run release:check`. Renderer builds and platform
-   packaging automatically synchronize metadata; the check command only reads.
+3. Run `npm test` and `npm run release:check`. Renderer builds do not mutate release metadata; platform packaging and the release runner check synchronization and fail with instructions to run the explicit sync command.
 4. Run `npm run build:release` for all targets supported by the current host,
    or select targets with `--targets`. Windows Inno Setup includes the generated
    definitions and architecture-specific paths from the runner. DMG and portable
@@ -99,11 +100,10 @@ Only asset URLs belonging to the configured
 repository and advertised version are selected. The General page's download
 action opens the release page. It does not currently install an update.
 
-`features/application/update-runtime.js` and the `start-download` IPC remain
-in the tree, but there is no production call to `createUpdateRuntime`.
-Saved `silentUpdate` and `isSilentUpgraded` values are retained for compatibility;
-the inactive automatic-update control is hidden. URL restrictions on the dormant
-download IPC remain in force.
+The host's `start-download` compatibility IPC remains registered with restricted
+release origins and private download targets. The production General flow uses
+the release page instead. Saved `silentUpdate` and `isSilentUpgraded` values are
+retained for compatibility; the inactive automatic-update control is hidden.
 
 ## Update capability boundaries
 
@@ -114,12 +114,12 @@ A successful feed check or completed download does not confirm installation.
 The shared CFW data directory and Service Mode allow-lists remain part of the
 installation contract.
 
-The dormant download/install helper is compatibility code, not an automatic
-update service. It accepts executable and DMG downloads, but has no supported
-portable or Linux replacement path. Its event channel does not identify
-concurrent update operations, and interruption, cancellation and retry do not
-have a complete lifecycle contract. Its presence does not establish rollback,
-signature verification or a confirmed application replacement.
+The compatibility download IPC (`START_DOWNLOAD` and `DOWNLOAD`) accepts
+executable and DMG downloads. The dashboard opens the release page and
+does not start this transfer or display its progress. It does
+not mount disk images, replace applications or run an installer. There is no
+supported portable or Linux replacement path. A completed download does not
+establish rollback, signature verification or confirmed application replacement.
 
 The release runner emits `SHA256SUMS` and records artifact sizes and hashes in
 its build manifest. The current update feed advertises names and URLs without

@@ -1,0 +1,115 @@
+/* profiles/profile-editor: Profile editor floating action bar, drag container, and proxy/group item pills */
+
+.floating[data-v-9e0b3cf4] {
+  position: fixed;
+  left: 170px;
+  height: 60px;
+  width: calc(100vw - 170px);
+  display: flex;
+  justify-content: space-between;
+  padding: 0 50px 0 40px;
+  align-items: center;
+  box-shadow: 2px 2px 4px 1px rgba(50, 50, 50, 0.2);
+}
+
+.floating-right[data-v-9e0b3cf4] {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.hint[data-v-9e0b3cf4] {
+  font-size: 1.1em;
+}
+
+.main-btn[data-v-9e0b3cf4] {
+  cursor: pointer;
+  margin-left: 20px;
+  box-shadow: 0px 0px 4px 1px rgba(50, 50, 50, 0.2);
+  text-align: center;
+  padding: 5px 0;
+  width: 80px;
+  border-radius: 5px;
+  color: #fff;
+}
+
+.reload[data-v-9e0b3cf4] {
+  background-color: rgb(199, 202, 16);
+}
+
+.save[data-v-9e0b3cf4] {
+  background-color: rgba(49, 167, 227, 1);
+}
+
+.drag[data-v-9e0b3cf4] {
+  display: flex;
+  padding: 0px 0px 20px 0px;
+  margin-top: 60px;
+  left: 20vw;
+  height: calc(100% - 70px);
+  width: calc(100vw - 170px);
+  max-width: 900px;
+}
+
+.proxy > div[data-v-9e0b3cf4] {
+  direction: ltr;
+}
+
+.proxy > draggable[data-v-9e0b3cf4] {
+  direction: ltr;
+}
+
+.section-title[data-v-9e0b3cf4] {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin: 20px 0px 0px 0px;
+  font-size: 0.8em;
+}
+
+h2[data-v-9e0b3cf4] {}
+
+img[data-v-9e0b3cf4] {
+  width: 20px;
+  height: 20px;
+  margin-left: 10px;
+  cursor: pointer;
+}
+
+.add-icon[data-v-9e0b3cf4] {
+  background-color: #677a94;
+  border-radius: 5px;
+  color: white;
+  font-size: 0.9em;
+  letter-spacing: 1px;
+  padding: 3px 10px;
+  cursor: pointer;
+  box-shadow: 0px 0px 4px 1px rgba(50, 50, 50, 0.2);
+}
+
+.type-icon[data-v-9e0b3cf4] {}
+
+.left-item[data-v-9e0b3cf4] {
+  background-color: #373948;
+}
+
+.right-item[data-v-9e0b3cf4] {
+  background-color: #65517a;
+}
+
+.group-type[data-v-9e0b3cf4] {
+  font-size: 0.7em;
+}
+
+.proxy-item[data-v-9e0b3cf4] {
+  opacity: 0.8;
+  cursor: pointer;
+  font-size: 1em;
+  padding: 5px 10px;
+  margin: 10px 0px;
+  display: flex;
+  color: #fff;
+  border-radius: 5px;
+  justify-content: space-between;
+  align-items: center;
+  box-shadow: 0px 0px 4px 1px rgba(50, 50, 50, 0.2);
+}

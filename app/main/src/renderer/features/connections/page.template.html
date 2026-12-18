@@ -1,0 +1,154 @@
+<div class="main-connection-view relative" @click="isShowTypeFilter = false">
+    <EscCapture
+        v-if="isShowTypeFilter"
+        class="translate-y-[2px] flex min-w-[500px] w-[calc(100%-200px)] h-[calc(100%-300px)] min-h-[400px] absolute rounded overflow-hidden z-10 shadow-lg text-sm border border-[color:var(--bc)] left-1/2 -translate-x-1/2 top-[32px]"
+        @click.stop
+        @esc="isShowTypeFilter = false"
+    >
+        <div class="bg-[color:var(--bgc)] w-fit flex flex-col flex-shrink-0 items-center">
+            <div
+                v-for="(filterType, index) in filterTypes"
+                :key="filterType.key"
+                class="h-[40px] px-3 flex items-center justify-center w-full clickable"
+                :class="itemStyle(index)"
+                @click="filterTypeIndex = index"
+            >
+                {{ filterType.title }}
+            </div>
+            <div class="flex-grow bg-[color:var(--mbgc)] w-full" :class="itemStyle(filterTypes.length)" />
+        </div>
+        <div
+            ref="labelsViewport"
+            class="bg-[color:var(--bgc)] flex-1 overflow-y-auto scrolly"
+            style="min-width: 0; overflow-anchor: none"
+            @scroll="handleViewportScroll($event, true)"
+        >
+            <div :style="{ height: data.labelRange.height + 'px', position: 'relative' }">
+                <div :style="{ position: 'absolute', width: '100%', top: data.labelRange.offset + 'px' }">
+                    <div
+                        v-for="value in connTypeLabels"
+                        :key="value"
+                        class="hover:bg-[color:var(--proxy-item-bgc)] font-normal px-2 clickable"
+                        :style="{ height: labelHeight + 'px', lineHeight: labelHeight + 'px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }"
+                        :title="String(value)"
+                        @click="selectMetadataLabel(value)"
+                    >
+                        {{ value }}
+                    </div>
+                </div>
+            </div>
+        </div>
+    </EscCapture>
+    <div class="header relative">
+        <div class="title"><div>{{ labels.connections() }}</div></div>
+        <div class="search-area relative">
+            <input
+                ref="search-text-input"
+                v-model="searchText"
+                class="search-box"
+                :type="labels.text()"
+                :placeholder="labels.search()"
+                @click.stop="showSearchFilter()"
+                @change="isShowTypeFilter = false"
+            />
+            <span
+                v-if="searchText"
+                class="icon text-sm absolute right-2 h-full flex top-0 items-center clickable"
+                @click.stop="showSearchFilter(true)"
+                >close</span
+            >
+        </div>
+        <div class="header-right">
+            <div class="total-hint">
+                {{ labels.total() }}: ↑{{ traffic(data.uploadTotal, 1) }} ↓{{ traffic(data.downloadTotal, 1) }}
+            </div>
+        </div>
+    </div>
+    <div class="control-view border-b border-b-[color:var(--bc)]">
+        <div class="labels overflow-clip justify-between w-full">
+            <Hint
+                v-for="(sort, index) in sortControls"
+                :key="index"
+                :class="calcLabelClasses(index)"
+                :hint="sort.hint"
+                @click="handleLabelSelect(index)"
+                ><div class="flex gap-1">
+                    <span v-for="icon in sort.icons" :key="icon" class="icon">{{ icon }}</span>
+                </div></Hint
+            >
+            <div class="flex-grow" />
+            <div
+                class="close-all-btn"
+                :class="isPause ? 'button-resume' : 'button-pause'"
+                @click="handleSwitchPauseStatus"
+            >
+                {{ isPause ? labels.resume() : labels.pause() }}
+            </div>
+            <div class="close-all-btn" @click="handleCloseAllConnections">
+                {{ labels.closeAll() }} <span>({{ data.count }})</span>
+            </div>
+        </div>
+    </div>
+    <div
+        ref="connectionsViewport"
+        class="scroll-view"
+        style="overflow-anchor: none; flex: 1; min-height: 0"
+        @scroll="handleViewportScroll($event)"
+    >
+        <div :style="{ height: data.range.height + 'px', position: 'relative' }">
+            <div :style="{ position: 'absolute', width: '100%', top: data.range.offset + 'px' }">
+                <div
+                    v-for="connection in orderedConnections"
+                    :key="connection.id"
+                    class="conn-item"
+                    :class="{ 'conn-item-closed': connection.closed }"
+                    :style="{ height: rowHeight + 'px', boxSizing: 'border-box', overflow: 'hidden', flexShrink: 0 }"
+                    @click="handleItemSelected(connection)"
+                >
+                    <div style="min-width: 0; flex: 1">
+                        <div class="conn-item-top">
+                            <div
+                                class="conn-host"
+                                style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap"
+                            >
+                                {{ connection.metadata.host || connection.metadata.destinationIP }}:{{
+                                connection.metadata.destinationPort }}
+                            </div>
+                        </div>
+                        <div class="conn-labels" style="flex-wrap: nowrap; overflow: hidden; white-space: nowrap">
+                            <div class="conn1">{{ (connection.metadata.network || '').toUpperCase() }}</div>
+                            <div class="conn2">{{ connection.metadata.type }}</div>
+                            <div v-if="settings.connShowProcess && connectionProcess(connection)" class="conn7">
+                                {{ connectionProcess(connection) }}
+                            </div>
+                            <div v-if="connectionGroup(connection)" class="conn3">
+                                {{ connectionGroup(connection) }}
+                            </div>
+                            <div v-if="connectionEndpoint(connection)" class="conn4">
+                                {{ connectionEndpoint(connection) }}
+                            </div>
+                            <div class="conn5">{{ upperCaseFirst(fromNow(connection.start)) }}</div>
+                            <div v-if="connection.speed.upload || connection.speed.download" class="conn6">
+                                {{ calcSpeedText(connection) }}
+                            </div>
+                        </div>
+                    </div>
+                    <div
+                        v-if="!connection.closed && !isPause"
+                        class="close-btn"
+                        style="flex-shrink: 0"
+                        @click.stop="handleCloseConnection(connection.id)"
+                    >
+                        <span class="icon text flex justify-center items-center w-full h-full">block</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    <ConnectionInfoView
+        v-if="detailConnectionId"
+        :connection="detailConnection"
+        :format-speed="calcSpeedText"
+        @close="detailConnectionId = ''"
+    />
+</div>

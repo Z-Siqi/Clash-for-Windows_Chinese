@@ -27,7 +27,8 @@ function binaryFor(spec, version) {
 }
 
 function zipBuffer(entries) {
-    const local = [], central = [];
+    const local = [],
+        central = [];
     let offset = 0;
     for (const [name, data] of entries) {
         const filename = Buffer.from(name);
@@ -35,7 +36,7 @@ function zipBuffer(entries) {
         let crc = 0xffffffff;
         for (const byte of data) {
             crc ^= byte;
-            for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
+            for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
         }
         crc = (crc ^ 0xffffffff) >>> 0;
         const header = Buffer.alloc(30);
@@ -73,10 +74,14 @@ function zipBuffer(entries) {
 function fixture(t, { version = "1.0.0", materialized = false } = {}) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "cfw-mihomo-test-"));
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-    const manifestPath = path.join(root, "app/clash_core/mihomo-core-manifest.json");
+    const manifestPath = path.join(root, "app/main/resources/mihomo-core-manifest.json");
     const cacheRoot = path.join(root, "cache");
-    const manifest = { project: "MetaCubeX/mihomo", version,
-        release: `https://github.com/MetaCubeX/mihomo/releases/tag/v${version}`, targets: [] };
+    const manifest = {
+        project: "MetaCubeX/mihomo",
+        version,
+        release: `https://github.com/MetaCubeX/mihomo/releases/tag/v${version}`,
+        targets: []
+    };
     const binaries = new Map();
     function write(file, value) {
         fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -91,21 +96,28 @@ function fixture(t, { version = "1.0.0", materialized = false } = {}) {
         fs.unlinkSync(temporary);
         binaries.set(name, binary);
         write(path.join(root, "app", spec.legacy), `legacy:${name}`);
-        if (spec.platform === "win32") write(path.join(root, "app", path.posix.dirname(spec.output), "wintun.dll"), `wintun:${name}`);
-        if (spec.platform === "darwin") write(path.join(root, "app", path.posix.dirname(spec.output), "sysproxy"), `sysproxy:${name}`);
+        if (spec.platform === "win32")
+            write(path.join(root, "app", path.posix.dirname(spec.output), "wintun.dll"), `wintun:${name}`);
+        if (spec.platform === "darwin")
+            write(path.join(root, "app", path.posix.dirname(spec.output), "sysproxy"), `sysproxy:${name}`);
         write(path.join(root, "app", spec.serviceManifest), JSON.stringify(serviceManifest(root, spec, digest)));
         write(path.join(root, "app", spec.notice), `original notice:${version}`);
         if (materialized) write(path.join(root, "app", spec.output), binary);
         manifest.targets.push({ asset: spec.asset, output: spec.output, source: spec.source, sha256: digest });
     }
     write(manifestPath, JSON.stringify(manifest));
-    let requests = [];
+    const requests = [];
     async function download(url, destination) {
         requests.push(url);
         const match = url.match(/\/v(\d+\.\d+\.\d+)\/(mihomo-.+)$/);
-        const spec = Object.keys(targets).map(name => targetSpec(name, match[1])).find(item => item.asset === match[2]);
+        const spec = Object.keys(targets)
+            .map((name) => targetSpec(name, match[1]))
+            .find((item) => item.asset === match[2]);
         const binary = binaryFor(spec, match[1]);
-        write(destination, spec.extension === "zip" ? zipBuffer([[`${spec.asset.slice(0, -4)}.exe`, binary]]) : gzipSync(binary));
+        write(
+            destination,
+            spec.extension === "zip" ? zipBuffer([[`${spec.asset.slice(0, -4)}.exe`, binary]]) : gzipSync(binary)
+        );
     }
     return { root, cacheRoot, manifestPath, manifest, binaries, requests, download, write, offline: false, log() {} };
 }

@@ -6,18 +6,22 @@ not be committed.
 
 ## Requirements
 
-- Node.js 18 or newer
+- Node.js 18 or newer for development and tests
+- Node.js 22.12 or newer for packaging
 - npm
 - Windows PowerShell 3 or newer for the Windows wrapper scripts
 - Bash for the native Linux/macOS default wrapper
 
-Install both the repository build tools and the application runtime dependencies from
-the repository root:
+Install the build tools and renderer dependencies from the repository root.
 
 ```powershell
 npm ci
-npm --prefix app/main ci
 ```
+
+The install builds local Monaco and Vue renderer assets and restores the verified
+host dependencies in `app/main/node_modules`. Native scripts, notices, images and
+per-target allow-lists live in `app/main/resources`. Tests, packaging and
+`npm run mihomo:prepare` assemble runtime files in `app/build/native`.
 
 ## Tests
 
@@ -36,17 +40,14 @@ npm run test:architecture
 npm run test:application
 ```
 
-The test commands rebuild the pinned Monaco assets in
-`app/build/generated/monaco` before running, and automatically prepare and verify
-the locked Mihomo binaries for all six targets. A fresh checkout needs network
+The test commands rebuild Monaco and the Vue renderer in `app/build/generated`
+and prepare and verify the locked Mihomo binaries for all six targets. A fresh checkout needs network
 access on the first run; later runs reuse verified local files or the cache.
 
 ## Mihomo dependency
 
-`app/clash_core/mihomo-core-manifest.json` locks the exact upstream version,
-official release URLs and extracted binary SHA-256 hashes. Mihomo binaries are
-ignored by Git. Tests and packaging restore them to their existing platform paths;
-the resulting application includes its core and needs no runtime download.
+`app/main/resources/mihomo-core-manifest.json` locks the exact upstream version,
+official release URLs and extracted binary SHA-256 hashes. The packaged application includes its core and needs no runtime download.
 
 ```powershell
 # Optional: prefetch every platform, for example before going offline.
@@ -58,7 +59,7 @@ npm run mihomo:update -- 1.19.33
 ```
 
 The update command requires an exact version. Review and commit the manifest,
-`MIHOMO_NOTICE.txt` files and `service/core-hashes.json` changes, then run `npm test`.
+`MIHOMO_NOTICE.txt` and `service/core-hashes.json` changes, then run `npm test`.
 Ordinary builds never discover a newer version or rewrite those tracked files.
 The historical `update_mihomo_cores.ps1 -Version <version>` entry point delegates to
 the same Node implementation. See [native dependency management](../docs/development/native-dependencies.md)
@@ -97,7 +98,7 @@ of building a package for the wrong device. The explicit PowerShell wrappers in 
 directory remain available when a particular target must be selected manually.
 
 macOS packaging must run on a Mac. Its audited platform assets live under
-`app/clash_core/darwin-x64/static` or `app/clash_core/darwin-arm64/static`.
+`app/build/native/darwin-x64/static` or `app/build/native/darwin-arm64/static`.
 Each target contains `Country.mmdb`, `clash-darwin`, `sysproxy`, and Service Mode
 helper binaries; the locked Mihomo dependency is prepared automatically.
 The packager validates those files and marks native executables as executable; an
@@ -116,13 +117,10 @@ The build never deletes or overwrites an earlier package, so a previously built 
 application may remain open while another build runs. Close running applications only
 when you want to delete their old build directories manually.
 
-The packaging pipeline performs these steps:
-
-1. Verify the service allow-list and prepare the locked Mihomo for the selected target.
-2. Build the locked Monaco browser runtime into `app/build/generated/monaco`.
-3. Copy the readable application from `app/main` into Electron Packager's staging area.
-4. Inject Monaco before ASAR creation.
-5. Prune production dependencies and create the ASAR.
-6. Copy renderer UI assets and the selected platform's Clash/Mihomo and service files into `resources/static`.
+The packager verifies the service allow-list and prepares the locked Mihomo for
+the selected target. It builds Monaco and the renderer into `app/build/generated`,
+stages the native app and its vendored dependencies, and adds the browser outputs
+to the ASAR. It also copies the native UI assets and the selected platform's
+Clash, Mihomo and service files into `resources/static`.
 
 Build failures return a non-zero exit code and do not replace `latest.json`.

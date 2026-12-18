@@ -7,10 +7,11 @@ const path = require("node:path");
 const root = path.resolve(__dirname, "../../..");
 const docsRoot = path.join(root, "docs");
 
-const markdownFiles = directory => fs.readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
-    const file = path.join(directory, entry.name);
-    return entry.isDirectory() ? markdownFiles(file) : entry.name.endsWith(".md") ? [file] : [];
-});
+const markdownFiles = (directory) =>
+    fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+        const file = path.join(directory, entry.name);
+        return entry.isDirectory() ? markdownFiles(file) : entry.name.endsWith(".md") ? [file] : [];
+    });
 
 for (const file of markdownFiles(docsRoot)) {
     const relative = path.relative(docsRoot, file);

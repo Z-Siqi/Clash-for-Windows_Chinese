@@ -1,0 +1,150 @@
+/* home/main-menu: MainMenu sidebar navigation items, active tab corners, and drag-sort shake animation */
+
+.menu[data-v-149ea1bd] {
+  background-color: var(--bgc);
+  color: var(--fgc);
+  list-style-type: none;
+  border-bottom: 1px solid var(--bc);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  /* Keep the legacy row spacing when the window grows. */
+  flex: 0 1 400px;
+  min-height: 0;
+  justify-content: space-between;
+}
+
+.item[data-v-149ea1bd] {
+  flex-grow: 1;
+  font-size: 1em;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+}
+
+.item-draggable .item[data-v-149ea1bd] {
+  -webkit-user-drag: element;
+}
+
+.item-none[data-v-149ea1bd] {
+  background-color: var(--mbgc);
+  color: var(--menu-fgc);
+}
+
+.running-time[data-v-149ea1bd] {
+  /* Extra height belongs above the bottom-aligned timer. */
+  flex: 1 0 99px;
+  color: var(--fgc);
+}
+
+.traffic[data-v-149ea1bd] {
+  flex-shrink: 0;
+  margin-top: 0px;
+  color: var(--fgc);
+}
+
+.main-main-menu[data-v-149ea1bd] {
+  z-index: 2;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.main-main-menu .stop-btn[data-v-149ea1bd] {
+  cursor: pointer;
+  position: absolute;
+  bottom: 42px;
+  left: 20px;
+  border-radius: 20px;
+  color: #fff;
+  height: 30px;
+  width: 130px;
+  line-height: 30px;
+  text-align: center;
+  font-size: 14px;
+  font-weight: normal;
+  background-color: #d14444;
+  box-shadow: 0px 0px 15px 1px rgba(49,49,49,.3);
+  transform: all .3s;
+}
+
+.drag-item[data-v-149ea1bd] {
+  background-color: #41b883;
+  color: #fff;
+}
+
+.ghost-item[data-v-149ea1bd] {
+  opacity: 0;
+}
+
+.shaking1[data-v-149ea1bd] {
+  margin: 2px 0;
+  transform-origin: center;
+  animation: shake-rotate-149ea1bd 400ms infinite;
+}
+
+.shaking2[data-v-149ea1bd] {
+  margin: 2px 0;
+  transform-origin: center;
+  animation: shake-rotate-149ea1bd 400ms infinite;
+  animation-delay: 100ms;
+}
+
+.shaking3[data-v-149ea1bd] {
+  margin: 2px 0;
+  transform-origin: center;
+  animation: shake-rotate-149ea1bd 400ms infinite;
+  animation-delay: 200ms;
+}
+
+.clickable[data-v-149ea1bd] {
+  cursor: pointer;
+  text-align: center;
+  width: 100%;
+}
+
+.selected-top[data-v-149ea1bd] {
+  border-bottom-right-radius: 10px;
+}
+
+.selected-bottom[data-v-149ea1bd] {
+  border-top-right-radius: 10px;
+}
+
+@keyframes shake-rotate-149ea1bd {
+  0% {
+    transform: rotate(0deg);
+  }
+
+  12.5% {
+    transform: rotate(0.5deg);
+  }
+
+  25% {
+    -webkit-transform: rotate(1.2deg);
+  }
+
+  37.5% {
+    transform: rotate(0.5deg);
+  }
+
+  50% {
+    transform: rotate(0deg);
+  }
+
+  62.5% {
+    transform: rotate(-0.5deg);
+  }
+
+  75% {
+    transform: rotate(-1.2deg);
+  }
+
+  87.5% {
+    transform: rotate(-0.5deg);
+  }
+
+  100% {
+    transform: rotate(0deg);
+  }
+}

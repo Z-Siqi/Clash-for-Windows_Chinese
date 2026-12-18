@@ -1,0 +1,302 @@
+{
+    "version": 2,
+    "project": "Z-Siqi/Clash-for-Windows_Chinese",
+    "revision": "c81e0c4f6d2ac2bf6c3dd9e1073f6942f1c44101",
+    "assets": [
+        {
+            "path": "app/build/native/darwin-arm64/static/files/darwin/arm64/clash-darwin",
+            "sourcePath": "app/clash_core/darwin-arm64/static/files/darwin/arm64/clash-darwin",
+            "gitBlob": "fa46ade8332f3521f627cbef449d36b86e623991",
+            "size": 20624482,
+            "sha256": "973f5c63cc83f3d69ac0058f95a1ce837418a2fb323488489043185d215c0f86",
+            "mode": "0755",
+            "targets": [
+                "mac-arm64"
+            ]
+        },
+        {
+            "path": "app/build/native/darwin-arm64/static/files/darwin/arm64/service/clash-core-service",
+            "sourcePath": "app/clash_core/darwin-arm64/static/files/darwin/arm64/service/clash-core-service",
+            "gitBlob": "1e760b1bf12dcf506b4988d3f95e137107acb452",
+            "size": 6353602,
+            "sha256": "e949f2ec97175eef638c89e767aa2f21deb78973075d73db7046d7e82933c20d",
+            "mode": "0755",
+            "targets": [
+                "mac-arm64"
+            ]
+        },
+        {
+            "path": "app/build/native/darwin-arm64/static/files/darwin/arm64/sysproxy",
+            "sourcePath": "app/clash_core/darwin-arm64/static/files/darwin/arm64/sysproxy",
+            "gitBlob": "99abb687629f761e1221b36ea3e75ad1903f2b80",
+            "size": 2151810,
+            "sha256": "b73f9add924c2b8c7c51ec2f85d371530e0be448355e5559a1992be80a40a108",
+            "mode": "0755",
+            "targets": [
+                "mac-arm64"
+            ]
+        },
+        {
+            "path": "app/build/native/common/default/Country.mmdb",
+            "sourcePath": "app/clash_core/darwin-arm64/static/files/default/Country.mmdb",
+            "gitBlob": "8cfbf5b11d1cf1d93b2db66bd243769ff159349d",
+            "size": 4156834,
+            "sha256": "5725eda4f16f731ae444af0be0bc7e5eca8baa196523d2151fae47b65671d646",
+            "mode": "0644",
+            "targets": [
+                "mac-arm64",
+                "mac-x64",
+                "linux-arm64",
+                "linux-x64",
+                "win-arm64",
+                "win-x64"
+            ]
+        },
+        {
+            "path": "app/build/native/darwin-x64/static/files/darwin/x64/clash-darwin",
+            "sourcePath": "app/clash_core/darwin-x64/static/files/darwin/x64/clash-darwin",
+            "gitBlob": "6c49ac4d775fe32f59b34d618477f50949dd294a",
+            "size": 20783040,
+            "sha256": "957fbe04e01e348a4120b658734d530613e3f33c1f24ae98366c84ecc93d6623",
+            "mode": "0755",
+            "targets": [
+                "mac-x64"
+            ]
+        },
+        {
+            "path": "app/build/native/darwin-x64/static/files/darwin/x64/service/clash-core-service",
+            "sourcePath": "app/clash_core/darwin-x64/static/files/darwin/x64/service/clash-core-service",
+            "gitBlob": "178aa2219ef4d3b5aecb126b6c3d516bc1b25745",
+            "size": 6874032,
+            "sha256": "db19d9af57ebfb33da7b6e4d78653b5f726916f1f668b8f5dc130eef5a0e0748",
+            "mode": "0755",
+            "targets": [
+                "mac-x64"
+            ]
+        },
+        {
+            "path": "app/build/native/darwin-x64/static/files/darwin/x64/sysproxy",
+            "sourcePath": "app/clash_core/darwin-x64/static/files/darwin/x64/sysproxy",
+            "gitBlob": "f9c1b1091b46cc0fd99bfd82fcd17009d41e3e33",
+            "size": 2248448,
+            "sha256": "2c83bef7dd040bf27396487b718c41c2addf7f63ce52fc16b7c3517ee2fb4e6d",
+            "mode": "0755",
+            "targets": [
+                "mac-x64"
+            ]
+        },
+        {
+            "path": "app/build/native/linux-arm64/static/files/linux/arm64/clash-linux",
+            "sourcePath": "app/clash_core/linux-arm64/static/files/linux/arm64/clash-linux",
+            "gitBlob": "9ce2e30eed4a27131f2d7bf30eb8a5b243918fef",
+            "size": 19267584,
+            "sha256": "815882284b4c9e044f25b8386d69c3a61369b84a2365fc037252c30a9556751c",
+            "mode": "0755",
+            "targets": [
+                "linux-arm64"
+            ]
+        },
+        {
+            "path": "app/build/native/linux-arm64/static/files/linux/arm64/service/clash-core-service",
+            "sourcePath": "app/clash_core/linux-arm64/static/files/linux/arm64/service/clash-core-service",
+            "gitBlob": "9c08660ce51d14982ead51ae5d259f5ca4f9dcca",
+            "size": 6226044,
+            "sha256": "d44a00fb6d0eeffb6b9a200fdc19109e032b21225bffe65a78f980d64be0df3b",
+            "mode": "0755",
+            "targets": [
+                "linux-arm64"
+            ]
+        },
+        {
+            "path": "app/build/native/linux-x64/static/files/linux/x64/clash-linux",
+            "sourcePath": "app/clash_core/linux-x64/static/files/linux/x64/clash-linux",
+            "gitBlob": "147556ab43ad81e922b9f6ef50bfb91b0cc6f2a4",
+            "size": 19886080,
+            "sha256": "26a48e936f2dd20de4936e41e69abc27c909f69c0593dd30b48099bf31b583ee",
+            "mode": "0755",
+            "targets": [
+                "linux-x64"
+            ]
+        },
+        {
+            "path": "app/build/native/linux-x64/static/files/linux/x64/service/clash-core-service",
+            "sourcePath": "app/clash_core/linux-x64/static/files/linux/x64/service/clash-core-service",
+            "gitBlob": "4316598603123ef4a0e55dcbebc6834ab98101b7",
+            "size": 6738044,
+            "sha256": "d78685df71f6cf644802898a836c7c19f025f845e457a3b24fc5dec3008a4b85",
+            "mode": "0755",
+            "targets": [
+                "linux-x64"
+            ]
+        },
+        {
+            "path": "app/build/native/win-arm64/static/files/win/arm64/clash-win-arm64.exe",
+            "sourcePath": "app/clash_core/win32-arm64/static/files/win/arm64/clash-win-arm64.exe",
+            "gitBlob": "224e4da6c7bb5af02a1520de98883f63d11b4c1c",
+            "size": 18584576,
+            "sha256": "ec6a897d820591de2cc95adf9422a0b81b436400fe47f368ea7b8085ceff2062",
+            "mode": "0644",
+            "targets": [
+                "win-arm64"
+            ]
+        },
+        {
+            "path": "app/build/native/win-arm64/static/files/win/arm64/go-tun2socks.exe",
+            "sourcePath": "app/clash_core/win32-arm64/static/files/win/arm64/go-tun2socks.exe",
+            "gitBlob": "18c279450e7ba1ec15006f9eb39b5783613ae9c2",
+            "size": 2850304,
+            "sha256": "a328de9134ce5ddd9b2eb4985bac5edf7db10534895fbd004f6f54b6853b79fc",
+            "mode": "0644",
+            "targets": [
+                "win-arm64"
+            ]
+        },
+        {
+            "path": "app/build/native/win-arm64/static/files/win/arm64/service/clash-core-service.exe",
+            "sourcePath": "app/clash_core/win32-arm64/static/files/win/arm64/service/clash-core-service.exe",
+            "gitBlob": "0e1f76de9b045e75408972b7fc0c48b52ca5cf6f",
+            "size": 5147648,
+            "sha256": "2904df8f29ac3419e32c2cd9a5b9bec422d5cb0c8a9d787e9221227bdaef82f7",
+            "mode": "0644",
+            "targets": [
+                "win-arm64"
+            ]
+        },
+        {
+            "path": "app/build/native/win-arm64/static/files/win/arm64/service/service.exe",
+            "sourcePath": "app/clash_core/win32-arm64/static/files/win/arm64/service/service.exe",
+            "gitBlob": "1c67848cbf2e6d5472a8b9fd9a667dceb3c290b0",
+            "size": 683520,
+            "sha256": "2c93d1c50400410f019ca0ebb56b2c5229c710a84d2c5d97235088d173839a24",
+            "mode": "0644",
+            "targets": [
+                "win-arm64"
+            ]
+        },
+        {
+            "path": "app/build/native/win-arm64/static/files/win/arm64/wintun.dll",
+            "sourcePath": "app/clash_core/win32-arm64/static/files/win/arm64/wintun.dll",
+            "gitBlob": "dc4e4aeeb1400f75fa40bfd4d2503a029c03c52c",
+            "size": 222488,
+            "sha256": "f7ba89005544be9d85231a9e0d5f23b2d15b3311667e2dad0debd344918a3f80",
+            "mode": "0644",
+            "targets": [
+                "win-arm64"
+            ]
+        },
+        {
+            "path": "app/build/native/common/win/EnableLoopback.exe",
+            "sourcePath": "app/clash_core/win32-arm64/static/files/win/common/EnableLoopback.exe",
+            "gitBlob": "267a29ac03535b362f027a3dd7d5c3d1d45b02a6",
+            "size": 75024,
+            "sha256": "3eeb10d58eb1d42a3933b5d5ce66301789761c0e88769e7691d4a4564610a844",
+            "mode": "0644",
+            "targets": [
+                "win-arm64",
+                "win-x64"
+            ]
+        },
+        {
+            "path": "app/build/native/common/win/sysproxy.exe",
+            "sourcePath": "app/clash_core/win32-arm64/static/files/win/common/sysproxy.exe",
+            "gitBlob": "a586140e29d57ad9a4d80ccedd98c7921b2831ad",
+            "size": 104448,
+            "sha256": "ec334e443a3362a84b5915a266bec60e63f604fdb77b09c993898ec7a438294b",
+            "mode": "0644",
+            "targets": [
+                "win-arm64",
+                "win-x64"
+            ]
+        },
+        {
+            "path": "app/build/native/common/win/tun2socks/tap-9.27.0/OemVista.inf",
+            "tapEntry": "dist.win10/amd64/OemVista.inf",
+            "size": 7630,
+            "sha256": "1327ab3a8c50691f04bea8e2ca356c5b604092a719e219464f8cc4b42e192de9",
+            "mode": "0644",
+            "targets": [
+                "win-x64"
+            ]
+        },
+        {
+            "path": "app/build/native/common/win/tun2socks/tap-9.27.0/tap0901.cat",
+            "tapEntry": "dist.win10/amd64/tap0901.cat",
+            "size": 11882,
+            "sha256": "ee062e5ef2743ceab10c64830e4cefe52e35cc1ece85947ac4e61ddd1c0b05f7",
+            "mode": "0644",
+            "targets": [
+                "win-x64"
+            ]
+        },
+        {
+            "path": "app/build/native/common/win/tun2socks/tap-9.27.0/tap0901.sys",
+            "tapEntry": "dist.win10/amd64/tap0901.sys",
+            "size": 41000,
+            "sha256": "581dcaace05d5c1ac9512457ff50565aca5d904d2c209bd3fc369ca4d4a0d2b1",
+            "mode": "0644",
+            "targets": [
+                "win-x64"
+            ]
+        },
+        {
+            "path": "app/build/native/win-x64/static/files/win/x64/clash-win64.exe",
+            "sourcePath": "app/clash_core/win_x64/static/files/win/x64/clash-win64.exe",
+            "gitBlob": "e4240c56d8826aacbf22cd61fddf6b72cf60f746",
+            "size": 19573248,
+            "sha256": "9ae78ed7542a4da6ec05393da16b5636fce841e35efd18d542f063ae78edc25b",
+            "mode": "0644",
+            "targets": [
+                "win-x64"
+            ]
+        },
+        {
+            "path": "app/build/native/win-x64/static/files/win/x64/go-tun2socks.exe",
+            "sourcePath": "app/clash_core/win_x64/static/files/win/x64/go-tun2socks.exe",
+            "gitBlob": "751bb0100a23c6a4274622d779586205a22778ed",
+            "size": 3074560,
+            "sha256": "4dafc82260274a0da131bf3f03f3f009debaac0821a0ae29ac5265bd187e03df",
+            "mode": "0644",
+            "targets": [
+                "win-x64"
+            ]
+        },
+        {
+            "path": "app/build/native/win-x64/static/files/win/x64/service/clash-core-service.exe",
+            "sourcePath": "app/clash_core/win_x64/static/files/win/x64/service/clash-core-service.exe",
+            "gitBlob": "943be82634779fd081b65cc8c75fa9018544b5df",
+            "size": 5428736,
+            "sha256": "fa1e60e83030b114d73acf1e3d348902885e9e24df4ed9e712946cf675528689",
+            "mode": "0644",
+            "targets": [
+                "win-x64"
+            ]
+        },
+        {
+            "path": "app/build/native/win-x64/static/files/win/x64/service/service.exe",
+            "sourcePath": "app/clash_core/win_x64/static/files/win/x64/service/service.exe",
+            "gitBlob": "1c67848cbf2e6d5472a8b9fd9a667dceb3c290b0",
+            "size": 683520,
+            "sha256": "2c93d1c50400410f019ca0ebb56b2c5229c710a84d2c5d97235088d173839a24",
+            "mode": "0644",
+            "targets": [
+                "win-x64"
+            ]
+        },
+        {
+            "path": "app/build/native/win-x64/static/files/win/x64/wintun.dll",
+            "sourcePath": "app/clash_core/win_x64/static/files/win/x64/wintun.dll",
+            "gitBlob": "aee04e77bfbd6601adbcd5a46435f059e31cf6e4",
+            "size": 427552,
+            "sha256": "e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce",
+            "mode": "0644",
+            "targets": [
+                "win-x64"
+            ]
+        }
+    ],
+    "tapArchive": {
+        "url": "https://github.com/OpenVPN/tap-windows6/releases/download/9.27.0/dist.win10.zip",
+        "size": 189720,
+        "sha256": "36e2609b7ceefedcb978ce5c48caf9e0e5af83423717c4e2e3c1d7ebca8f62a5"
+    }
+}

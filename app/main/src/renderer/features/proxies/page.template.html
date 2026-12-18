@@ -1,0 +1,138 @@
+<div id="main-proxy-view">
+    <proxy-mode-switcher
+        :mode="currentMode"
+        :script-mode-visible="scriptModeVisible"
+        :disabled="homeState.proxyBusy"
+        @switch="handleModeSwitch"
+    />
+    <div ref="mixin-scroll-content" class="scroll-view" @scroll="handleListScroll">
+        <div v-for="(group, groupIndex) in proxyInMode" :key="group.name" :data-proxy-group="group.name">
+            <div class="proxy-list">
+                <div
+                    class="proxy-section"
+                    :class="{ flick: groupBlinkIndex === groupIndex }"
+                    @click="switchVisible(groupIndex)"
+                >
+                    <div class="proxy-section-name">
+                        <div class="proxy-section-name-left">{{ group.name }}</div>
+                        <div
+                            class="proxy-hint-type"
+                            :class="{ 'proxy-hint-type-selector': group.data.type === 'Selector' }"
+                        >
+                            {{ group.data.type[0] }}
+                        </div>
+                        <div v-if="group.data.now" class="proxy-hint-line" />
+                        <div v-if="group.data.now" class="proxy-hint">{{ group.data.now }}</div>
+                    </div>
+                    <div class="proxy-section-right">
+                        <Hint
+                            v-if="showSecIdxs.includes(groupIndex) && group.data.now"
+                            class="sec-icon clickable"
+                            :hint="labels.scrollToProxy()"
+                            position="top"
+                            @click.stop="scrollToSelected(groupIndex)"
+                            ><span class="icon">travel_explore</span></Hint
+                        >
+                        <Hint
+                            class="sec-icon clickable"
+                            :hint="labels.showHieTimedOutProxies()"
+                            position="top"
+                            @click.stop="switchHideTimeout(group.name)"
+                            ><span class="icon"
+                                >{{ hideTimeoutSecNames.includes(group.name) ? 'report_off' : 'report' }}</span
+                            ></Hint
+                        >
+                        <Hint
+                            class="sec-icon clickable"
+                            :hint="labels.testLatency()"
+                            position="top"
+                            @click.stop="startLatencyTest(group.name, groupIndex)"
+                            ><span class="icon">network_check</span></Hint
+                        >
+                        <Hint
+                            v-if="['rule', 'script'].includes(currentMode)"
+                            class="sec-icon clickable"
+                            hint="Show/hide proxies"
+                            position="top"
+                            @click.stop="switchVisible(groupIndex)"
+                            ><span class="icon"
+                                >{{ showSecIdxs.includes(groupIndex) ? 'visibility' : 'visibility_off' }}</span
+                            ></Hint
+                        >
+                    </div>
+                </div>
+                <Transition name="fall-fade">
+                    <div
+                        v-if="!['rule', 'script'].includes(currentMode) || showSecIdxs.includes(groupIndex)"
+                        class="proxy-items"
+                    >
+                        <div
+                            v-for="(proxy, proxyIndex) in group.data.all"
+                            :key="proxy.name + group.name + proxyIndex"
+                            :ref="proxy.name === group.data.now ? 'selected' + groupIndex : undefined"
+                            v-show="(!hideTimeoutSecNames.includes(group.name) || proxy.latency !== 0) && filterKeywordReg.test(proxy.name)"
+                            class="proxy-item"
+                            :class="{ selected: proxy.name === group.data.now, clickable: group.data.type === 'Selector' && !homeState.proxyBusy, flick: proxy.name === group.data.now && groupIndex === proxyBlinkIndex }"
+                            :style="{ width: proxyItemWidth }"
+                            :aria-disabled="String(group.data.type !== 'Selector' || !!homeState.proxyBusy)"
+                            @click="switchProxy(group.name, proxy.name, group.data.type !== 'Selector')"
+                            @contextmenu="handleProxyRightClick($event, proxy.name)"
+                        >
+                            <div class="indicator" />
+                            <div class="info">
+                                <div class="left">
+                                    <div class="item-name" :class="{ offline: !proxy.alive }">{{ proxy.name }}</div>
+                                    <div class="item-bottom">
+                                        <div class="item-hint">
+                                            {{ proxy.provider ? 'Provider: ' + proxy.provider.name : nodeHint(proxy) }}
+                                        </div>
+                                        <div v-if="proxy.udp" class="item-udp">UDP</div>
+                                    </div>
+                                </div>
+                                <div v-if="proxy.latency === -1" class="time">- ms</div>
+                                <div
+                                    v-else
+                                    class="time"
+                                    :class="{ offline: proxy.latency === 0, online: ![0, -1, null, undefined, ''].includes(proxy.latency) }"
+                                    @click.stop="handleSingleSpeedtest(group, proxy)"
+                                >
+                                    {{ checkBtnText(proxy) }}
+                                </div>
+                            </div>
+                        </div>
+                        <i
+                            v-for="spacerIndex in 20"
+                            :key="'spacer-' + (spacerIndex - 1)"
+                            :style="{ width: proxyItemWidth }"
+                        />
+                    </div>
+                </Transition>
+            </div>
+        </div>
+        <navigator
+            v-if="isShowNavigator"
+            :list="proxyInMode.map(group => group.name)"
+            :error-indexes="errorIndexes"
+            :index="topItemIndex"
+            :width="navigatorWidth"
+            @select="handleNavigateToGroup"
+        />
+        <div v-if="proxyInMode.length === 0 && currentMode !== 'direct'" class="empty-hint">
+            <div>{{ labels.noProxyGroupInProfile() }}</div>
+            <div>
+                {{ labels.profileDescribeStart() }}
+                <span @click="$router.replace({ path: '/home/server' })">{{ labels.profiles() }}</span> {{
+                labels.profileDescribeEnd() }}
+            </div>
+        </div>
+        <div v-if="currentMode === 'direct'" class="empty-hint text-lg">{{ labels.allTrafficGoDirectly() }}</div>
+    </div>
+    <div v-if="settings.showProxyFilter" class="filter-keyword">
+        <Transition name="move-right"
+            ><input v-if="isShowFilter" ref="filterKeyword" v-model="filterKeyword" spellcheck="false" type="text"
+        /></Transition>
+        <div @click="handleFilterIconClick">
+            <span class="icon text-white">{{ isShowFilter ? 'close' : 'filter_list' }}</span>
+        </div>
+    </div>
+</div>

@@ -1,21 +1,27 @@
 "use strict";
 
+const { mountView } = require("../fixtures/mount-view");
+
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const Vue = require("../../main/node_modules/vue");
+const Vue = require("vue");
 const { homePage } = require("../fixtures/home-page");
-const { trackProfileRefresh } = require("../../main/dist/electron/core/network/profile-refresh-state");
-const { createToggle } = require("../../main/dist/electron/features/renderer-ui/components/toggle");
-const { renderHomePage } = require("../../main/dist/electron/features/home/page-render");
+const { trackProfileRefresh } = require("../../main/src/shared/core/network/profile-refresh-state");
+const { createToggle } = require("../../main/src/renderer/features/renderer-ui/components/toggle");
+const { renderHomePage } = require("../../main/src/renderer/features/home/page-render");
 
 function deferred() {
     let resolve, reject;
-    const promise = new Promise((done, fail) => { resolve = done; reject = fail; });
+    const promise = new Promise((done, fail) => {
+        resolve = done;
+        reject = fail;
+    });
     return { promise, resolve, reject };
 }
 
 function model(overrides = {}) {
-    const calls = [], notifications = [];
+    const calls = [],
+        notifications = [];
     const gate = deferred();
     const page = homePage({
         prepareMixin: async () => {},
@@ -29,21 +35,41 @@ function model(overrides = {}) {
         ...overrides
     });
     // Use the production watchers with Vue's actual batched mutation/nextTick order.
-    const vm = new Vue({
+    const vmView = mountView({
+        render: () => null,
         data: () => ({
-            ...page.data(), isTunEnable: false, isMixinEnable: false, isSystemProxyOn: false,
-            isLaunching: false, isInitializing: false, settings: { legacyTapMode: "enabled", tapAllowMulticast: false }, clashApi: {}, confData: {}
+            ...page.data(),
+            isTunEnable: false,
+            isMixinEnable: false,
+            isSystemProxyOn: false,
+            isLaunching: false,
+            isInitializing: false,
+            settings: { legacyTapMode: "enabled", tapAllowMulticast: false },
+            clashApi: {},
+            confData: {}
         }),
         computed: { proxyBusy: page.computed.proxyBusy },
-        watch: { isTunEnable: page.watch.isTunEnable, isMixinEnable: page.watch.isMixinEnable, "settings.legacyTapMode": page.watch["settings.legacyTapMode"], "settings.tapAllowMulticast": page.watch["settings.tapAllowMulticast"] },
+        watch: {
+            isTunEnable: page.watch.isTunEnable,
+            isMixinEnable: page.watch.isMixinEnable,
+            "settings.legacyTapMode": page.watch["settings.legacyTapMode"],
+            "settings.tapAllowMulticast": page.watch["settings.tapAllowMulticast"]
+        },
         methods: {
             ...page.methods,
             updateTrayIcon() {},
-            chagneIsTunEnable({ isTun }) { this.isTunEnable = isTun; },
-            changeIsMixinEnable({ isMixin }) { this.isMixinEnable = isMixin; },
-            setIsSystemProxyOn({ isOn }) { this.isSystemProxyOn = isOn; }
+            chagneIsTunEnable({ isTun }) {
+                this.isTunEnable = isTun;
+            },
+            changeIsMixinEnable({ isMixin }) {
+                this.isMixinEnable = isMixin;
+            },
+            setIsSystemProxyOn({ isOn }) {
+                this.isSystemProxyOn = isOn;
+            }
         }
     });
+    const vm = vmView.vm;
     return { vm, page, gate, calls, notifications };
 }
 
@@ -61,11 +87,11 @@ test("TUN burst clicks share one apply and remain locked through the Vue watcher
     assert.equal(h.vm.isTunEnable, true);
     assert.equal(h.vm.proxyBusy, false);
     assert.equal(h.vm.profileApplyCount, 0);
-    h.vm.$destroy();
 });
 
 test("manual profile selection holds the shared lock through apply and cleanup, then releases on success or failure", async () => {
-    const state = model(), cleanup = deferred();
+    const state = model(),
+        cleanup = deferred();
     let blockedActions = 0;
     const selecting = state.vm.requestProfileSelection(async () => {
         await state.vm.refreshProfile();
@@ -73,7 +99,8 @@ test("manual profile selection holds the shared lock through apply and cleanup, 
         return true;
     });
     assert.equal(state.vm.proxyOperation, "profile");
-    for (let index = 0; index < 20; index++) assert.equal(await state.vm.requestProfileSelection(() => blockedActions++), false);
+    for (let index = 0; index < 20; index++)
+        assert.equal(await state.vm.requestProfileSelection(() => blockedActions++), false);
     assert.equal(blockedActions, 0);
     assert.equal(await state.vm.requestProfileToggle("tun", true), false);
     state.gate.resolve({ success: true });
@@ -82,13 +109,17 @@ test("manual profile selection holds the shared lock through apply and cleanup, 
     cleanup.resolve();
     assert.equal(await selecting, true);
     assert.equal(state.vm.proxyBusy, false);
-    assert.equal(await state.vm.requestProfileSelection(() => { throw Error("selection failed"); }), false);
+    assert.equal(
+        await state.vm.requestProfileSelection(() => {
+            throw Error("selection failed");
+        }),
+        false
+    );
     assert.equal(state.vm.proxyBusy, false);
     assert.equal(await state.vm.requestProfileSelection(async () => true), true);
     state.vm.profileApplyCount = 1;
     assert.equal(await state.vm.requestProfileSelection(() => blockedActions++), false);
     assert.equal(blockedActions, 0);
-    state.vm.$destroy();
 });
 
 test("failed TUN apply restores the saved switch and waits for rollback", async () => {
@@ -101,7 +132,6 @@ test("failed TUN apply restores the saved switch and waits for rollback", async 
     assert.deepEqual(h.calls, [true, false]);
     assert.equal(h.vm.proxyBusy, false);
     assert.match(h.notifications[0][1], /core refused/);
-    h.vm.$destroy();
 });
 
 test("legacy TAP opt-out shares the operation lock and rolls back a rejected configuration", async () => {
@@ -117,7 +147,6 @@ test("legacy TAP opt-out shares the operation lock and rolls back a rejected con
         assert.equal(h.vm.settings.legacyTapMode, success ? "disabled" : "enabled");
         assert.equal(h.vm.proxyBusy, false);
         assert.equal(h.calls.length, success ? 1 : 2);
-        h.vm.$destroy();
     }
 });
 
@@ -142,17 +171,23 @@ test("TAP multicast compatibility restarts through the shared operation and roll
         assert.equal(h.vm.settings.tapAllowMulticast, success);
         assert.equal(h.calls.length, success ? 1 : 2);
         assert.equal(h.vm.proxyBusy, false);
-        h.vm.$destroy();
     }
 });
 
 test("resume restores TAP through the profile queue instead of starting an independent process", async () => {
     const page = homePage();
     let refreshes = 0;
-    const model = { tun2socks: { pid: 123 },
-        async refreshProfile() { refreshes++; },
-        spawnTun2socks() { assert.fail("TAP startup belongs to the refresh queue"); },
-        killSpawned() { assert.fail("the queued apply owns the existing TAP process"); }
+    const model = {
+        tun2socks: { pid: 123 },
+        async refreshProfile() {
+            refreshes++;
+        },
+        spawnTun2socks() {
+            assert.fail("TAP startup belongs to the refresh queue");
+        },
+        killSpawned() {
+            assert.fail("the queued apply owns the existing TAP process");
+        }
     };
     page.watch.isAppSuspend.call(model, true);
     page.watch.isAppSuspend.call(model, false);
@@ -170,15 +205,23 @@ test("async mixin validation is guarded before state changes and unlocks on erro
     assert.equal(h.vm.isMixinEnable, false);
     assert.deepEqual(h.calls, []);
     assert.equal(h.vm.proxyBusy, false);
-    h.vm.$destroy();
 });
 
 test("Mixin failures use an in-app alert even with system notifications disabled, and dismissal unlocks", async () => {
-    const h = model({ prepareMixin: async () => { throw Error("invalid Mixin configuration"); } });
-    const alert = deferred(), opened = deferred();
+    const h = model({
+        prepareMixin: async () => {
+            throw Error("invalid Mixin configuration");
+        }
+    });
+    const alert = deferred(),
+        opened = deferred();
     let message;
     h.vm.settings.showNotifications = false;
-    h.vm.$alert = options => { message = options; opened.resolve(); return alert.promise; };
+    h.vm.$alert = (options) => {
+        message = options;
+        opened.resolve();
+        return alert.promise;
+    };
     const request = h.vm.requestProfileToggle("mixin", true);
     await opened.promise;
     assert.equal(message.title, "mixin");
@@ -188,14 +231,16 @@ test("Mixin failures use an in-app alert even with system notifications disabled
     alert.reject();
     assert.equal(await request, false);
     assert.equal(h.vm.proxyBusy, false);
-    h.vm.$destroy();
 });
 
 test("system proxy failures release the shared lock without flipping the displayed state", async () => {
     const h = model();
     const gate = deferred();
     let requests = 0;
-    h.vm.$setSystemProxy = () => { requests++; return gate.promise; };
+    h.vm.$setSystemProxy = () => {
+        requests++;
+        return gate.promise;
+    };
     const first = h.vm.requestSystemProxy(true);
     for (let i = 0; i < 100; i++) await h.vm.requestSystemProxy(false);
     assert.equal(requests, 1);
@@ -203,7 +248,6 @@ test("system proxy failures release the shared lock without flipping the display
     assert.equal(await first, false);
     assert.equal(h.vm.proxyBusy, false);
     assert.equal(h.vm.isSystemProxyOn, false);
-    h.vm.$destroy();
 });
 
 test("Service Mode blocks proxy changes, background reloads and core restarts", async () => {
@@ -215,7 +259,6 @@ test("Service Mode blocks proxy changes, background reloads and core restarts", 
     await h.vm.handlerRestartClash();
     assert.deepEqual(h.calls, []);
     assert.equal(h.vm.isTunEnable, false);
-    h.vm.$destroy();
 });
 
 test("interface detection inside a profile apply cannot enqueue a second reload", () => {
@@ -224,7 +267,6 @@ test("interface detection inside a profile apply cannot enqueue a second reload"
     h.vm.isDetectingProfileInterface = true;
     h.page.watch.finalInterfaceName.call(h.vm, "test-adapter");
     assert.deepEqual(h.calls, []);
-    h.vm.$destroy();
 });
 
 test("an external interface change during core apply still queues the new configuration", async () => {
@@ -234,15 +276,17 @@ test("an external interface change during core apply still queues the new config
     assert.equal(h.calls.length, 1);
     h.gate.resolve({ success: true });
     await Vue.nextTick();
-    h.vm.$destroy();
 });
 
 test("a synchronous refresh failure cannot leave the proxy controls permanently busy", async () => {
-    const h = model({ refreshRendererProfile() { throw Error("refresh unavailable"); } });
+    const h = model({
+        refreshRendererProfile() {
+            throw Error("refresh unavailable");
+        }
+    });
     await assert.rejects(h.vm.refreshProfile(), /refresh unavailable/);
     assert.equal(h.vm.profileApplyCount, 0);
     assert.equal(h.vm.proxyBusy, false);
-    h.vm.$destroy();
 });
 
 test("TUN and Mixin shortcuts request one shared toggle instead of a second reload", async () => {
@@ -250,69 +294,75 @@ test("TUN and Mixin shortcuts request one shared toggle instead of a second relo
         const h = model();
         let callback;
         const context = {
-            isTunEnable: false, isMixinEnable: false,
-            rebindShortcut(_next, _old, action) { callback = action; },
+            isTunEnable: false,
+            isMixinEnable: false,
+            rebindShortcut(_next, _old, action) {
+                callback = action;
+            },
             requestProfileToggle: h.vm.requestProfileToggle
         };
         h.page.watch[kind === "tun" ? "settings.shortcutTun" : "settings.shortcutMixin"].call(context, "key", "old");
         const request = callback();
-        await Vue.nextTick();
+        // Mixin preparation resolves before the switch mutation schedules its watcher.
+        await new Promise(setImmediate);
         assert.equal(h.calls.length, 1);
         h.gate.resolve({ success: true });
         await request;
-        h.vm.$destroy();
     }
 });
 
 test("toggle displays an animated busy indicator and cannot emit changes while blocked", () => {
     for (const propsData of [{ loading: true }, { disabled: true }]) {
-        const vm = new (Vue.extend(createToggle()))({ propsData: { on: true, ...propsData } });
-        let changes = 0;
-        vm.$on("change", () => changes++);
+        const vmView = mountView(createToggle(), { props: { on: true, ...propsData } });
+        const vm = vmView.vm;
         for (let i = 0; i < 100; i++) vm.handleClick();
-        assert.equal(changes, 0);
-        const vnode = vm._render();
-        assert.equal(vnode.data.attrs["aria-disabled"], "true");
-        if (propsData.loading) assert.match(vnode.children[0].data.staticClass, /cfw-operation-spinner/);
-        vm.$destroy();
+        assert.equal(vmView.emitted("change"), undefined);
+        assert.equal(vmView.attributes("aria-disabled"), "true");
+        if (propsData.loading) assert.ok(vmView.find(".cfw-operation-spinner").exists());
     }
 });
 
-test("loading switches keep their dot in the target position and restore normal rendering afterwards", () => {
+test("loading switches keep their dot in the target position and restore normal rendering afterwards", async () => {
     for (const target of [true, false]) {
-        const vm = new (Vue.extend(createToggle()))({ propsData: { on: !target, loading: true, pendingOn: target } });
-        const vnode = vm._render();
+        const vmView = mountView(createToggle(), { props: { on: !target, loading: true, pendingOn: target } });
+        const vm = vmView.vm;
         assert.equal(vm.displayedOn, target);
-        assert.equal(vnode.data.class["cfw-toggle-pending"], true);
-        const nodes = [], visit = node => { if (!node) return; nodes.push(node); (node.children || node.componentOptions?.children || []).forEach(visit); };
-        visit(vnode);
-        assert.equal(nodes.some(node => node.data?.staticClass?.includes(target ? "tint-left" : "tint-right")), true);
-        assert.equal(nodes.some(node => node.data?.staticClass?.includes("cfw-toggle-spinner")), true);
-        vm.loading = false;
+        assert.ok(vmView.classes().includes("cfw-toggle-pending"));
+        assert.ok(vmView.find(target ? ".tint-left" : ".tint-right").exists());
+        assert.ok(vmView.find(".cfw-toggle-spinner").exists());
+        await vmView.setProps({ loading: false });
         assert.equal(vm.displayedOn, !target);
-        vm.$destroy();
     }
 });
 
 test("routing changes share the proxy lock and a rejected tray request acknowledges its own request id", async () => {
     let release;
     const messages = [];
-    const h = model({ electron: { ipcRenderer: { send: (...args) => messages.push(args), invoke() {}, on() {} }, shell: {} } });
-    h.vm.setMode = () => new Promise(resolve => { release = resolve; });
+    const h = model({
+        electron: { ipcRenderer: { send: (...args) => messages.push(args), invoke() {}, on() {} }, shell: {} }
+    });
+    h.vm.setMode = () =>
+        new Promise((resolve) => {
+            release = resolve;
+        });
     const pending = h.vm.requestRoutingMode("global", 7);
     assert.equal(h.vm.proxyBusy, true);
     assert.equal(h.vm.proxyTarget, "global");
     assert.equal(await h.vm.requestProfileToggle("tun", true, 8), false);
-    assert.ok(messages.some(([channel, state]) => channel === "proxy-operation-state" && state.busy && state.requestId === 8));
+    assert.ok(
+        messages.some(([channel, state]) => channel === "proxy-operation-state" && state.busy && state.requestId === 8)
+    );
     release(true);
     assert.equal(await pending, true);
     assert.equal(h.vm.proxyBusy, false);
-    assert.ok(messages.some(([channel, state]) => channel === "proxy-operation-state" && !state.busy && state.requestId === 7));
-    h.vm.$destroy();
+    assert.ok(
+        messages.some(([channel, state]) => channel === "proxy-operation-state" && !state.busy && state.requestId === 7)
+    );
 });
 
 test("routing mode remains busy until connection cleanup and saved mode effects finish", async () => {
-    const h = model(), cleanup = deferred();
+    const h = model(),
+        cleanup = deferred();
     h.vm.settings.connMode = true;
     h.vm.profiles = { files: [], index: -1 };
     h.vm.clashApi.closeConnections = () => cleanup.promise;
@@ -327,20 +377,68 @@ test("routing mode remains busy until connection cleanup and saved mode effects 
     cleanup.resolve();
     assert.equal(await request, true);
     assert.equal(h.vm.proxyBusy, false);
-    h.vm.$destroy();
 });
 
 test("service progress covers the window and makes settings and title controls inert until exit", () => {
-    const createElement = (tag, data, children) => ({ tag, data, children });
     for (const serviceOperation of ["applying", "restarting"]) {
-        const rendered = renderHomePage.call({
-            _self: { _c: createElement }, _v: value => ({ text: value }), _s: String, _e: () => ({}),
-            $route: { meta: {} }, serviceOperation, serviceOperationHint: "service in progress"
-        });
-        const overlay = rendered.children.at(-1);
-        assert.equal(overlay.data.style.inset, "0");
-        assert.equal(overlay.data.attrs["aria-busy"], "true");
-        assert.equal(rendered.children.find(child => child.tag === "main").data.attrs.inert, "");
-        assert.equal(rendered.children.find(child => child.tag === "StatusBar").data.attrs.inert, "");
+        const wrapper = mountView(
+            {
+                data: () => ({ serviceOperation, serviceOperationHint: "service in progress" }),
+                components: {
+                    StatusBar: { render: () => Vue.h("div", { class: "title" }) },
+                    MainMenu: { render: () => null }
+                },
+                render: renderHomePage
+            },
+            { stubs: { RouterView: true } }
+        );
+        const overlay = wrapper.get("[role=status]");
+        assert.equal(overlay.element.style.inset, "0");
+        assert.equal(overlay.attributes("aria-busy"), "true");
+        assert.ok(wrapper.get("main").element.hasAttribute("inert"));
+        assert.ok(wrapper.get(".title").element.hasAttribute("inert"));
     }
+});
+
+test("directory recovery retains the input barrier and exposes a retryable Exit action without a busy spinner", async () => {
+    let offers = 0;
+    const wrapper = mountView(
+        {
+            data: () => ({
+                theme: "light",
+                serviceOperation: "recovery",
+                serviceOperationHint: "Recovery failed",
+                directoryRecoveryExitLabel: "Exit Application",
+                profilesRecovery: null,
+                startTime: 0,
+                failedProfileTimes: [],
+                menuKeyboardClickTimes: 0,
+                statusIcon: "",
+                statusHint: ""
+            }),
+            methods: {
+                refreshProfile() {},
+                showLogsFolder() {},
+                offerDirectoryRecoveryExit() {
+                    offers++;
+                }
+            },
+            components: {
+                StatusBar: { render: () => Vue.h("div", { class: "title" }) },
+                MainMenu: { render: () => null }
+            },
+            render: renderHomePage
+        },
+        { stubs: { RouterView: true } }
+    );
+    const overlay = wrapper.get("[role=status]");
+    assert.equal(overlay.attributes("aria-busy"), "false");
+    assert.equal(wrapper.find(".cfw-operation-spinner").exists(), false);
+    assert.ok(wrapper.get("main").element.hasAttribute("inert"));
+    assert.ok(wrapper.get(".title").element.hasAttribute("inert"));
+    assert.equal(overlay.get("button").text(), "Exit Application");
+    await overlay.get("button").trigger("click");
+    await overlay.get("button").trigger("click");
+    assert.equal(offers, 2);
+    assert.equal(wrapper.vm.serviceOperation, "recovery");
 });

@@ -3,9 +3,9 @@ name: Maintained application security
 queries:
   - uses: security-extended
 
-# dist/electron is maintained executable source in this unpacked application.
+# app/main/src holds the maintained Electron main, preload, worker, renderer, and shared sources.
 paths:
-  - app/main/dist/electron
+  - app/main/src
   - scripts
   - .github
 paths-ignore:

@@ -1,0 +1,23 @@
+/* renderer-base/interaction: TwemojiMozilla @font-face, .clickable cursor helper, spin-button reset, and .no-esc */
+
+@font-face {
+  font-family: "TwemojiMozilla";
+  src: url(./fonts/TwemojiMozilla..ttf) format("truetype");
+}
+
+.clickable {
+  cursor: pointer;
+}
+
+.clickable * {
+  cursor: pointer;
+}
+
+input::-webkit-outer-spin-button,
+input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+}
+
+.no-esc {
+  outline: none;
+}

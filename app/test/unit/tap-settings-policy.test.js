@@ -3,8 +3,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const { createTunRuntime } = require("../../main/dist/electron/features/tun/tun-runtime");
-const { createTunClient } = require("../../main/dist/electron/core/native/tun-client");
+const { createTunRuntime } = require("../../main/src/main/features/tun/tun-runtime");
+const { createTunClient } = require("../../main/src/renderer/core/native/tun-client");
 
 test("TAP settings reject shell fragments and regex syntax before any native operation", () => {
     for (const field of ["ip", "subnet", "gateway"]) {
@@ -15,9 +15,18 @@ test("TAP settings reject shell fragments and regex syntax before any native ope
 });
 
 test("TAP route detection compares columns on one line and never interpolates a regex or shell command", async () => {
-    const calls = []; let time = 0;
+    const calls = [];
+    let time = 0;
     const runtime = createTunRuntime({
-        path, platform: "win32", arch: "x64", filesPath: "packaged", logger: { info() {} }, now: () => time, sleep: async ms => { time += ms; },
+        path,
+        platform: "win32",
+        arch: "x64",
+        filesPath: "packaged",
+        logger: { info() {} },
+        now: () => time,
+        sleep: async (ms) => {
+            time += ms;
+        },
         childProcess: {
             spawn: () => ({ pid: 123 }),
             execFile(file, args, _options, callback) {
@@ -26,8 +35,14 @@ test("TAP route detection compares columns on one line and never interpolates a 
             }
         }
     });
-    await assert.rejects(runtime.spawnTun2socks({ currentProcess: null, mixedPort: 7890 }), /route did not become ready/);
-    assert.equal(calls.some(([file, args]) => file === "route" && args[0] === "add"), false);
+    await assert.rejects(
+        runtime.spawnTun2socks({ currentProcess: null, mixedPort: 7890 }),
+        /route did not become ready/
+    );
+    assert.equal(
+        calls.some(([file, args]) => file === "route" && args[0] === "add"),
+        false
+    );
     const stopped = calls.filter(([file]) => file === "taskkill").length;
     assert.equal(stopped, 1);
     await runtime.killSpawned({ pid: "123 & whoami" });
@@ -36,11 +51,14 @@ test("TAP route detection compares columns on one line and never interpolates a 
 
 test("TAP client stops only the host-owned process without forwarding renderer PID or command choices", async () => {
     const calls = [];
-    const client = createTunClient({ getTapInfo: () => ({ ip: "10.0.0.1" }), tun: {
-        setup: (...args) => calls.push(["setup", ...args]),
-        start: (...args) => calls.push(["start", ...args]),
-        stop: (...args) => calls.push(["stop", ...args])
-    } });
+    const client = createTunClient({
+        getTapInfo: () => ({ ip: "10.0.0.1" }),
+        tun: {
+            setup: (...args) => calls.push(["setup", ...args]),
+            start: (...args) => calls.push(["start", ...args]),
+            stop: (...args) => calls.push(["stop", ...args])
+        }
+    });
     await client.killSpawned({ pid: 999 });
     assert.deepEqual(calls, [["stop"]]);
     assert.equal(client.sudoRun, undefined);

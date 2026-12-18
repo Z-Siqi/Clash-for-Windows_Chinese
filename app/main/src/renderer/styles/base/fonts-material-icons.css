@@ -1,0 +1,6 @@
+/* renderer-base/fonts: Material Icons @font-face declaration */
+
+@font-face {
+  font-family: 'Material Icons';
+  src: url(./fonts/MaterialIcons-Regular..woff2) format('woff2');
+}

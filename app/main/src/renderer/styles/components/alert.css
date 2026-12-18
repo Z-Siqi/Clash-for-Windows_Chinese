@@ -1,0 +1,85 @@
+/* renderer-ui/alert: AlertView ($alert) modal dialog */
+
+.main-alert-view-plugin[data-v-12619986] {
+  width: 100%;
+  height: calc(100% - 25px);
+  position: fixed;
+  top: 25px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: #000;
+  z-index: 10;
+}
+
+.main-alert-view-plugin *[data-v-12619986] {
+  user-select: text;
+}
+
+.main-alert-view-plugin[data-v-12619986] * {
+  user-select: text;
+}
+
+.main-alert-view-plugin .card-main[data-v-12619986] {
+  border-radius: 2px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-around;
+  width: 50%;
+}
+
+.main-alert-view-plugin .card-main .card-content[data-v-12619986] {
+  padding: 15px 20px;
+}
+
+.main-alert-view-plugin .card-main .card-content .content-title[data-v-12619986] {
+  font-size: 1.2em;
+  margin-bottom: 15px;
+}
+
+.main-alert-view-plugin .card-main .card-content .content-content[data-v-12619986] {
+  font-size: 15px;
+  text-overflow: inherit;
+  word-wrap: break-word;
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.main-alert-view-plugin .card-main .card-content .content-content[data-v-12619986]::-webkit-scrollbar {
+  width: 16px;
+}
+
+.main-alert-view-plugin .card-main .card-content .content-content[data-v-12619986]::-webkit-scrollbar-thumb {
+  background-color: var(--scroll-bar-bgc);
+  border-radius: 100px;
+  border: 3px solid var(--bgc);
+}
+
+.main-alert-view-plugin .card-main .card-content .content-content[data-v-12619986]::-webkit-scrollbar-corner {
+  background-color: var(--bgc);
+}
+
+.main-alert-view-plugin .card-main .card-content .card-btns[data-v-12619986] {
+  margin-top: 20px;
+  display: flex;
+  justify-content: space-around;
+}
+
+.main-alert-view-plugin .card-main .card-content .card-btns .btn[data-v-12619986] {
+  cursor: pointer;
+  color: #fff;
+  width: 100px;
+  height: 40px;
+  text-align: center;
+  line-height: 40px;
+  border-radius: 3px;
+}
+
+.main-alert-view-plugin .card-main .card-content .card-btns .btn-cancel[data-v-12619986] {
+  background-color: #676475;
+}
+
+.main-alert-view-plugin .card-main .card-content .card-btns .btn-ok[data-v-12619986] {
+  background-color: #3e3c4d;
+}

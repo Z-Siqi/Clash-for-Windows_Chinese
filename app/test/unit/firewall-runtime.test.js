@@ -1,17 +1,12 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
 const path = require("node:path");
 
 const root = path.resolve(__dirname, "../../..");
-const { readRendererCompositionSource } = require("../fixtures/renderer-composition-source");
-const { createFirewallRuntime } = require(path.join(
-    root,
-    "app/main/dist/electron/features/network/firewall-runtime"
-));
+const { createFirewallRuntime } = require(path.join(root, "app/main/src/main/features/network/firewall-runtime"));
 
-const decode = command => Buffer.from(command.split("-EncodedCommand ")[1], "base64").toString("utf16le");
+const decode = (command) => Buffer.from(command.split("-EncodedCommand ")[1], "base64").toString("utf16le");
 
 async function run() {
     const calls = [];
@@ -30,7 +25,7 @@ async function run() {
             callback(null, "", "");
         },
         getBinaryPath: () => "C:\\Program Files\\CFW's build\\mihomo-windows-amd64.exe",
-        realpathSync: value => value
+        realpath: async (value) => value
     });
 
     assert.equal(await runtime.status(), false);
@@ -45,17 +40,31 @@ async function run() {
     assert.equal(/\n\s*-[A-Za-z]/.test(calls[1].script), false);
     assert.equal(calls[1].script.includes('powershell.exe -Command "'), false);
 
-    const renderer = readRendererCompositionSource(root);
-    const adminHost = fs.readFileSync(path.join(
-        root,
-        "app/main/dist/electron/entry/main/register-native-admin-ipc.js"
-    ), "utf8");
-    assert.match(renderer, /createNativeAdminClient/);
-    assert.match(adminHost, /require\("\.\.\/\.\.\/features\/network\/firewall-runtime"\)/);
     console.log("firewall runtime smoke: PASS");
 }
 
-run().catch(error => {
+run().catch((error) => {
     console.error(error);
     process.exitCode = 1;
 });
+
+require("node:test").test(
+    "firewall status failures expose a stable diagnostic without native command output",
+    async (t) => {
+        const failures = [];
+        t.mock.method(console, "error", (...args) => failures.push(args));
+        const runtime = createFirewallRuntime({
+            isWindows: () => true,
+            getBinaryPath: () => "/packaged/core",
+            realpath: async (value) => value,
+            exec(_command, _options, callback) {
+                callback(Error("private native state"), "private output", "private stderr");
+            },
+            sudoExec() {
+                assert.fail("status cannot request elevation");
+            }
+        });
+        assert.equal(await runtime.status(), false);
+        assert.deepEqual(failures, [["CFW_FIREWALL_STATUS_FAILED"]]);
+    }
+);

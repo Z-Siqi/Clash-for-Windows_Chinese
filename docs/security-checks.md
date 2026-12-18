@@ -1,6 +1,7 @@
 # Security verification
 
-The `Tests` workflow runs the canonical `npm test` gate on Windows and Linux.
+The `Tests` workflow runs `npm test` on Windows, Linux and macOS with Node 18
+and 22.12. Check the platform skips in each job before relying on its results.
 Windows helper integration tests deliberately use an 8.3 temporary-directory
 alias when available and compare native filesystem identities, since Go can
 return the long spelling of the same path.
@@ -13,8 +14,7 @@ continues to own code-scanning uploads; GitHub rejects advanced-configuration
 uploads while default setup is enabled. This supplemental workflow does not
 change that repository setting.
 
-`.github/codeql-config.yml` includes `app/main/dist/electron`: these files are
-maintained executable source, despite the `dist` directory name. Build products
+`.github/codeql-config.yml` includes authored `app/main/src` across all Electron processes. Build products
 and vendored dependencies are excluded. Go is built explicitly from
 `scripts/native/linux-service-helper`; no service is installed during analysis.
 
@@ -108,9 +108,9 @@ the patched package and record the actual source inputs; an npm override alone
 does not replace the embedded code. Obtain Electron security updates by updating the central release
 configuration and verifying a matching stock runtime with the isolation fixture.
 
-Vue 2's template-parser advisory remains reported for Vue/Vuex. The production
-renderer uses Vue's runtime-only build and named render functions; architecture
-tests exclude the template compiler and source-map tooling from its inputs.
+The renderer bundles the Vue 3 runtime-only build from the root lockfile.
+Architecture tests check the generated input manifest for compiler modules and
+source-map tooling. Review browser build dependencies in the root audit as well.
 Never compile templates supplied by profiles, network responses, or users.
 Saved JavaScript parsers, mixins, and action scripts intentionally retain Node
 capabilities in utility workers. Remote JavaScript parsers are disabled by

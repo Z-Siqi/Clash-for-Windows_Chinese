@@ -1,0 +1,4 @@
+<div class="main-more-hint" :class="{ clickable }" @click="$emit('click')">
+    <div class="text">{{ text }}</div>
+    <div v-if="clickable" class="tirangle" />
+</div>

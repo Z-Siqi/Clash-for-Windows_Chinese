@@ -1,0 +1,131 @@
+/* clash-core/general-page: GeneralPage layout, setting rows, interfaces popup card, and TUN icon button */
+
+.main-general-view[data-v-357ec510] {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  height: calc(100vh - 25px);
+}
+
+.cfw-status-loading[data-v-357ec510] {
+  box-sizing: border-box;
+  display: inline-block;
+  flex-shrink: 0;
+  width: 15px;
+  height: 15px;
+  border: 2px solid color-mix(in srgb, currentColor 20%, transparent);
+  border-top-color: currentColor;
+  border-right-color: currentColor;
+  border-radius: 50%;
+  color: var(--general-settings-icon-c);
+  animation: cfw-operation-spin .85s linear infinite;
+}
+
+.content[data-v-357ec510] {
+  padding: 5px;
+  flex-grow: 1;
+  overflow: hidden;
+  display: flex;
+  justify-content: space-between;
+  flex-direction: column;
+  margin: 0 auto;
+  width: 70vw;
+  height: 80vh;
+  max-height: 600px;
+  max-width: 650px;
+}
+
+.item[data-v-357ec510] {
+  position: relative;
+  padding: 0px 20px;
+  font-size: 1.1em;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-radius: 3px;
+  height: 100%;
+  transition: background-color .3s;
+}
+
+.item[data-v-357ec510]:hover {
+  background-color: var(--general-item-bgc);
+}
+
+.title[data-v-357ec510] {
+  color: var(--general-title-c);
+  font-size: 2em;
+  font-weight: 500;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+}
+
+.clickable[data-v-357ec510] {
+  cursor: pointer;
+  border-bottom-style: dashed;
+  border-bottom-width: 1px;
+  border-bottom-color: var(--general-clickable-border-c);
+}
+
+.interfaces-card[data-v-357ec510] {
+  position: fixed;
+  left: calc(170px + (100vw - 170px)/2);
+  transform: translate(-50%);
+  bottom: 20px;
+  background-color: var(--general-interface-card-bgc);
+  padding: 10px 30px;
+  border-radius: 5px;
+  max-height: 50vh;
+  overflow-y: auto;
+  box-shadow: 1px 1px 10px 2px rgba(50,50,50,.3);
+  z-index: 2000;
+}
+
+.interfaces-card[data-v-357ec510]::-webkit-scrollbar {
+  width: 16px;
+}
+
+.interfaces-card[data-v-357ec510]::-webkit-scrollbar-thumb {
+  background-color: var(--scroll-bar-bgc);
+  border-radius: 100px;
+  border: 3px solid var(--bgc);
+}
+
+.interfaces-card[data-v-357ec510]::-webkit-scrollbar-corner {
+  background-color: var(--bgc);
+}
+
+.interfaces-content[data-v-357ec510] {
+  color: var(--general-interface-card-fgc);
+  display: flex;
+  align-items: flex-end;
+  margin: 10px 0px;
+  align-items: center;
+}
+
+.copy-icon[data-v-357ec510] {
+  margin-right: 10px;
+  margin-top: 2px;
+  cursor: pointer;
+}
+
+.copy-icon *[data-v-357ec510] {
+  cursor: pointer;
+}
+
+.tun-settings-icon[data-v-357ec510] {
+  width: 24px;
+  height: 24px;
+  padding: 2px;
+  margin-left: 10px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.tun-settings-icon *[data-v-357ec510] {
+  cursor: pointer;
+}
+
+.tun-settings-icon[data-v-357ec510]:hover {
+  background-color: rgba(54,54,54,.26);
+}

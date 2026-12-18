@@ -2,7 +2,7 @@
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { SourceMapConsumer } = require("../../main/node_modules/source-map-js");
+const { SourceMapConsumer } = require("source-map-js");
 
 test("indexed source maps reject offsets that would amplify tiny inputs into excessive work", () => {
     const leaf = { version: 3, sources: ["source.js"], names: [], mappings: "AAAA" };

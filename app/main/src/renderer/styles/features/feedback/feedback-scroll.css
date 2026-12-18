@@ -1,0 +1,25 @@
+/* feedback/feedback-page: Feedback/About link row layout and custom vertical scrollbar */
+
+.chat-list[data-v-4a737543] {
+  display: flex;
+  justify-content: left;
+  flex-wrap: wrap;
+}
+
+.scrolly[data-v-4a737543] {
+  overflow-y: auto;
+}
+
+.scrolly[data-v-4a737543]::-webkit-scrollbar {
+  width: 16px;
+}
+
+.scrolly[data-v-4a737543]::-webkit-scrollbar-thumb {
+  background-color: var(--scroll-bar-bgc);
+  border-radius: 100px;
+  border: 3px solid var(--bgc);
+}
+
+.scrolly[data-v-4a737543]::-webkit-scrollbar-corner {
+  background-color: var(--bgc);
+}

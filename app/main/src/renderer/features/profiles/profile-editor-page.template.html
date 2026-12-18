@@ -1,0 +1,85 @@
+<div class="main-config-view">
+    <div class="floating">
+        <div class="hint">{{ labels.sortDescribe() }}</div>
+        <div class="floating-right">
+            <div
+                class="main-btn save"
+                :class="{ 'cfw-operation-disabled': saveDisabled }"
+                :aria-disabled="String(saveDisabled)"
+                @click="saveData"
+            >
+                {{ saveBtn }}
+            </div>
+            <div class="main-btn reload" @click="$emit('cancel')">{{ labels.cancel() }}</div>
+        </div>
+    </div>
+    <div v-if="conf" class="drag">
+        <div class="proxy">
+            <div class="section-title"><h2>{{ labels.specialProxies() }}</h2></div>
+            <draggable v-model="specialProxies" v-bind="sourceDragProps" item-key="name"
+                ><template #item="{ element: proxy, index }"
+                    ><div :key="index" class="proxy-item left-item">{{ proxy.name }}</div></template
+                ></draggable
+            >
+            <div class="section-title">
+                <h2>{{ labels.proxyGroups() }}</h2>
+                <div class="add-icon" @click="newGroup">{{ labels.add() }}</div>
+            </div>
+            <draggable v-model="conf['proxy-groups']" v-bind="sourceDragProps" item-key="name"
+                ><template #item="{ element: group, index }"
+                    ><div :key="index" class="proxy-item left-item" @click="editGroup(group, index)">
+                        <div>{{ group.name }}</div>
+                        <span class="icon text-white" @click="removeGroup($event, index)">delete</span>
+                    </div></template
+                ></draggable
+            >
+            <div class="section-title">
+                <h2>{{ labels.proxies() }}</h2>
+                <div class="add-icon" @click="newProxy">{{ labels.add() }}</div>
+            </div>
+            <draggable v-model="conf.proxies" v-bind="sourceDragProps" item-key="name"
+                ><template #item="{ element: proxy, index }"
+                    ><div :key="index" class="proxy-item left-item" @click="editProxy(proxy, index)">
+                        <div>{{ proxy.name }}</div>
+                        <span class="icon text-white" @click="removeFromProxies($event, index)">delete</span>
+                    </div></template
+                ></draggable
+            >
+        </div>
+        <div class="proxy-group">
+            <div v-for="(group, groupIndex) in conf['proxy-groups']" :key="groupIndex">
+                <div class="section-title">
+                    <h2>{{ group.name }}</h2>
+                    <div class="type-icon">( {{ group.type }} )</div>
+                </div>
+                <draggable
+                    v-model="group.proxies"
+                    class="dragArea"
+                    :group="{ name: 'people' }"
+                    :scroll="true"
+                    :scroll-sensitivity="100"
+                    :scroll-speed="50"
+                    :delay="300"
+                    :animation="200"
+                    :delay-on-touch-only="true"
+                    :item-key="item => item"
+                >
+                    <template #item="{ element: proxyName, index: proxyIndex }"
+                        ><div :key="proxyIndex" class="proxy-item right-item">
+                            <div>{{ proxyName }}</div>
+                            <span class="icon text-white" @click="removeFromGroup(groupIndex, proxyIndex)">delete</span>
+                        </div></template
+                    >
+                </draggable>
+            </div>
+        </div>
+    </div>
+    <append-proxy-view
+        v-if="addType !== -1"
+        :data="addData"
+        :type="addType"
+        :core-type="proxyCore"
+        @input-done="handleInputDone"
+        @input-cancel="addType = -1"
+    />
+</div>

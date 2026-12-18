@@ -1,0 +1,45 @@
+/* renderer-ui/operation-progress: Shared operation spinner, Toggle pending state, and disabled busy state */
+
+.cfw-operation-spinner {
+  animation: cfw-operation-spin 1s linear infinite;
+}
+
+.main[data-v-37d0be30] {
+  position: relative;
+  isolation: isolate;
+}
+
+.main[data-v-37d0be30] .cfw-toggle-spinner {
+  position: absolute;
+  left: calc(50% - 9.9px);
+  top: calc(50% - 9.9px);
+  font-size: 19.8px;
+  width: 19.8px;
+  height: 19.8px;
+  line-height: 19.8px;
+  color: var(--general-settings-icon-c);
+  opacity: .15;
+  pointer-events: none;
+  z-index: -1;
+}
+
+.cfw-toggle-pending[data-v-37d0be30] .tint-left,
+.cfw-toggle-pending[data-v-37d0be30] .tint-right {
+  background-color: #8b9299;
+}
+
+@keyframes cfw-operation-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.main[aria-disabled="true"][data-v-37d0be30] * {
+  cursor: wait;
+}
+
+.cfw-operation-disabled {
+  opacity: .45;
+  filter: grayscale(1);
+  cursor: wait !important;
+}

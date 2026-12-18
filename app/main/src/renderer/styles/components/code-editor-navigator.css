@@ -1,0 +1,16 @@
+/* renderer-ui/code-editor: Code editor dark-theme navigator overrides (must precede components/navigator.css) */
+
+.navigator[data-v-35f836ea] {
+  top: 0px;
+  z-index: 120;
+  height: 100%;
+  --tw-border-opacity: 1;
+  border-color: rgb(133 133 133 / var(--tw-border-opacity));
+  --tw-bg-opacity: 1;
+  background-color: rgb(30 30 30 / var(--tw-bg-opacity));
+}
+
+.navigator[data-v-35f836ea] .item {
+  --tw-text-opacity: 1;
+  color: rgb(223 223 223 / var(--tw-text-opacity));
+}

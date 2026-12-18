@@ -1,0 +1,127 @@
+/* profiles/rule-editor: Rule editor header bar, keyword filter input, action buttons, and row layout */
+
+#main-log-view[data-v-459dde1e] {
+  height: 100%;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.ctl-icon[data-v-459dde1e] {
+  width: 22px;
+  height: 22px;
+  cursor: pointer;
+  margin-left: 10px;
+}
+
+.emoji-name[data-v-459dde1e] {
+  display: flex;
+  align-items: center;
+}
+
+.header[data-v-459dde1e] {
+  display: flex;
+  justify-content: space-between;
+  padding: 0 50px 0 40px;
+  align-items: center;
+  height: 60px;
+}
+
+.header-btns[data-v-459dde1e] {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.filter-view[data-v-459dde1e] {
+  width: calc(100vw - 170px);
+  height: 50px;
+}
+
+.filter-view input[data-v-459dde1e] {
+  margin: 0px 40px 10px 40px;
+  cursor: text;
+  width: calc(100vw - 250px);
+  height: 40px;
+  padding: 0px 10px;
+  border-radius: 5px;
+  font-size: 1.1em;
+}
+
+.filter-view input[data-v-459dde1e]:focus {
+  outline: none;
+}
+
+.btn[data-v-459dde1e] {
+  cursor: pointer;
+  box-shadow: 0px 0px 4px 1px rgba(50, 50, 50, 0.2);
+  margin-left: 20px;
+  width: 80px;
+  text-align: center;
+  padding: 5px 10px;
+  border-radius: 5px;
+  color: #fff;
+}
+
+.btn-add[data-v-459dde1e] {
+  background-color: rgba(49, 167, 227, 1);
+}
+
+.btn-save[data-v-459dde1e] {
+  background-color: rgba(65, 184, 131, 1);
+}
+
+.btn-back[data-v-459dde1e] {
+  background-color: rgb(224, 221, 34);
+}
+
+.title[data-v-459dde1e] {
+  font-size: 1.1em;
+  margin-bottom: 0px;
+}
+
+.log-item[data-v-459dde1e] {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 5px 20px;
+  width: 100%;
+  border-bottom: 1px solid rgba(50, 50, 50, 0.1);
+}
+
+.left[data-v-459dde1e] {
+  flex-grow: 1;
+  padding-right: 40px;
+  overflow: hidden;
+}
+
+.right-main[data-v-459dde1e] {
+  display: flex;
+  align-items: center;
+}
+
+img[data-v-459dde1e] {
+  margin-left: 10px;
+  width: 25px;
+  height: 25px;
+}
+
+.url[data-v-459dde1e] {
+  font-size: 18px;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.rule-set[data-v-459dde1e] {
+  color: rgb(255, 94, 0);
+}
+
+.right[data-v-459dde1e] {
+  font-size: 1em;
+  padding: 5px 10px;
+  border-radius: 4px;
+  color: #fff;
+  opacity: 0.8;
+  box-shadow: 0px 0px 4px 1px rgba(50, 50, 50, 0.2);
+}

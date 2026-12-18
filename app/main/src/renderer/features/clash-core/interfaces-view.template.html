@@ -1,0 +1,38 @@
+<EscCapture
+    class="w-[calc(100%_-_170px)] h-[calc(100%_-_25px)] absolute top-[25px] left-[170px] bg-[color:var(--mask-c)] flex flex-col justify-center items-center"
+    @esc="$emit('close')"
+    @mousedown="$emit('close')"
+>
+    <div
+        class="w-[500px] max-h-[500px] rounded bg-[color:var(--bgc)] text-[color:var(--fgc)] overflow-auto flex flex-col items-center"
+        @mousedown.stop
+    >
+        <div class="flex justify-between w-full bg-[color:var(--bgc)] px-5 py-3 border-[color:var(--bc)] border-b">
+            <span>{{ labels.networkInterfaces() }}</span
+            ><SelectView :items="['IPv4', 'IPv6']" :index="ipvIndex" @select="ipvIndex = $event" />
+        </div>
+        <div class="list w-full flex-grow flex flex-col gap-2 px-5 py-4">
+            <div v-for="networkInterface in ifs" :key="networkInterface.name" class="if-list rounded w-full">
+                <span class="text-base w-full text-center">{{ networkInterface.name }}</span>
+                <div
+                    v-for="address in networkInterface.addrs"
+                    :key="address.address"
+                    class="text-sm flex flex-col"
+                    :style="{ color: address.internal ? '#D44545' : '#13AF42' }"
+                >
+                    <div class="flex">
+                        <span class="w-[80px]">{{ labels.IPaddress() }}:</span><span>{{ address.address }}</span>
+                    </div>
+                    <div class="flex">
+                        <span class="w-[80px]">{{ labels.subnetMask() }}:</span
+                        ><span
+                            >{{ address.netmask }}
+                            <span v-if="address.cidr">({{ address.cidr.split('/')[1] }})</span></span
+                        >
+                    </div>
+                    <div class="flex"><span class="w-[80px]">MAC:</span><span>{{ address.mac }}</span></div>
+                </div>
+            </div>
+        </div>
+    </div>
+</EscCapture>

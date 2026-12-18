@@ -1,0 +1,295 @@
+// @ts-check
+"use strict";
+
+const { IPC_CHANNELS } = require("../../shared/core/ipc/contracts");
+const { sendToRenderer } = require("../core/native/ipc-sender");
+
+const { ProfilesRepositoryService } = require("../features/profiles/profiles-repository-service");
+const { RepositoryFailures } = require("../core/storage/repository-failures");
+const { ProfileFilesService } = require("../features/profiles/profile-files-service");
+const { RepositoryDirectories } = require("../core/storage/repository-directories");
+const { SettingsRepositoryService } = require("../features/settings/settings-repository-service");
+const { ProfileFileWatchers } = require("../features/profiles/profile-file-watchers");
+const { createSettingsRepository } = require("../../shared/features/settings/settings-repository");
+const { createProfilesRepository } = require("../../shared/features/profiles/profiles-repository");
+const { createCoreConfigRepository } = require("../../shared/features/settings/core-config-repository");
+const { createPacServerRuntime } = require("../features/network/pac-server-runtime");
+const { defaultPac } = require("../../shared/features/network/proxy-defaults");
+const { CoreConfigurationService } = require("../features/clash-core/core-configuration-service");
+const { createGeoipRuntime } = require("../features/clash-core/geoip-runtime");
+const { createTranslator } = require("../../shared/core/i18n/language");
+const { createOperationActivity } = require("../../shared/core/native/operation-activity");
+const { createProfileDirectoryRestart } = require("../features/settings/profile-directory-restart");
+
+/**
+ * @typedef {{ipcMain:import("../core/native/authorized-ipc").MainIpcTransport,
+ * app:Pick<import("electron").App,"getPath"|"isPackaged"|"once"|"relaunch"|"quit">,
+ * getMainWindow:()=>{webContents:import("../features/profiles/profile-files-service").ProfileEvent["sender"] & import("../core/native/ipc-sender").RendererTarget}|null|undefined,
+ * fs:typeof import("node:fs"),path:typeof import("node:path"),
+ * yaml:typeof import("yaml"),
+ * filesPath?:string,getPort:(options?:{host:string})=>Promise<number>,uuid:()=>string,
+ * Koa?:typeof import("koa"),dialog:import("electron").Dialog,shell:import("electron").Shell,
+ * axios?:import("axios").AxiosStatic,zlib:typeof import("node:zlib"),tarStream:typeof import("tar-stream"),
+ * logger:{warn?:(message:string)=>void},
+ * activity?:ReturnType<typeof createOperationActivity>,platform?:NodeJS.Platform,arch?:string,
+ * getLanguage?:()=>ReturnType<typeof createTranslator>}} RepositoryIpcDependencies
+ */
+/** @param {RepositoryIpcDependencies} dependencies */
+function registerRepositoryIpc({
+    ipcMain,
+    app,
+    getMainWindow,
+    fs,
+    path,
+    yaml,
+    filesPath,
+    getPort,
+    uuid,
+    Koa,
+    dialog,
+    shell,
+    axios,
+    zlib,
+    tarStream,
+    logger,
+    activity = createOperationActivity(),
+    platform = process.platform,
+    arch = process.arch,
+    getLanguage = () => createTranslator(1)
+}) {
+    const settings = createSettingsRepository({ fs, path, yaml });
+    const profiles = createProfilesRepository({ fs, path, yaml });
+    const allowedHomes = [
+        path.resolve(app.getPath("home"), ".config", "clash"),
+        path.resolve(app.getPath("exe"), "..", "data")
+    ];
+    const settingsService = new SettingsRepositoryService({ fs, path, platform, allowedHomes, repository: settings });
+    const pacServer = Koa && createPacServerRuntime({ Koa, getPort, defaultPac });
+    const watchers = new ProfileFileWatchers({
+        files: { watch: (folder, changed) => fs.watch(folder, changed) },
+        snapshots: { load: (folder) => profiles.loadAsync(folder) },
+        notifications: {
+            notify: (sender, filename) => {
+                if ("send" in sender && typeof sender.send === "function")
+                    sendToRenderer(
+                        /** @type {import("../core/native/ipc-sender").RendererTarget} */ (sender),
+                        IPC_CHANNELS.PROFILE_FILES_CHANGED,
+                        filename
+                    );
+            }
+        }
+    });
+    const directories = new RepositoryDirectories({
+        fs,
+        path,
+        platform,
+        allowedHomes,
+        loadSettings: (home) => settings.loadAsync(home)
+    });
+    const profileFiles = new ProfileFilesService({
+        fs,
+        path,
+        directories,
+        profiles,
+        watchers,
+        uuid,
+        getMainWindow,
+        shell,
+        dialog: {
+            showOpenDialog: (window, options) =>
+                dialog.showOpenDialog(
+                    /** @type {import("electron").BaseWindow} */ (window),
+                    /** @type {import("electron").OpenDialogOptions} */ (options)
+                )
+        },
+        getLanguage
+    });
+    const geoipRuntime = axios && createGeoipRuntime({ fs, path, axios, zlib, tarStream });
+    if (geoipRuntime) app.once?.("will-quit", () => geoipRuntime.dispose());
+    /** @param {import("../features/profiles/profile-file-watchers").WatchSender} sender */
+    function stopWatcher(sender) {
+        return watchers.stop(sender);
+    }
+    app.once?.("will-quit", () => {
+        watchers.dispose().catch(() => {
+            /* Process exit is the final native handle cleanup. */
+        });
+    });
+    if (pacServer) app.once("will-quit", () => pacServer.stop());
+    const directoryRestart = createProfileDirectoryRestart({
+        activity,
+        settings,
+        fs,
+        path,
+        app,
+        uuid,
+        platform,
+        stopWatchers: (sender) => {
+            if ("isDestroyed" in sender && typeof sender.isDestroyed === "function")
+                return stopWatcher(
+                    /** @type {import("../features/profiles/profile-file-watchers").WatchSender} */ (sender)
+                );
+        },
+        async resolveHome(value) {
+            const home = await directories.home(value);
+            await directories.localFile(home, "cfw-settings.yaml");
+            return home;
+        },
+        validateDirectory: (directory, options) =>
+            directories.probeProfiles(directory, options, {
+                uuid,
+                loadProfiles: (folder) => profiles.loadAsync(folder)
+            })
+    });
+    const failures = new RepositoryFailures(logger);
+    const profileIndex = new ProfilesRepositoryService({
+        getMainWindow,
+        fs,
+        directories,
+        profiles,
+        onMutationAccepted: () => profileFiles.indexWriteAccepted()
+    });
+    ipcMain.handle(IPC_CHANNELS.PROFILES_REPOSITORY, async (event, operation, request = {}) => {
+        let release;
+        try {
+            release = activity.begin();
+            return {
+                ok: true,
+                value: await profileIndex.execute(
+                    /** @type {import("../features/profiles/profiles-repository-service").RepositoryEvent} */ (event),
+                    /** @type {string} */ (operation),
+                    /** @type {import("../features/profiles/profiles-repository-service").RepositoryRequest} */ (
+                        request
+                    )
+                )
+            };
+        } catch (error) {
+            return failures.response(typeof operation === "string" ? operation : "", error);
+        } finally {
+            release?.();
+        }
+    });
+    ipcMain.handle(IPC_CHANNELS.PROFILE_DIRECTORY, async (event, operation, request = {}) => {
+        try {
+            const window = getMainWindow();
+            if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame)
+                throw new Error("Invalid profile directory sender");
+            let value;
+            const input = /** @type {{home:string,directory:string,reset?:boolean,token:string}} */ (request);
+            if (operation === "prepare")
+                value = await directoryRestart.prepare(event.sender, input.home, input.directory, input.reset ?? false);
+            else if (operation === "commit") value = await directoryRestart.commit(event.sender, input.token);
+            else if (operation === "cancel") directoryRestart.cancel(event.sender, input.token);
+            else throw new Error("Unsupported profile directory operation");
+            return { ok: true, value };
+        } catch (error) {
+            return {
+                ok: false,
+                code: error instanceof Error && "code" in error ? error.code : "CFW_PROFILE_DIRECTORY_FAILED"
+            };
+        }
+    });
+    ipcMain.handle(IPC_CHANNELS.CFW_REPOSITORY, async (event, operation, request = {}) => {
+        let release;
+        try {
+            const window = getMainWindow();
+            if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame)
+                throw new Error("Invalid settings repository sender");
+            release = activity.begin();
+            if (typeof operation !== "string") throw Error("Invalid settings operation");
+            return {
+                ok: true,
+                value: await settingsService.execute(
+                    operation,
+                    /** @type {{home?:unknown,settings?:unknown}} */ (request)
+                )
+            };
+        } catch (error) {
+            return failures.response(typeof operation === "string" ? operation : "", error);
+        } finally {
+            release?.();
+        }
+    });
+    ipcMain.handle(IPC_CHANNELS.PROFILE_FILES, async (event, operation, request = {}) => {
+        let release;
+        try {
+            if (operation !== "stop-watch") release = activity.begin();
+            return {
+                ok: true,
+                value: await profileFiles.execute(
+                    /** @type {import("../features/profiles/profile-files-service").ProfileEvent} */ (event),
+                    /** @type {string} */ (operation),
+                    /** @type {import("../features/profiles/profile-files-service").ProfileFileRequest} */ (request)
+                )
+            };
+        } catch (_error) {
+            return { ok: false, error: "Profile file operation failed" };
+        } finally {
+            release?.();
+        }
+    });
+    if (filesPath) {
+        const coreConfiguration = new CoreConfigurationService({
+            directories,
+            getMainWindow,
+            filesPath,
+            geoipRuntime,
+            pacServer,
+            platform,
+            settings,
+            getPort,
+            isPackaged: app.isPackaged,
+            createConfig: (replaceWintun) =>
+                createCoreConfigRepository({
+                    fs,
+                    path,
+                    yaml,
+                    platform,
+                    arch,
+                    uuid,
+                    shouldReplaceWintun: async () => replaceWintun
+                })
+        });
+        ipcMain.handle(IPC_CHANNELS.CORE_CONFIG, async (event, operation, request = {}) => {
+            let release;
+            try {
+                release = activity.begin();
+                return {
+                    ok: true,
+                    value: await coreConfiguration.execute(
+                        /** @type {import("../features/clash-core/core-configuration-service").ConfigurationEvent} */ (
+                            event
+                        ),
+                        /** @type {string} */ (operation),
+                        /** @type {import("../features/clash-core/core-configuration-service").ConfigurationRequest} */ (
+                            request
+                        )
+                    )
+                };
+            } catch (error) {
+                return {
+                    ok: false,
+                    error: "Core configuration operation failed",
+                    code:
+                        operation === "start-pac" &&
+                        error instanceof Error &&
+                        "code" in error &&
+                        typeof error.code === "string" &&
+                        ["EADDRINUSE", "EACCES"].includes(error.code)
+                            ? error.code
+                            : undefined
+                };
+            } finally {
+                release?.();
+            }
+        });
+    }
+    return {
+        closeWatchers: () => watchers.dispose(),
+        profiles,
+        settings,
+        authorizeDownload: profileFiles.authorizeDownload.bind(profileFiles)
+    };
+}
+
+module.exports = { registerRepositoryIpc };

@@ -5,8 +5,12 @@
 const FIRST_USE_NOTICE = "CryptAcquireContext failed with error -2146893802, trying to create NEWKEYSET";
 
 function packetResult(output) {
-    const lines = output.split(/\r?\n/).map(line => line.trim()).filter(line => line && line !== FIRST_USE_NOTICE);
-    if (lines.length !== 1 || !["DROP", "FORWARD"].includes(lines[0])) throw Error("Unexpected native packet classifier output");
+    const lines = output
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => line && line !== FIRST_USE_NOTICE);
+    if (lines.length !== 1 || !["DROP", "FORWARD"].includes(lines[0]))
+        throw Error("Unexpected native packet classifier output");
     return lines[0];
 }
 

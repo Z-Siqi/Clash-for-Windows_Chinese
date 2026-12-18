@@ -7,22 +7,24 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const root = path.resolve(__dirname, "../../..");
-const source = ["main.go", "policy.go"].map(name => fs.readFileSync(path.join(root, "scripts/native/linux-service-helper", name), "utf8")).join("\n");
+const source = ["main.go", "policy.go"]
+    .map((name) => fs.readFileSync(path.join(root, "scripts/native/linux-service-helper", name), "utf8"))
+    .join("\n");
 const { targetSpec, readManifest, verifyServiceManifest } = require("../../../scripts/build/mihomo-dependency");
 const targets = [
     {
-        directory: "app/clash_core/darwin-x64/static/files/darwin/x64",
+        directory: "app/build/native/darwin-x64/static/files/darwin/x64",
         cpuType: 0x01000007,
         cores: ["clash-darwin", "mihomo-darwin-amd64"]
     },
     {
-        directory: "app/clash_core/darwin-arm64/static/files/darwin/arm64",
+        directory: "app/build/native/darwin-arm64/static/files/darwin/arm64",
         cpuType: 0x0100000c,
         cores: ["clash-darwin", "mihomo-darwin-arm64"]
     }
 ];
 
-const sha256 = file => crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex").toUpperCase();
+const sha256 = (file) => crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex").toUpperCase();
 
 test("macOS Service Mode uses the loopback-only hash allow-list helper", () => {
     assert.match(source, /defaultListenAddress = "127\.0\.0\.1:53000"/);
@@ -33,7 +35,7 @@ test("macOS Service Mode uses the loopback-only hash allow-list helper", () => {
     const locked = readManifest(root);
     for (const name of ["mac-x64", "mac-arm64"]) {
         const spec = targetSpec(name, locked.version);
-        const digest = locked.targets.find(entry => entry.output === spec.output).sha256;
+        const digest = locked.targets.find((entry) => entry.output === spec.output).sha256;
         assert.doesNotThrow(() => verifyServiceManifest(root, spec, digest));
     }
 });
@@ -51,11 +53,17 @@ for (const target of targets) {
         assert.equal(helper.indexOf(Buffer.from("middlewares.SignValidate")), -1);
 
         const manifest = JSON.parse(fs.readFileSync(path.join(serviceDirectory, "core-hashes.json"), "utf8"));
-        assert.deepEqual(manifest.cores.map(core => core.name), target.cores);
+        assert.deepEqual(
+            manifest.cores.map((core) => core.name),
+            target.cores
+        );
         for (const core of manifest.cores) {
             assert.equal(core.sha256, sha256(path.join(directory, core.name)), core.name);
         }
-        assert.deepEqual(manifest.helpers.map(helper => helper.name), ["sysproxy"]);
+        assert.deepEqual(
+            manifest.helpers.map((helper) => helper.name),
+            ["sysproxy"]
+        );
         assert.equal(manifest.helpers[0].sha256, sha256(path.join(directory, "sysproxy")));
     });
 }

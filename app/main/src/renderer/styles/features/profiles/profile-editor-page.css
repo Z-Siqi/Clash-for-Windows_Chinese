@@ -1,0 +1,55 @@
+/* profiles/profile-editor: ProfileEditor proxy-group and proxy drag columns and scrollbars */
+
+.main-config-view[data-v-9e0b3cf4] {
+  height: 100%;
+  position: fixed;
+}
+
+.main-config-view .proxy-group[data-v-9e0b3cf4] {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0px 20px 20px 15px;
+}
+
+.main-config-view .proxy-group[data-v-9e0b3cf4]::-webkit-scrollbar {
+  width: 16px;
+}
+
+.main-config-view .proxy-group[data-v-9e0b3cf4]::-webkit-scrollbar-thumb {
+  background-color: rgba(101,81,122,.7);
+  border-radius: 100px;
+  border: 3px solid var(--bgc);
+}
+
+.main-config-view .proxy-group[data-v-9e0b3cf4]::-webkit-scrollbar-corner {
+  background-color: var(--bgc);
+}
+
+.main-config-view .proxy[data-v-9e0b3cf4] {
+  flex: 1;
+  overflow-y: auto;
+  direction: rtl;
+  padding: 0px 15px 20px 20px;
+}
+
+.main-config-view .proxy[data-v-9e0b3cf4]::-webkit-scrollbar {
+  width: 16px;
+}
+
+.main-config-view .proxy[data-v-9e0b3cf4]::-webkit-scrollbar-thumb {
+  background-color: rgba(55,57,72,.7);
+  border-radius: 100px;
+  border: 3px solid var(--bgc);
+}
+
+.main-config-view .proxy[data-v-9e0b3cf4]::-webkit-scrollbar-corner {
+  background-color: var(--bgc);
+}
+
+.dragArea[data-v-9e0b3cf4] {
+  min-height: 1px;
+}
+
+.dragArea>*[data-v-9e0b3cf4] {
+  -webkit-user-drag: element;
+}

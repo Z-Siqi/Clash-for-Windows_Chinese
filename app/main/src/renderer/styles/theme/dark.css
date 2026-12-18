@@ -1,0 +1,56 @@
+/* renderer-theme/dark: Dark theme (.theme-dark) custom properties */
+
+.theme-dark {
+  animation: fade 0.2s ease-in-out;
+  --bgc: #2c2a38;
+  --fgc: rgb(255, 255, 255);
+  --bc: rgb(85, 79, 79);
+  --mbgc: #42424e;
+  --shadow: rgba(214, 214, 214, 0.1);
+  --general-item-bgc: #606068;
+  --general-title-c: rgb(233, 233, 233);
+  --general-clickable-border-c: rgb(149, 149, 149);
+  --general-interface-card-bgc: #686675;
+  --general-interface-card-fgc: #fff;
+  --general-interface-card-quote-bgc: #494757;
+  --general-settings-icon-c: #c2c8ce;
+  --proxy-fake-item-bgc: #32323f;
+  --proxy-item-now-fgc: rgb(206, 206, 206);
+  --proxy-item-now-bgc: rgb(92, 92, 92);
+  --proxy-item-type-bgc: rgb(92, 92, 92);
+  --proxy-item-type-fgc: rgb(206, 206, 206);
+  --proxy-item-border-c: rgba(199, 199, 199, 0.185);
+  --proxy-item-selected-border-c: rgb(0, 170, 0);
+  --proxy-item-bgc: rgba(255, 255, 255, 0.05);
+  --proxy-item-hint-c: rgb(167, 167, 167);
+  --proxy-item-subs-fgc: rgb(180, 180, 180);
+  --proxy-item-subs-bgc: rgb(90, 90, 90);
+  --proxy-item-subs-used-bgc: #92484e;
+  --proxy-item-latency-online-c: rgb(20, 160, 20);
+  --proxy-item-latency-offline-c: rgb(219, 75, 75);
+  --mode-switcher-selected-bgc: #3aa1cc;
+  --mode-switcher-selected-fgc: #fff;
+  --mode-switcher-normal-bgc: #42424e;
+  --mode-switcher-normal-fgc: #adadad;
+  --log-item-border-c: rgb(73, 66, 66);
+  --log-item-rule-c: rgba(224, 224, 224, 0.712);
+  --log-item-payload-c: rgb(95, 190, 202);
+  --log-list-border-c: rgb(98, 98, 98);
+  --profile-card-bgc: #42424e;
+  --profile-card-hint-c: #3aa1cc;
+  --profile-list-item-bgc: #3f3f49;
+  --profile-list-item-cur-bgc: #5f5f5f;
+  --feedback-link-c: rgb(23, 136, 197);
+  --status-bgc: #343442;
+  --status-close-hover: rgba(250, 250, 250, 0.2);
+  --switch-bgc: #413c3c;
+  --switch-bgc-second: #332f2f;
+  --menu-fgc: rgb(212, 212, 212);
+  --scroll-bar-bgc: #4d4d5a;
+  --input-bgc: rgba(105, 105, 105, 0.822);
+  --input-phc: rgb(163, 163, 163);
+  --error-text: rgb(255, 95, 95);
+  --mask-c: rgba(77, 77, 77, 0.8);
+  --setting-input-bgc: rgba(46, 46, 46, 0.8);
+  --setting-item-hover-bgc: rgba(255, 255, 255, 0.3);
+}

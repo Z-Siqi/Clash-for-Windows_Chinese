@@ -7,25 +7,23 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const root = path.resolve(__dirname, "../../..");
-const mainSource = fs.readFileSync(path.join(
-    root, "scripts/native/linux-service-helper/main.go"
-), "utf8");
+const mainSource = fs.readFileSync(path.join(root, "scripts/native/linux-service-helper/main.go"), "utf8");
 const source = mainSource + fs.readFileSync(path.join(root, "scripts/native/linux-service-helper/policy.go"), "utf8");
 
 const targets = [
     {
-        directory: "app/clash_core/linux-x64/static/files/linux/x64",
+        directory: "app/build/native/linux-x64/static/files/linux/x64",
         machine: 62,
         cores: ["clash-linux", "mihomo-linux-amd64"]
     },
     {
-        directory: "app/clash_core/linux-arm64/static/files/linux/arm64",
+        directory: "app/build/native/linux-arm64/static/files/linux/arm64",
         machine: 183,
         cores: ["clash-linux", "mihomo-linux-arm64"]
     }
 ];
 
-const sha256 = file => crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex").toUpperCase();
+const sha256 = (file) => crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex").toUpperCase();
 
 test("Linux Service Mode helper is loopback-only and starts only hash-allow-listed cores", () => {
     assert.match(source, /defaultListenAddress = "127\.0\.0\.1:53000"/);
@@ -50,7 +48,10 @@ for (const target of targets) {
         assert.equal(helper.indexOf(Buffer.from("middlewares.SignValidate")), -1);
 
         const manifest = JSON.parse(fs.readFileSync(path.join(serviceDirectory, "core-hashes.json"), "utf8"));
-        assert.deepEqual(manifest.cores.map(core => core.name), target.cores);
+        assert.deepEqual(
+            manifest.cores.map((core) => core.name),
+            target.cores
+        );
         for (const core of manifest.cores) {
             assert.equal(core.sha256, sha256(path.join(directory, core.name)), core.name);
         }

@@ -1,0 +1,119 @@
+<div class="item">
+    <div class="flex items-center">
+        <div>{{ labels.proxyCore() }}</div>
+        <Info>{{ labels.proxyCoreDescribe() }}</Info>
+    </div>
+    <SelectView
+        v-bind="selectControl('proxyCore', [labels.legacyClashCore(), labels.mihomoCore()], proxyCoreOptions)"
+    />
+</div>
+<div class="item">
+    <div class="flex items-center">
+        <div>{{ labels.settingsEditor() }}</div>
+        <Info
+            >{{ labels.settingsEditorFirst() }}
+            <br />
+            <br />
+            {{ labels.settingsEditorSecond() }}
+            <strong>{{ labels.custom() }}</strong>
+            {{ labels.settingsEditorThird() }} {{ labels.settingsEditorFourth() }}
+            <br />
+
+            <span class="quote">code --wait</span>
+            <br />
+
+            <span class="quote">subl --wait</span></Info
+        >
+    </div>
+    <SelectView v-bind="selectControl('editor', ['CFW', 'Visual Studio Code', labels.custom()])" />
+</div>
+<template v-if="viewModel.settings.editor === 2"
+    ><div class="item">
+        <div>{{ labels.customEditorCommand() }}</div>
+        <SimpleInput
+            v-bind="inputControl('editorCustomCommand', {
+                      class: 'input',
+                      placeholder: 'subl --wait'
+                  })"
+        /></div
+></template>
+<div class="item">
+    <div class="flex items-center">
+        <div>{{ labels.notifications() }}</div>
+        <Info>{{ labels.notificationsDescribe() }}</Info>
+    </div>
+    <SwitchView v-bind="switchControl('showNotifications')" />
+</div>
+<div class="item">
+    <div class="flex items-center">
+        <div>{{ labels.silentStart() }}</div>
+        <Info>{{ labels.silentStartDescribe() }}</Info>
+    </div>
+    <SwitchView v-bind="switchControl('hideAfterStartup')" />
+</div>
+<div class="item">
+    <div class="flex items-center">
+        <div>{{ labels.randomControllerPort() }}</div>
+        <Info>{{ labels.randomControllerPortDescribe() }}</Info>
+    </div>
+    <SwitchView v-bind="switchControl('randomControllerPort')" />
+</div>
+<div class="item">
+    <div class="flex items-center">
+        <div>{{ labels.randomMixedPort() }}</div>
+        <Info
+            >{{ labels.randomMixedPortDescribeFirst() }}
+            <br />
+            <br />
+            {{ labels.randomMixedPortDescribeSecond() }}
+            <a :href="MIXED_PORT_REFERENCE_URL">mixed-port</a>
+            {{ labels.randomMixedPortDescribeThird() }}
+            <span class="quote">Home Directory/config.yaml</span>
+            .</Info
+        >
+    </div>
+    <SwitchView v-bind="switchControl('randomMixedPort')" />
+</div>
+<div class="item">
+    <div class="flex items-center">
+        <div>{{ labels.lightweightMode() }}</div>
+        <Info
+            >{{ labels.lightweightModeDescribeStart() }}
+            <br />
+            <br />
+            {{ labels.lightweightModeDescribeEnd() }}
+            <strong>{{ labels.serviceMode() }}</strong>
+            .
+
+            <br />
+            <br />
+            {{ labels.forDetails() }}
+            <a :href="LIGHTWEIGHT_DOCS_URL">{{ labels.docs() }}</a>
+            .</Info
+        >
+    </div>
+    <SwitchView v-bind="switchControl('lightweightMode')" />
+</div>
+<div class="item">
+    <div>{{ labels.guiLogFolder() }}</div>
+    <MoreHint v-bind="actionControl(labels.open(), viewModel.handleOpenGUILog, false)" />
+</div>
+<div class="item">
+    <div>{{ labels.guiDataFolder() }}</div>
+    <MoreHint v-bind="actionControl(labels.open(), viewModel.handleOpenGUIDataFolder, false)" />
+</div>
+<div class="item">
+    <div class="flex items-center">
+        <div>{{ labels.checkForUpdate() }}</div>
+        <Info>{{ labels.checkForUpdateDescribe() }}</Info>
+    </div>
+    <SwitchView v-bind="switchControl('checkForUpdates')" />
+</div>
+<div class="item">
+    <div>{{ labels.showNewVersionIcon() }}</div>
+    <SwitchView v-bind="switchControl('showNewVersionIcon')" />
+</div>
+<div class="item">
+    <div>{{ labels.languageString() }}</div>
+    <SelectView v-bind="selectControl('language', ['简体中文', 'English'], languageOptions)" />
+</div>

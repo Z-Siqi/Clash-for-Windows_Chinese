@@ -1,0 +1,53 @@
+<div id="modal-template" type="text/x-template">
+    <Transition name="modal">
+        <div class="modal-mask" @mousedown="handleMaskClick">
+            <div class="modal-wrapper">
+                <div class="modal-container" @mousedown.stop>
+                    <div class="model-title">
+                        <div>{{ labels.createNewRule() }}</div>
+                        <div class="rule-floating-btns">
+                            <div class="rule-floating-ok" @click="inputDone">{{ labels.add() }}</div>
+                            <div class="rule-floating-cancel" @click="$emit('close')">{{ labels.cancel() }}</div>
+                        </div>
+                    </div>
+                    <div class="scroll-view">
+                        <div v-if="selectedType !== 'MATCH'" class="rule-section-title">{{ labels.content() }}</div>
+                        <div>
+                            <input
+                                v-if="selectedType !== 'MATCH'"
+                                id="rule-content"
+                                v-model="content"
+                                type="text"
+                                :placeholder="labels.eg() + 'google.com'"
+                            />
+                        </div>
+                        <div class="rule-section-title">{{ labels.type() }}</div>
+                        <div class="rule-type-group">
+                            <div
+                                v-for="(ruleType, index) in ruleTypes"
+                                :key="index"
+                                class="rule-type-item"
+                                :class="{ 'rule-type-selected': ruleType === selectedType }"
+                                @click="selectedType = ruleType"
+                            >
+                                {{ ruleType }}
+                            </div>
+                        </div>
+                        <div class="rule-section-title">{{ labels.proxyPolicy() }}</div>
+                        <div class="rule-proxy-group">
+                            <div
+                                v-for="(proxyGroup, index) in proxyGroups"
+                                :key="index"
+                                class="rule-proxy-item"
+                                :class="{ 'rule-proxy-selected': proxyGroup === selectedGroup }"
+                                @click="selectedGroup = proxyGroup"
+                            >
+                                {{ proxyGroup }}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </Transition>
+</div>

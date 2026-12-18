@@ -14,16 +14,19 @@ function inspectCodeqlReport(report) {
         }
         // The CLI puts rules on the driver; the Action groups them by query
         // pack in SARIF extensions. Both are valid CodeQL report formats.
-        const queries = [run.tool.driver, ...(run.tool.extensions || [])]
-            .flatMap(component => Array.isArray(component.rules) ? component.rules : []);
+        const queries = [run.tool.driver, ...(run.tool.extensions || [])].flatMap((component) =>
+            Array.isArray(component.rules) ? component.rules : []
+        );
         if (queries.length === 0) throw new Error("No CodeQL queries ran");
         rules += queries.length;
         if (!Array.isArray(run.invocations) || run.invocations.length === 0) {
             throw new Error("Missing CodeQL invocation status");
         }
         for (const invocation of run.invocations) {
-            if (invocation.executionSuccessful !== true ||
-                (invocation.toolExecutionNotifications || []).some(item => item.level === "error")) {
+            if (
+                invocation.executionSuccessful !== true ||
+                (invocation.toolExecutionNotifications || []).some((item) => item.level === "error")
+            ) {
                 throw new Error("CodeQL extraction or analysis errors remain");
             }
         }
@@ -33,7 +36,7 @@ function inspectCodeqlReport(report) {
 }
 
 function checkDirectory(directory) {
-    const files = fs.readdirSync(directory).filter(file => file.endsWith(".sarif"));
+    const files = fs.readdirSync(directory).filter((file) => file.endsWith(".sarif"));
     if (files.length === 0) throw new Error("No SARIF reports were produced");
     for (const file of files) {
         const summary = inspectCodeqlReport(JSON.parse(fs.readFileSync(path.join(directory, file), "utf8")));
@@ -42,8 +45,12 @@ function checkDirectory(directory) {
 }
 
 if (require.main === module) {
-    try { checkDirectory(process.argv[2] || "codeql-results"); }
-    catch (error) { console.error(error.message); process.exitCode = 1; }
+    try {
+        checkDirectory(process.argv[2] || "codeql-results");
+    } catch (error) {
+        console.error(error.message);
+        process.exitCode = 1;
+    }
 }
 
 module.exports = { inspectCodeqlReport, checkDirectory };

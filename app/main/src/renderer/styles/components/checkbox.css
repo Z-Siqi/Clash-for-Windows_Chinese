@@ -1,0 +1,15 @@
+/* renderer-ui/select: CheckBox icon alignment and label slot */
+
+.main-check-box[data-v-1c767bad] {
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+}
+
+.main-check-box svg[data-v-1c767bad] {
+  margin-top: 1px;
+}
+
+.main-check-box .slot[data-v-1c767bad] {
+  margin-left: 5px;
+}

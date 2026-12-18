@@ -1,20 +1,25 @@
 "use strict";
 
+require("./compiled-templates");
+
 const fs = require("node:fs");
 const path = require("node:path");
-const Vuex = require("../../main/node_modules/vuex");
 const axios = require("../../main/node_modules/axios");
-const { createTranslator } = require("../../main/dist/electron/core/i18n/language");
-const { createFeedbackPage } = require("../../main/dist/electron/features/feedback/page");
-const { createSharedComponents } = require("../../main/dist/electron/entry/renderer/create-shared-components");
+const { createTranslator } = require("../../main/src/shared/core/i18n/language");
+const { createFeedbackPage } = require("../../main/src/renderer/features/feedback/page");
+const { createSharedComponents } = require("../../main/src/renderer/entry/create-shared-components");
 
 function rendererComponents({ locale = 0, monaco, overrides = {}, bindings = {} } = {}) {
     const runtimeMonaco = monaco || {
-        Selection: class {}, KeyMod: {}, KeyCode: {},
+        Selection: class {},
+        KeyMod: {},
+        KeyCode: {},
         editor: { create() {}, registerCommand() {} },
         languages: {
-            CompletionItemKind: {}, CompletionItemInsertTextRule: {},
-            registerCompletionItemProvider() {}, registerCodeLensProvider() {}
+            CompletionItemKind: {},
+            CompletionItemInsertTextRule: {},
+            registerCompletionItemProvider() {},
+            registerCodeLensProvider() {}
         }
     };
     runtimeMonaco.languages.CompletionItemKind ||= {};
@@ -35,7 +40,7 @@ function rendererComponents({ locale = 0, monaco, overrides = {}, bindings = {} 
         ...overrides.electron
     };
     const readableUtilities = {
-        hashText: value => value,
+        hashText: (value) => value,
         showMessageBox: async () => ({ response: 0 }),
         confirmOpenExternal() {},
         ...overrides.utilities
@@ -43,15 +48,30 @@ function rendererComponents({ locale = 0, monaco, overrides = {}, bindings = {} 
     const editorLanguagesOverride = overrides.editorLanguages;
     const store = { state: { app: { clashPath: "" } } };
     const shared = createSharedComponents({
-        getLanguage, modifyState, windowObject, documentObject, electron,
-        platform: { isMacOS: () => false }, utilities: readableUtilities,
-        preferenceKeys, cache, store,
-        axios: overrides.axios || axios, fs, path, editorLanguagesOverride
+        getLanguage,
+        modifyState,
+        windowObject,
+        documentObject,
+        electron,
+        platform: { isMacOS: () => false },
+        utilities: readableUtilities,
+        preferenceKeys,
+        cache,
+        store,
+        axios: overrides.axios || axios,
+        fs,
+        path,
+        editorLanguagesOverride
     });
     const feedbackPage = createFeedbackPage({
-        defineComponent: require("../../main/dist/electron/features/renderer-ui/component").defineComponent,
-        escCaptureComponent: shared.EscCapture, getLanguage, modifyState, cache,
-        keys: preferenceKeys, httpClient: overrides.axios || axios, shell: electron.shell
+        defineComponent: require("../../main/src/renderer/features/renderer-ui/component").defineComponent,
+        escCaptureComponent: shared.EscCapture,
+        getLanguage,
+        modifyState,
+        cache,
+        keys: preferenceKeys,
+        httpClient: overrides.axios || axios,
+        shell: electron.shell
     });
     return {
         "simple-input": shared.SimpleInput,

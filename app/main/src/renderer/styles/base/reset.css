@@ -1,0 +1,34 @@
+/* renderer-base/reset: Desktop shell selection/drag suppression and body typography */
+
+*,
+*::after,
+*::before {
+  -webkit-user-select: none;
+  -moz-user-select: none;
+  -ms-user-select: none;
+  user-select: none;
+  -webkit-user-drag: none;
+  cursor: default;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  cursor: default;
+  -webkit-user-select: none;
+  -moz-user-select: none;
+  -ms-user-select: none;
+  user-select: none;
+}
+
+body {
+  font-family: 'Noto Sans CJK', sans-serif;
+  font-weight: 500;
+  overflow: hidden;
+  background-color: var(--bgc);
+}
+
+input {
+  font-family: inherit;
+}

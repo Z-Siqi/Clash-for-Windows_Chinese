@@ -20,7 +20,7 @@ core-specific handling.
 
 An explicit saved `settings.proxyCore` choice takes precedence over the default,
 including an existing choice of legacy Clash. Changing the selection restarts
-the active core. `core/clash-core/core-selection.js` owns the default policy and
+the active core. `app/main/src/shared/core/clash-core/core-selection.js` owns the default policy and
 the executable filename for each supported platform and architecture.
 
 Capability checks determine which operations are available. For example, legacy

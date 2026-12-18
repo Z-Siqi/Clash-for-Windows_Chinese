@@ -1,0 +1,134 @@
+/* clash-core/reset-dns-settings-view: ResetDNSSettingsView split-pane dialog and scrollbars */
+
+.main-tun-settings-view[data-v-47896be6] {
+  width: calc(100% - 170px);
+  height: calc(100% - 25px);
+  position: absolute;
+  top: 25px;
+  left: 170px;
+  color: #000;
+}
+
+.main-tun-settings-view .content[data-v-47896be6] {
+  border-radius: 3px;
+  width: 600px;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translateX(-50%) translateY(-50%);
+  padding: 10px 20px;
+  font-size: 14px;
+  font-weight: bold;
+}
+
+.main-tun-settings-view .content .title[data-v-47896be6] {
+  font-size: 16px;
+  margin-bottom: 5px;
+}
+
+.main-tun-settings-view .content .hint[data-v-47896be6] {
+  opacity: .8;
+}
+
+.main-tun-settings-view .content .hint span[data-v-47896be6] {
+  opacity: 1;
+  font-weight: bold;
+}
+
+.main-tun-settings-view .content .pannel[data-v-47896be6] {
+  display: flex;
+  height: 100%;
+  gap: 10px;
+}
+
+.main-tun-settings-view .content .pannel .left[data-v-47896be6] {
+  width: 300px;
+  border-radius: 5px;
+  padding: 5px 10px;
+  max-height: 430px;
+  overflow: auto;
+  overflow-y: auto;
+}
+
+.main-tun-settings-view .content .pannel .left[data-v-47896be6]::-webkit-scrollbar {
+  width: 16px;
+}
+
+.main-tun-settings-view .content .pannel .left[data-v-47896be6]::-webkit-scrollbar-thumb {
+  background-color: var(--scroll-bar-bgc);
+  border-radius: 100px;
+  border: 3px solid var(--bgc);
+}
+
+.main-tun-settings-view .content .pannel .left[data-v-47896be6]::-webkit-scrollbar-corner {
+  background-color: var(--bgc);
+}
+
+.main-tun-settings-view .content .pannel .left>div[data-v-47896be6] {
+  margin-bottom: 5px;
+}
+
+.main-tun-settings-view .content .pannel .left .flex[data-v-47896be6] {
+  height: 30px;
+  align-items: center;
+  justify-content: space-between;
+  display: flex;
+}
+
+.main-tun-settings-view .content .pannel .left .flex input[data-v-47896be6] {
+  width: 120px;
+  text-align: center;
+  outline: none;
+  border-radius: 3px;
+  height: 25px;
+}
+
+.main-tun-settings-view .content .pannel .right[data-v-47896be6] {
+  width: 300px;
+  padding: 5px 10px;
+  border-radius: 4px;
+  max-height: 430px;
+  overflow: auto;
+  overflow-y: auto;
+}
+
+.main-tun-settings-view .content .pannel .right[data-v-47896be6]::-webkit-scrollbar {
+  width: 16px;
+}
+
+.main-tun-settings-view .content .pannel .right[data-v-47896be6]::-webkit-scrollbar-thumb {
+  background-color: var(--scroll-bar-bgc);
+  border-radius: 100px;
+  border: 3px solid var(--bgc);
+}
+
+.main-tun-settings-view .content .pannel .right[data-v-47896be6]::-webkit-scrollbar-corner {
+  background-color: var(--bgc);
+}
+
+.main-tun-settings-view .content .pannel .right *[data-v-47896be6] {
+  user-select: text;
+}
+
+.main-tun-settings-view .content .pannel .right[data-v-47896be6] * {
+  user-select: text;
+}
+
+.main-tun-settings-view .content .btns[data-v-47896be6] {
+  display: flex;
+}
+
+.main-tun-settings-view .content .btns div[data-v-47896be6]:nth-child(2) {
+  width: 10px;
+}
+
+.main-tun-settings-view .content .btns .btn[data-v-47896be6] {
+  flex-grow: 2;
+  background-color: #41b883;
+  color: #fff;
+  height: 30px;
+  margin-top: 10px;
+  line-height: 30px;
+  text-align: center;
+  border-radius: 3px;
+}

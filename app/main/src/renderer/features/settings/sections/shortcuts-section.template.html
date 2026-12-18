@@ -1,0 +1,65 @@
+<template v-if="!(viewModel.isLinux)"
+    ><div class="item">
+        <div>{{ labels.sysProxy() }}</div>
+        <div class="item">
+            <KeyCapture
+                v-bind="inputControl('shortcutSystemProxy', { class: 'input', placeholder: labels.record() })"
+            />
+        </div></div
+></template>
+<div class="item">
+    <div>{{ labels.TUNmode() }}</div>
+    <div class="item">
+        <KeyCapture v-bind="inputControl('shortcutTun', { class: 'input', placeholder: labels.record() })" />
+    </div>
+</div>
+<div class="item">
+    <div>{{ labels.mixin() }}</div>
+    <div class="item">
+        <KeyCapture v-bind="inputControl('shortcutMixin', { class: 'input', placeholder: labels.record() })" />
+    </div>
+</div>
+<Separator />
+<div class="item">
+    <div>{{ labels.globalMode() }}</div>
+    <div class="item">
+        <KeyCapture v-bind="inputControl('shortcutGlobalMode', { class: 'input', placeholder: labels.record() })" />
+    </div>
+</div>
+<div class="item">
+    <div>{{ labels.ruleMode() }}</div>
+    <div class="item">
+        <KeyCapture v-bind="inputControl('shortcutRuleMode', { class: 'input', placeholder: labels.record() })" />
+    </div>
+</div>
+<div class="item">
+    <div>{{ labels.directMode() }}</div>
+    <div class="item">
+        <KeyCapture v-bind="inputControl('shortcutDirectMode', { class: 'input', placeholder: labels.record() })" />
+    </div>
+</div>
+<template v-if="viewModel.scriptModeVisible"
+    ><div class="item">
+        <div>{{ labels.scriptMode() }}</div>
+        <div class="item">
+            <KeyCapture v-bind="inputControl('shortcutScriptMode', { class: 'input', placeholder: labels.record() })" />
+        </div></div
+></template>
+<Separator />
+<div class="item">
+    <div>{{ labels.showHieDashboard() }}</div>
+    <div class="item">
+        <KeyCapture
+            v-bind="inputControl('shortcutShowHideDashboard', { class: 'input', placeholder: labels.record() })"
+        />
+    </div>
+</div>
+<template v-if="!(viewModel.isLinux)"
+    ><div class="item">
+        <div>{{ labels.runTrayScript() }}</div>
+        <div class="item">
+            <KeyCapture
+                v-bind="inputControl('shortcutRunTrayScript', { class: 'input', placeholder: labels.record() })"
+            />
+        </div></div
+></template>

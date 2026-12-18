@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { spawnSync } = require("node:child_process");
-const release = require("../../app/main/dist/electron/core/release/release-info");
+const release = require("../../app/main/src/shared/core/release/release-info");
 const { createTarGz, createDeb } = require("./linux-packages");
 const { synchronizeRelease } = require("../../scripts/build/sync-release");
 
@@ -91,7 +91,7 @@ async function main(args = process.argv.slice(2)) {
         const probe = spawnSync(sevenZip, ["i"], { stdio: "ignore", windowsHide: true });
         if (probe.error || probe.status !== 0) throw new Error("7-Zip/NanaZip CLI is required; set CFW_7ZIP or put 7z in PATH.");
     }
-    synchronizeRelease();
+    synchronizeRelease(root, release, true);
     const id = `${new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z")}-${process.pid}`;
     const runRoot = path.join(__dirname, "Build", release.config.version, id);
     const work = path.join(runRoot, "work"), artifacts = path.join(__dirname, "Build", "Output", release.config.version, id), temporary = path.join(runRoot, "temp");

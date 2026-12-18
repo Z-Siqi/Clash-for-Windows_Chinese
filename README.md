@@ -61,7 +61,9 @@
 ### 参与该项目的开发/工作
 *通过提出 Pull Request 将你的维护添加到下一个版本的更新里并成为这个库的共同维护者*
 
-开发前请阅读 [`AGENTS.md`](AGENTS.md) 与 [`docs/`](docs/README.md)。统一测试入口为 `npm test`，可在 Windows、Linux 和 macOS 上运行。
+界面使用 Vue 3、Vue Router 4 和 Vuex 4。从仓库根目录运行 `npm ci` 安装开发依赖和构建浏览器资源，再运行 `npm test`。测试需要 Node.js 18 或更高版本，打包需要 Node.js 22.12 或更高版本。贡献说明见 [`AGENTS.md`](AGENTS.md) 和[开发文档](docs/README.md)。
+
+新增组件或页面可参考[功能扩展指南](docs/development/extending-electron.md)。本地启动前请阅读[源码运行指南](docs/development/local-runtime.md)。使用临时数据检查固定场景的命令为 `npm run dev:smoke -- <Electron 路径>`。
 
 **[这些issues非常需要您的帮助/贡献](https://github.com/Z-Siqi/Clash-for-Windows_Chinese/issues?q=label%3A%22Need+Help%22+)**
 

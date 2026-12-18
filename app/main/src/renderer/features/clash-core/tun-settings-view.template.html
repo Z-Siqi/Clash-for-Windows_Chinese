@@ -1,0 +1,107 @@
+<EscCapture class="main-tun-settings-view bg-[color:var(--mask-c)]" @esc="$emit('close')" @mousedown="$emit('close')">
+    <div class="content bg-[color:var(--bgc)] text-[color:var(--fgc)]" @mousedown.stop>
+        <div class="title">{{ labels.modeSettingsTUN() }}</div>
+        <div class="pannel">
+            <div
+                class="left border-[1px] border-[color:var(--bc)]"
+                :class="{ 'cfw-operation-disabled': proxyBusy }"
+                :inert="proxyBusy ? '' : undefined"
+            >
+                <div class="flex">
+                    <div>DNS IPv6</div>
+                    <SwitchView :on="ipv6" @change="setTunField('ipv6', $event)" />
+                </div>
+                <div>
+                    <div>{{ labels.serversDNS() }}</div>
+                    <EditList
+                        :list="nameServers"
+                        :place-holder="labels.eg() + '8.8.8.8'"
+                        @changed="setTunField('nameServers', $event)"
+                    />
+                </div>
+                <div>
+                    <div>{{ labels.fallbackDNSServers() }}</div>
+                    <EditList
+                        :list="fallbackServers"
+                        :place-holder="labels.eg() + '8.8.8.8'"
+                        @changed="setTunField('fallbackServers', $event)"
+                    />
+                </div>
+                <div>
+                    <div>{{ labels.deaultNameserver() }}</div>
+                    <EditList
+                        :list="defaultNameservers"
+                        :place-holder="labels.eg() + '8.8.8.8'"
+                        @changed="setTunField('defaultNameservers', $event)"
+                    />
+                </div>
+                <div>
+                    <div>{{ labels.fakeIPFilter() }}</div>
+                    <EditList
+                        :list="fakeIPFilters"
+                        :place-holder="labels.eg() + '*.lan'"
+                        @changed="setTunField('fakeIPFilters', $event)"
+                    />
+                </div>
+                <div>
+                    <div>{{ labels.nameserverPolicy() }}</div>
+                    <EditObject
+                        :object="nameserverPolicy"
+                        :key-place-holder="labels.domain()"
+                        :value-place-holder="labels.server()"
+                        @changed="setTunField('nameserverPolicy', $event)"
+                    />
+                </div>
+                <div>
+                    <div>{{ labels.hijacksDNS() }}</div>
+                    <EditList
+                        :list="dnsHijacks"
+                        :place-holder="labels.eg() + 'any:53'"
+                        @changed="setTunField('dnsHijacks', $event)"
+                    />
+                </div>
+                <div class="flex">
+                    <div>{{ labels.stackTUN() }}</div>
+                    <SelectView
+                        :index="stackType"
+                        :items="['gvisor', 'system']"
+                        @select="setTunField('stackType', $event)"
+                    />
+                </div>
+                <div class="flex">
+                    <div>{{ labels.autoDetectInterface() }}</div>
+                    <SwitchView :on="isAutoDetectInterface" @change="setTunField('isAutoDetectInterface', $event)" />
+                </div>
+                <div v-if="!isAutoDetectInterface" class="flex">
+                    <div>{{ labels.interfaceName() }}</div>
+                    <input v-model="interfaceName" type="text" />
+                </div>
+                <div v-if="isLinux" class="flex">
+                    <div>Auto Redir</div>
+                    <SwitchView :on="autoRedirEnabled" @change="setTunField('autoRedirEnabled', $event)" />
+                </div>
+                <div v-if="isLinux && proxyCore === 'mihomo'" class="text-sm opacity-70">
+                    {{ mihomoAutoRedirect === null && isAutoRedir ? labels.autoRedirectConfirmationPending() :
+                    labels.autoRedirectRequiresRoute() }}
+                </div>
+                <div v-if="isLinux && proxyCore === 'clash' && isAutoRedir" class="flex">
+                    <div>Auto Route(Auto Redir)</div>
+                    <SwitchView :on="isAutoRedirAutoRoute" @change="setTunField('isAutoRedirAutoRoute', $event)" />
+                </div>
+            </div>
+            <div class="right border-[1px] border-[color:var(--bc)]"><pre>{{ text }}</pre></div>
+        </div>
+        <div class="btns">
+            <div class="btn clickable" @click="handleReset">{{ labels.reset() }}</div>
+            <div class="btn clickable" @click="handleOpenDocument">{{ labels.docs() }}</div>
+            <div
+                class="btn clickable"
+                :class="{ 'cfw-operation-disabled': proxyBusy }"
+                :aria-disabled="String(proxyBusy)"
+                @click="handleSave"
+            >
+                {{ labels.save() }}
+            </div>
+        </div>
+    </div>
+</EscCapture>

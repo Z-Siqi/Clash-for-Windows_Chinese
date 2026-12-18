@@ -8,27 +8,61 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const BigNumber = require("../../main/node_modules/bignumber.js");
 const yaml = require("../../main/node_modules/yaml");
-const { createRendererUtilities } = require("../../main/dist/electron/entry/renderer/utilities");
-const { installEditorLanguage } = require("../../main/dist/electron/features/renderer-ui/editor-language");
+const { createRendererUtilities } = require("../../main/src/renderer/entry/utilities");
+const { installEditorLanguage } = require("../../main/src/renderer/features/renderer-ui/editor-language");
 
 function utilities({ store, ipcRenderer, shell, Notification, updateConfig, storage = new Map(), locale = 0 }) {
     return createRendererUtilities({
-        fs, path, yaml, crypto, BigNumber, store, ipcRenderer, shell, Notification,
+        fs,
+        path,
+        yaml,
+        crypto,
+        BigNumber,
+        store,
+        ipcRenderer,
+        shell,
+        Notification,
         updateConfig,
         getLanguage: () => locale,
-        cache: { get: key => storage.get(key), put: (key, value) => storage.set(key, value) },
+        cache: { get: (key) => storage.get(key), put: (key, value) => storage.set(key, value) },
         keys: { LAST_VERSION_CODE: "lastVersion" }
     });
 }
 
 test("Renderer utilities: confirmed links, notification click behavior and semantic DNS use production wiring", async () => {
-    const calls = [], opened = [], notices = [];
-    let response = 0, ready = false;
-    const store = { state: { app: { settings: { showNotifications: false } } }, getters: {
-        clashApi: { isReady: () => ready, queryDns: async (...args) => { calls.push(args); return { data: { Answer: [] } }; } }
-    } };
-    const api = utilities({ store, ipcRenderer: { invoke: async (...args) => { calls.push(args); return { response }; } }, shell: { openExternal: url => opened.push(url) },
-        Notification: class { constructor(title, options) { this.title = title; this.options = options; notices.push(this); } }
+    const calls = [],
+        opened = [],
+        notices = [];
+    let response = 0,
+        ready = false;
+    const store = {
+        state: { app: { settings: { showNotifications: false } } },
+        getters: {
+            clashApi: {
+                isReady: () => ready,
+                queryDns: async (...args) => {
+                    calls.push(args);
+                    return { data: { Answer: [] } };
+                }
+            }
+        }
+    };
+    const api = utilities({
+        store,
+        ipcRenderer: {
+            invoke: async (...args) => {
+                calls.push(args);
+                return { response };
+            }
+        },
+        shell: { openExternal: (url) => opened.push(url) },
+        Notification: class {
+            constructor(title, options) {
+                this.title = title;
+                this.options = options;
+                notices.push(this);
+            }
+        }
     });
     await api.confirmOpenExternal("https://example.com");
     assert.equal(opened.length, 0);
@@ -62,13 +96,17 @@ test("Renderer utilities: confirmed links, notification click behavior and seman
     assert.deepEqual(calls.at(-1), ["example.com", "A"]);
 });
 
-test("Renderer utilities: value helpers and version cache use a restricted configuration writer", async t => {
+test("Renderer utilities: value helpers and version cache use a restricted configuration writer", async (t) => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), "cfw-ui-tools-"));
     t.after(() => fs.rmSync(home, { recursive: true, force: true }));
     const storage = new Map([["lastVersion", "old"]]);
     const writes = [];
-    const api = utilities({ store: { state: { app: { settings: {}, clashPath: home } } }, storage, ipcRenderer: { invoke: async () => "current" },
-        updateConfig: (key, value) => writes.push([key, value]) });
+    const api = utilities({
+        store: { state: { app: { settings: {}, clashPath: home } } },
+        storage,
+        ipcRenderer: { invoke: async () => "current" },
+        updateConfig: (key, value) => writes.push([key, value])
+    });
     assert.equal(await api.isNewVersion(), true);
     assert.equal(await api.isNewVersion(), true);
     assert.equal(storage.get("lastVersion"), "current");
@@ -76,8 +114,7 @@ test("Renderer utilities: value helpers and version cache use a restricted confi
     assert.equal(api.flattenValues({ first: "one", nested: { second: "two" } }), "one\ntwo");
     assert.equal(api.shortenText("123456789", 4), "12...89");
     assert.equal(api.formatBytes(2048), "2.00 KB");
-    for (const port of [1, 65535, "7890"]) assert.equal(api.isPortInRange(port), true);
-    for (const port of [0, 65536, 1.5, "1.5", true, NaN]) assert.equal(api.isPortInRange(port), false);
+    assert.equal(api.isPortInRange, undefined, "TCP port policy belongs to core/network/tcp-port");
     const file = path.join(home, "config.yaml");
     await api.updateYaml(file, "mixed-port", 12345);
     assert.deepEqual(writes, [["mixed-port", 12345]]);
@@ -86,40 +123,72 @@ test("Renderer utilities: value helpers and version cache use a restricted confi
 });
 
 test("Editor foundation: production bridge registers YAML completion, provider lenses, commands and scroll state", async () => {
-    const providers = {}, commands = {}, calls = [];
+    const providers = {},
+        commands = {},
+        calls = [],
+        disposals = [];
+    const registration = (name) => ({
+        dispose() {
+            disposals.push(name);
+        }
+    });
     let locale = 1;
     let fail = false;
     const monaco = {
         languages: {
-            CompletionItemKind: { Snippet: 1, Keyword: 2 }, CompletionItemInsertTextRule: { InsertAsSnippet: 4 },
-            registerCompletionItemProvider: (language, provider) => { providers.completion = provider; assert.equal(language, "yaml"); },
-            registerCodeLensProvider: (language, provider) => { providers.lens = provider; assert.equal(language, "yaml"); }
-        }, editor: { create() {}, registerCommand: (name, handler) => { commands[name] = handler; } }
+            CompletionItemKind: { Snippet: 1, Keyword: 2 },
+            CompletionItemInsertTextRule: { InsertAsSnippet: 4 },
+            registerCompletionItemProvider: (language, provider) => {
+                providers.completion = provider;
+                assert.equal(language, "yaml");
+                return registration("completion");
+            },
+            registerCodeLensProvider: (language, provider) => {
+                providers.lens = provider;
+                assert.equal(language, "yaml");
+                return registration("lens");
+            }
+        },
+        editor: {
+            create() {},
+            registerCommand: (name, handler) => {
+                commands[name] = handler;
+                return registration(name);
+            }
+        }
     };
     const api = installEditorLanguage({
         monaco,
         hashText: () => "hash",
-        showMessageBox: options => calls.push(options),
-        providerFiles: { findCache: async () => "proxy", revealCache: async hash => calls.push(hash) },
-        clipboard: { writeText: value => calls.push(value) },
-        publicContent: { getSnippets: async section => {
-            calls.push(section);
-            if (fail) throw Error("offline");
-            return { status: 200, data: { rule: { prefix: "MATCH", body: ["MATCH,${1:policy}"] } } };
-        } },
-        labels: require("../../main/dist/electron/core/i18n/language").createTranslator(() => locale)
+        showMessageBox: (options) => calls.push(options),
+        providerFiles: { findCache: async () => "proxy", revealCache: async (hash) => calls.push(hash) },
+        clipboard: { writeText: (value) => calls.push(value) },
+        publicContent: {
+            getSnippets: async (section) => {
+                calls.push(section);
+                if (fail) throw Error("offline");
+                return { status: 200, data: { rule: { prefix: "MATCH", body: ["MATCH,${1:policy}"] } } };
+            }
+        },
+        labels: require("../../main/src/shared/core/i18n/language").createTranslator(() => locale)
     });
     const model = {
         getValue: () => 'proxies:\n  - name: "node"\nrules:\n  ',
-        getValueInRange() { return this.getValue(); }, getWordUntilPosition: () => ({ startColumn: 3, endColumn: 3 }),
-        getLineCount: () => 1, getLineContent: () => 'url: "https://example.com/provider"'
+        getValueInRange() {
+            return this.getValue();
+        },
+        getWordUntilPosition: () => ({ startColumn: 3, endColumn: 3 }),
+        getLineCount: () => 1,
+        getLineContent: () => 'url: "https://example.com/provider"'
     };
     const result = await providers.completion.provideCompletionItems(model, { lineNumber: 4, column: 3 });
     assert.equal(result.suggestions[0].insertText, "MATCH,${1|DIRECT,REJECT,GLOBAL,node|}");
-    assert.ok(result.suggestions.some(item => item.label === "node"));
+    assert.ok(result.suggestions.some((item) => item.label === "node"));
     assert.equal(calls[0], "rules");
     fail = true;
-    assert.deepEqual(await providers.completion.provideCompletionItems(model, { lineNumber: 4, column: 3 }), { suggestions: [] });
+    assert.deepEqual(await providers.completion.provideCompletionItems(model, { lineNumber: 4, column: 3 }), {
+        suggestions: []
+    });
     const lenses = await providers.lens.provideCodeLenses(model);
     assert.equal(lenses.lenses[0].command.id, "openFile");
     const file = lenses.lenses[0].command.arguments[0];
@@ -134,4 +203,12 @@ test("Editor foundation: production bridge registers YAML completion, provider l
     api.saveScrollPosition("document", 84);
     assert.equal(api.getScrollPosition("document"), 84);
     assert.equal(api.getScrollPosition("new"), 0);
+    api.dispose();
+    api.dispose();
+    assert.deepEqual(disposals, ["completion", "lens", "openFile", "copyURLMD5"]);
+    const count = calls.length;
+    await commands.openFile(null, file);
+    await commands.copyURLMD5(null, "hash");
+    assert.equal(calls.length, count);
+    assert.equal(api.getScrollPosition("document"), 0);
 });

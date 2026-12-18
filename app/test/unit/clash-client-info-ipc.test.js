@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { registerClashClientInfo } = require("../../main/dist/electron/entry/main/register-clash-client-info");
+const { registerClashClientInfo } = require("../../main/src/main/entry/register-clash-client-info");
 
 test("controller registration accepts only a dashboard main-frame request with a valid loopback port", () => {
     let handler;
@@ -11,8 +11,14 @@ test("controller registration accepts only a dashboard main-frame request with a
     const webContents = { mainFrame };
     const event = { sender: webContents, senderFrame: mainFrame };
     registerClashClientInfo({
-        ipcMain: { on(channel, callback) { assert.equal(channel, "clash-core-info"); handler = callback; } },
-        registry: { update: value => calls.push(value.port) }, getMainWindow: () => ({ webContents })
+        ipcMain: {
+            on(channel, callback) {
+                assert.equal(channel, "clash-core-info");
+                handler = callback;
+            }
+        },
+        registry: { update: (value) => calls.push(value.port) },
+        getMainWindow: () => ({ webContents })
     });
     handler({ ...event, sender: {} }, { port: 9090 });
     handler({ ...event, senderFrame: {} }, { port: 9090 });

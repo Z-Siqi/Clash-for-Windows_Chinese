@@ -1,28 +1,76 @@
 "use strict";
 
 const fs = require("node:fs");
-const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
-const { app, utilityProcess, ipcMain, BrowserWindow, shell, dialog, clipboard } = require("electron");
-require("./native-boundaries");
+const assert = require("node:assert/strict");
+const electron = require("electron");
+const { app, ipcMain, BrowserWindow, shell, dialog, clipboard } = electron;
+// Production loads synchronously before ready. This host awaits package inspection
+// before loading the entry, so apply its startup GPU policy while Electron permits it.
+app.disableHardwareAcceleration();
+const nativeBoundaries = require("./native-boundaries");
+let finished = false;
+const applicationEffects = nativeBoundaries.installApplicationEffects(app);
+const acceptance = require("./acceptance-evidence").createAcceptanceEvidence({
+    app,
+    screen: { getPrimaryDisplay: () => electron.screen.getPrimaryDisplay() },
+    directory: process.env.CFW_ACCEPTANCE_EVIDENCE,
+    launchedAt: Number(process.env.CFW_SECURITY_SMOKE_LAUNCHED_AT)
+});
+require("./pin-request-audit").installPinRequestAudit(ipcMain);
 // Exhaustive interaction checks must not write the host clipboard, autostart
 // preference, or launch Explorer/file dialogs.
 clipboard.writeText = () => {};
 clipboard.readText = () => "";
-app.setLoginItemSettings = () => {};
 shell.openPath = async () => "";
+shell.openExternal = async () => {};
 shell.showItemInFolder = () => {};
 dialog.showOpenDialogSync = () => undefined;
+dialog.showOpenDialog = async () => ({ canceled: true, filePaths: [] });
+dialog.showSaveDialog = async () => ({ canceled: true });
+dialog.showCertificateTrustDialog = async () => {};
+dialog.showMessageBoxSync = () => 1;
+dialog.showErrorBox = () => {};
+process.on("uncaughtException", (error) => {
+    if (finished) return;
+    const resultFile = process.env.CFW_SECURITY_SMOKE_RESULT;
+    if (resultFile && path.resolve(resultFile).startsWith(path.resolve(os.tmpdir(), "cfw-electron-smoke-result-"))) {
+        fs.writeFileSync(
+            resultFile,
+            JSON.stringify({ ok: false, error: `Fixture native exception: ${error.stack || error.message}` })
+        );
+    }
+    app.exit(1);
+});
 const { verifyLanguageHotload } = require("./language-hotload");
 const { verifyEditorDigits } = require("./editor-digits");
 
 const root = path.resolve(__dirname, "../../../..");
 const applicationRoot = process.env.CFW_SECURITY_SMOKE_APP_ROOT || path.join(root, "app", "main");
-const temporaryRoot = fs.mkdtempSync(path.join(os.tmpdir(), "cfw-security-smoke-"));
+const { resolveFixtureHost, nativeFixtureFiles, fixtureWindowRole } = require("./runtime-resources");
+const fixtureHost = resolveFixtureHost({ resourcesPath: path.dirname(applicationRoot) });
+if (applicationRoot.endsWith(".asar")) {
+    // The stock runtime remains the launcher so fakes install before production
+    // loads. Give production the actual package identity and resource topology.
+    const resources = path.dirname(applicationRoot);
+    const originalGetPath = app.getPath.bind(app);
+    Object.defineProperty(app, "isPackaged", { value: true });
+    Object.defineProperty(process, "resourcesPath", { value: resources });
+    app.getPath = (name) => (name === "exe" ? fixtureHost.executable : originalGetPath(name));
+    app.getAppPath = () => applicationRoot;
+}
+let runtimeResources;
+const suppliedTemporaryRoot = process.env.CFW_SECURITY_SMOKE_PROFILE_ROOT;
+if (
+    suppliedTemporaryRoot &&
+    !path.resolve(suppliedTemporaryRoot).startsWith(path.resolve(os.tmpdir(), "cfw-electron-smoke-result-"))
+) {
+    throw Error("GUI smoke requires a launcher-owned temporary profile");
+}
+const temporaryRoot = suppliedTemporaryRoot || fs.mkdtempSync(path.join(os.tmpdir(), "cfw-security-smoke-"));
 // The compatibility controls persist only to the fixture's temporary profile.
 // No configured remote parser exists and HTTP navigation remains faked below.
-const originalShowMessageBox = dialog.showMessageBox;
 let securityConfirmations = 0;
 dialog.showMessageBox = async (...args) => {
     const options = args.at(-1);
@@ -30,200 +78,274 @@ dialog.showMessageBox = async (...args) => {
         securityConfirmations++;
         return { response: 1 };
     }
-    return originalShowMessageBox(...args);
+    return { response: 1 };
 };
 async function verifyScriptWorker() {
     const output = path.join(temporaryRoot, "utility-script-result.txt");
-    const worker = utilityProcess.fork(path.join(applicationRoot, "dist/electron/entry/utility/script-worker.js"), [], { stdio: "ignore" });
-    const run = message => new Promise((resolve, reject) => {
-        const receive = result => {
-            if (result.type !== "result" || result.job !== message.job) return;
-            worker.removeListener("message", receive);
-            result.ok ? resolve(result.value) : reject(new Error("Utility script failed"));
-        };
-        worker.on("message", receive);
-        worker.on("exit", code => { if (code !== 0) reject(new Error("Utility script worker exited")); });
-        worker.postMessage(message);
-    });
+    const worker = fixturePolicy.utilityProcess.fork(
+        path.join(applicationRoot, "src/workers/utility/script-worker.js"),
+        [],
+        { stdio: "ignore" }
+    );
+    const run = (message) =>
+        new Promise((resolve, reject) => {
+            const receive = (result) => {
+                if (result.type !== "result" || result.job !== message.job) return;
+                worker.removeListener("message", receive);
+                result.ok ? resolve(result.value) : reject(new Error("Utility script failed"));
+            };
+            worker.on("message", receive);
+            worker.on("exit", (code) => {
+                if (code !== 0) reject(new Error("Utility script worker exited"));
+            });
+            allowedWorkerMessages.add(message);
+            worker.postMessage(message);
+        });
     const first = run({
-        type: "run", job: 1, home: temporaryRoot, scriptType: "proxy", payload: { output },
+        type: "run",
+        job: 1,
+        home: temporaryRoot,
+        scriptType: "proxy",
+        payload: { output },
         logPath: path.join(temporaryRoot, "utility-script.log"),
-        scriptsText: JSON.stringify({ scripts: { proxy: { code: [
-            "module.exports.run = payload => {",
-            "  if (process.type !== 'utility' || require('electron').app) throw new Error('Unexpected script process');",
-            "  require('fs').writeFileSync(payload.output, 'utility-ok');",
-            "};"
-        ].join("\n") } } })
+        scriptsText: JSON.stringify({
+            scripts: {
+                proxy: {
+                    code: [
+                        "module.exports.run = payload => {",
+                        "  if (process.type !== 'utility' || require('electron').app) throw new Error('Unexpected script process');",
+                        "  require('fs').writeFileSync(payload.output, 'utility-ok');",
+                        "};"
+                    ].join("\n")
+                }
+            }
+        })
     });
     try {
         await first;
         const mixin = await run({
-            type: "run", job: 2, scriptType: "mixin", payload: { content: { rules: [] } },
-            mixinCode: "module.exports.parse = async ({ content }) => { if (process.type !== 'utility' || require('electron').app) throw new Error('Unexpected Mixin process'); return { ...content, utilityVerified: true }; }"
+            type: "run",
+            job: 2,
+            scriptType: "mixin",
+            payload: { content: { rules: [] } },
+            mixinCode:
+                "module.exports.parse = async ({ content }) => { if (process.type !== 'utility' || require('electron').app) throw new Error('Unexpected Mixin process'); return { ...content, utilityVerified: true }; }"
         });
         return fs.readFileSync(output, "utf8") === "utility-ok" && mixin.utilityVerified === true;
-    } finally { worker.kill(); }
+    } finally {
+        worker.kill();
+    }
 }
-for (const name of ["home", "userData", "sessionData", "temp", "logs"]) {
+for (const name of ["home", "userData", "sessionData", "temp", "logs", "appData", "documents", "downloads"]) {
     const directory = path.join(temporaryRoot, name);
     fs.mkdirSync(directory, { recursive: true });
     app.setPath(name, directory);
 }
 
-let finished = false;
 let startupProfileReloaded = false;
 let profileUrl = "";
-let profileResponseVersion = 0;
-let controllerMode = "rule";
-const fixtureProxySelection = { GLOBAL: "Outer", Outer: "Auto", Auto: "DIRECT" };
-let fixtureConnectionOpen = true;
-let largeConnectionPayload;
-const controllerRequests = [];
+const allowedWorkerMessages = new WeakSet();
+const fixturePolicy = require("./fixture-policy").createFixturePolicy({
+    electron,
+    fs,
+    path,
+    yaml: require(path.join(root, "app/main/node_modules/yaml")),
+    temporaryRoot,
+    applicationRoot,
+    allowedWorkerMessages,
+    getProfileUrl: () => profileUrl
+});
+fixturePolicy.installIpcPolicy();
+nativeBoundaries.setProductionElectronAdapter(fixturePolicy.adapter);
+const controller = require("./loopback-controller").createLoopbackController();
+const { controllerServer, controllerRequests } = controller;
+const { snapshotCount, extraTimeoutMs } = require("./connection-sampling").samplingOptions(process.env);
 const consoleMessages = [];
 let enhancedTrayFrames = 0;
 let enhancedTrayRendered = false;
 let dashboardOpened = false;
 // Exercise the real navigation IPC without opening a browser or recording a secret.
-shell.openExternal = async value => {
+shell.openExternal = async (value) => {
     const url = new URL(value);
-    dashboardOpened = url.protocol === "https:" && url.hostname === "yacd.haishan.me"
-        && url.searchParams.get("hostname") === "127.0.0.1" && Number(url.searchParams.get("port")) > 0;
+    dashboardOpened =
+        url.protocol === "https:" &&
+        url.hostname === "yacd.haishan.me" &&
+        url.searchParams.get("hostname") === "127.0.0.1" &&
+        Number(url.searchParams.get("port")) > 0;
 };
 ipcMain.on("speed-update", (_event, image) => {
     if (typeof image === "string" && image.startsWith("data:image/png;")) {
         enhancedTrayFrames++;
     }
 });
-let phase = "window load";
-const timeout = setTimeout(() => finish({ ok: false, error: `Electron verification timed out during ${phase}` }), 120000);
-const controllerServer = http.createServer((request, response) => {
-    const chunks = [];
-    request.on("data", chunk => chunks.push(chunk));
-    request.on("end", () => {
-        const body = Buffer.concat(chunks).toString("utf8");
-        // Diagnostics keep neither controller payloads nor authenticated query strings.
-        controllerRequests.push({ method: request.method, url: request.url.split("?")[0], origin: request.headers.origin, bodyBytes: Buffer.byteLength(body) });
-        if (request.url === "/profile.yaml") {
-            profileResponseVersion++;
-            response.writeHead(200, { "content-type": "text/yaml" });
-            response.end(`profile-version: ${profileResponseVersion}\nmixed-port: 7890\nproxies: []\nproxy-groups: []\nrules:\n  - MATCH,DIRECT\n`);
-            return;
-        }
-        if (request.url === "/configs" && request.method === "GET") {
-            response.writeHead(200, { "content-type": "application/json" });
-            response.end(JSON.stringify({ mode: controllerMode, "mixed-port": 7890, "allow-lan": false, "bind-address": "*", "log-level": "info", ipv6: false }));
-            return;
-        }
-        if (request.url === "/configs" && ["PATCH", "PUT"].includes(request.method)) {
-            try { controllerMode = JSON.parse(body).mode || controllerMode; } catch (_error) {}
-            response.writeHead(204);
-            response.end();
-            return;
-        }
-        if (request.url === "/proxies") {
-            response.writeHead(200, { "content-type": "application/json" });
-            response.end(JSON.stringify({ proxies: {
-                GLOBAL: { type: "Selector", now: fixtureProxySelection.GLOBAL, all: ["Outer", "Auto", "DIRECT", "REJECT"] },
-                Outer: { type: "Selector", now: fixtureProxySelection.Outer, all: ["Auto", "DIRECT"] },
-                Auto: { type: "Selector", now: fixtureProxySelection.Auto, all: ["DIRECT", "REJECT"] },
-                DIRECT: { type: "Direct", history: [] }, REJECT: { type: "Reject", history: [] }
-            } }));
-            return;
-        }
-        if (/^\/proxies\/[^/]+\/delay\?/.test(request.url)) {
-            response.writeHead(200, { "content-type": "application/json" }); response.end(JSON.stringify({ delay: 8 })); return;
-        }
-        if (/^\/proxies\/[^/]+$/.test(request.url) && request.method === "PUT") {
-            try { fixtureProxySelection[decodeURIComponent(request.url.split("/")[2])] = JSON.parse(body).name; } catch (_error) {}
-            response.writeHead(204); response.end(); return;
-        }
-        if (/^\/connections(?:\/[^/]+)?$/.test(request.url) && request.method === "DELETE") {
-            fixtureConnectionOpen = false; response.writeHead(204); response.end(); return;
-        }
-        if (request.url === "/providers/proxies") {
-            response.writeHead(200, { "content-type": "application/json" });
-            response.end(JSON.stringify({ providers: {} }));
-            return;
-        }
-        if (request.url === "/version") {
-            response.writeHead(200, { "content-type": "application/json" });
-            response.end(JSON.stringify({ version: "v1.0.0" }));
-            return;
-        }
-        response.writeHead(404);
-        response.end();
-    });
-});
-
-const { WebSocketServer } = require(path.join(root, "app/main/node_modules/ws"));
-const streamServer = new WebSocketServer({ noServer: true });
-controllerServer.on("upgrade", (request, socket, head) => {
-    const endpoint = request.url.split("?")[0];
-    if (!["/traffic", "/connections", "/logs"].includes(endpoint)) { socket.destroy(); return; }
-    streamServer.handleUpgrade(request, socket, head, stream => {
-        let sequence = 0;
-        const timer = setInterval(() => {
-            if (stream.readyState !== 1) return;
-            sequence++;
-            if (endpoint === "/traffic") stream.send(JSON.stringify({ up: sequence * 1024, down: sequence * 2048 }));
-            if (endpoint === "/connections" && largeConnectionPayload) {
-                if (sequence % 10 === 0) stream.send(`{"uploadTotal":${sequence},"downloadTotal":${sequence},"connections":${largeConnectionPayload}}`);
-                return;
-            }
-            if (endpoint === "/connections") stream.send(JSON.stringify({ uploadTotal: sequence, downloadTotal: sequence, connections: fixtureConnectionOpen ? [{
-                id: "fixture-connection", start: "2026-01-01T00:00:00Z", upload: sequence, download: sequence,
-                chains: ["DIRECT"], metadata: { host: "fixture.live.test", network: "tcp", type: "HTTP", sourceIP: "127.0.0.1", sourcePort: "1234", destinationIP: "127.0.0.1", destinationPort: "80" }
-            }] : [] }));
-        }, 100);
-        stream.on("close", () => clearInterval(timer));
-    });
-});
-
+let phase = "fixture setup";
+let lastUiState = null;
+const timeout = setTimeout(
+    () =>
+        finish({
+            ok: false,
+            error: `Electron verification timed out during ${phase}${lastUiState ? `; state=${JSON.stringify(lastUiState)}` : ""}`
+        }),
+    120000 + extraTimeoutMs
+);
 app.on("browser-window-created", (_event, window) => {
+    phase = "window load";
+    const rendererLifecycle = { mainNavigations: 0, loadFailures: 0, gone: "", unresponsive: false };
+    window.webContents.on("did-start-navigation", (_event, _url, _sameDocument, isMainFrame) => {
+        if (isMainFrame) rendererLifecycle.mainNavigations++;
+    });
+    window.on("unresponsive", () => {
+        rendererLifecycle.unresponsive = true;
+    });
     // CSS transition assertions need compositor frames even if the test window
     // is covered by the desktop app that launched it.
     window.webContents.setBackgroundThrottling(false);
     window.webContents.on("console-message", (_consoleEvent, ...details) => {
-        consoleMessages.push(details.map(detail =>
-            typeof detail === "object" ? detail.message : String(detail)
-        ).filter(Boolean).join(" | "));
+        consoleMessages.push(
+            details
+                .map((detail) => (typeof detail === "object" ? detail.message : String(detail)))
+                .filter(Boolean)
+                .join(" | ")
+        );
     });
     window.webContents.on("did-fail-load", (_loadEvent, code, description) => {
+        rendererLifecycle.loadFailures++;
         finish({ ok: false, error: `did-fail-load ${code}: ${description}` });
     });
     window.webContents.on("render-process-gone", (_goneEvent, details) => {
+        rendererLifecycle.gone = [
+            "clean-exit",
+            "abnormal-exit",
+            "killed",
+            "crashed",
+            "oom",
+            "launch-failed",
+            "integrity-failure"
+        ].includes(details.reason)
+            ? details.reason
+            : "unknown";
         finish({ ok: false, error: `render-process-gone: ${details.reason}` });
     });
     window.webContents.on("did-finish-load", async () => {
-        if (window.webContents.getURL().endsWith("/cfw-sub.html")) {
-            enhancedTrayRendered = await window.webContents.executeJavaScript(`Boolean(document.querySelector("#img")?.src.startsWith("data:image/png;"))`);
+        const windowRole = fixtureWindowRole(window, runtimeResources, fixturePolicy.getWindowPreload);
+        if (windowRole === "indicator") {
+            enhancedTrayRendered = await window.webContents.executeJavaScript(
+                `Boolean(document.querySelector("#img")?.src.startsWith("data:image/png;"))`
+            );
             return;
         }
-        await new Promise(resolve => setTimeout(resolve, 2000));
+        if (windowRole !== "dashboard") throw Error("Unexpected application window role in guarded UI fixture");
+        phase = "isolated renderer startup";
+        const { installProbeAccess } = require("./probe-access");
+        await window.webContents.executeJavaScriptInIsolatedWorld(999, [
+            { code: `(${installProbeAccess.toString()})()` }
+        ]);
+        phase = "initial dashboard paint";
+        await acceptance.initial(window);
+        phase = "profile startup";
+        if (process.env.CFW_ACCEPTANCE_DAMAGED_INDEX === "1") {
+            const deadline = Date.now() + 15000;
+            let recovered;
+            while (Date.now() < deadline) {
+                recovered = await window.webContents.executeJavaScriptInIsolatedWorld(999, [
+                    {
+                        code: `(() => {
+                        const home = globalThis.__CFW_PROBE__.components().find(vm => vm.$options.name === 'landing-page');
+                        return home && !home.isInitializing ? { index: home.profiles.index, count: home.profiles.files.length,
+                            recovered: !!home.profilesRecovery, connected: /Connected|已连接/.test(document.querySelector('.clash-status-hint')?.textContent || '') } : null;
+                    })()`
+                    }
+                ]);
+                if (recovered) break;
+                await new Promise((resolve) => setTimeout(resolve, 50));
+            }
+            assert.deepEqual(recovered, { index: -1, count: 2, recovered: true, connected: true });
+            const folder = path.join(app.getPath("home"), ".config", "clash", "profiles");
+            const quarantine = fs.readdirSync(folder).find((name) => /^list\.corrupt-.*\.yml$/.test(name));
+            assert.ok(quarantine);
+            assert.deepEqual(fs.readFileSync(path.join(folder, quarantine)), Buffer.alloc(2752));
+            acceptance.report.visualMatrix = await require("./visual-matrix").captureVisualMatrix(window, acceptance);
+            await window.webContents.executeJavaScriptInIsolatedWorld(999, [
+                { code: `globalThis.__CFW_PROBE__.root().$router.push('/home/server')` }
+            ]);
+            await new Promise((resolve) => setTimeout(resolve, 250));
+            const retry = await window.webContents.executeJavaScriptInIsolatedWorld(999, [
+                {
+                    code: `(async () => {
+                    const notice = document.querySelector('.cfw-profile-recovery');
+                    if (!notice || /CFW_[A-Z_]+/.test(notice.textContent)) return false;
+                    const home = globalThis.__CFW_PROBE__.components().find(vm => vm.$options.name === 'landing-page');
+                    await home.retryProfiles();
+                    return home.profiles.index === -1 && document.querySelectorAll('.cfw-profile-recovery-actions button').length === 2;
+                })()`
+                }
+            ]);
+            assert.equal(retry, true);
+            await acceptance.capture(window, "damaged-index-after-retry");
+            finish({ ok: true, visualMatrixOnly: true, profileRecovery: recovered });
+            return;
+        }
+        if (process.env.CFW_ACCEPTANCE_BOOT_ONLY === "1") {
+            await acceptance.routes(window);
+            finish({ ok: true, bootOnly: true });
+            return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 2000));
         try {
             // Restore Profiles on a fresh renderer, before Home has initialized
             // its data paths. Keep the fixture's real file timestamp authoritative.
             if (!startupProfileReloaded) {
                 startupProfileReloaded = true;
                 const folder = path.join(app.getPath("home"), ".config", "clash", "profiles");
+                // A loaded document can precede the asynchronous Home bootstrap,
+                // especially while another build is using the CPU. Prepare the
+                // reload fixture only after its real temporary profile is ready.
+                const deadline = Date.now() + 10000;
+                let profileReady = false;
+                while (Date.now() < deadline) {
+                    profileReady = await window.webContents.executeJavaScriptInIsolatedWorld(999, [
+                        {
+                            code: `(() => {
+                        const root = globalThis.__CFW_PROBE__.root();
+                        const findHome = vm => vm?.$options.name === "landing-page" ? vm
+                            : globalThis.__CFW_PROBE__.children(vm).map(findHome).find(Boolean);
+                        return findHome(root)?.isInitializing === false
+                            && root.$store.state.app.profilesPath === ${JSON.stringify(folder)}
+                            && Array.isArray(root.$store.state.app.profiles?.files);
+                    })()`
+                        }
+                    ]);
+                    if (profileReady) break;
+                    await new Promise((resolve) => setTimeout(resolve, 50));
+                }
+                if (!profileReady) throw Error("Initial Home profile directory did not become ready");
                 const file = path.join(folder, "startup-time.yml");
                 fs.writeFileSync(file, "rules: ['MATCH,DIRECT']\n");
                 const modified = new Date(Date.now() - 5 * 60000);
                 fs.utimesSync(file, modified, modified);
-                await window.webContents.executeJavaScriptInIsolatedWorld(999, [{ code: `(() => {
-                    const store = document.querySelector("#app").__vue__.$store;
-                    store.commit("APPEND_PROFILE", { profile: { name: "Startup timestamp", time: "startup-time.yml", url: "" } });
+                await window.webContents.executeJavaScriptInIsolatedWorld(999, [
+                    {
+                        code: `(async () => {
+                    const store = globalThis.__CFW_PROBE__.root().$store;
+                    await store.dispatch("APPEND_PROFILE", { profile: { name: "Startup timestamp", time: "startup-time.yml", url: "" } });
                     store.commit("SET_CURRENT_ROUTE_PATH", { path: "/home/server" });
-                })()` }]);
+                })()`
+                    }
+                ]);
                 window.webContents.reload();
                 return;
             }
-            const profileStartupTime = await window.webContents.executeJavaScriptInIsolatedWorld(999, [{ code: `(() => {
-                const root = document.querySelector("#app").__vue__;
+            const profileStartupTime = await window.webContents.executeJavaScriptInIsolatedWorld(999, [
+                {
+                    code: `(() => {
+                const root = globalThis.__CFW_PROBE__.root();
                 const card = [...document.querySelectorAll(".list-view .list-item")].find(element => element.textContent.includes("Startup timestamp"));
                 return root.$route.path === "/home/server" && /5\\s*(?:分钟前|minutes ago)/.test(card?.querySelector(".item-time")?.textContent || "");
-            })()` }]);
-            if (!profileStartupTime) throw Error("Restoring Profiles at startup did not load the existing file's actual modification time");
+            })()`
+                }
+            ]);
+            if (!profileStartupTime)
+                throw Error("Restoring Profiles at startup did not load the existing file's actual modification time");
             const result = await window.webContents.executeJavaScript(`({
                 processType: typeof process,
                 requireType: typeof require,
@@ -236,13 +358,20 @@ app.on("browser-window-created", (_event, window) => {
             })`);
             phase = "script isolation";
             const scriptWorkerIsolated = await verifyScriptWorker();
-            const isolation = await window.webContents.executeJavaScriptInIsolatedWorld(999, [{ code: `(() => {
+            const isolation = await window.webContents.executeJavaScriptInIsolatedWorld(999, [
+                {
+                    code: `(() => {
                 let nodeModulesBlocked = false;
                 try { require('fs'); } catch { nodeModulesBlocked = true; }
                 return { rendererSandboxed: globalThis.__CFW_HOST__?.rendererSandboxed === true, nodeModulesBlocked };
-            })()` }]);
-            isolation.rendererSandboxed = isolation.rendererSandboxed && window.webContents.getLastWebPreferences().sandbox === true;
-            const monacoEditingVerified = await window.webContents.executeJavaScriptInIsolatedWorld(999, [{ code: `(async () => {
+            })()`
+                }
+            ]);
+            isolation.rendererSandboxed =
+                isolation.rendererSandboxed && window.webContents.getLastWebPreferences().sandbox === true;
+            const monacoEditingVerified = await window.webContents.executeJavaScriptInIsolatedWorld(999, [
+                {
+                    code: `(async () => {
                 const container = document.createElement('div');
                 container.style.cssText = 'position:fixed;width:400px;height:200px;left:-1000px;top:0';
                 document.body.appendChild(container);
@@ -258,10 +387,14 @@ app.on("browser-window-created", (_event, window) => {
                     editor.setModel({ original, modified });
                     return await updated && editor.getLineChanges()?.length > 0 && editor.getModifiedEditor().getValue().includes('REJECT');
                 } finally { editor.dispose(); original.dispose(); modified.dispose(); container.remove(); }
-            })()` }]);
-            const isolatedEvalBlocked = await window.webContents.executeJavaScriptInIsolatedWorld(999, [{
-                code: "(() => { try { Function('return 1')(); return false; } catch (_error) { return true; } })()"
-            }]);
+            })()`
+                }
+            ]);
+            const isolatedEvalBlocked = await window.webContents.executeJavaScriptInIsolatedWorld(999, [
+                {
+                    code: "(() => { try { Function('return 1')(); return false; } catch (_error) { return true; } })()"
+                }
+            ]);
             const settingsClick = await window.webContents.executeJavaScript(`(() => {
                 const item = Array.from(document.querySelectorAll(".main-main-menu li.item"))
                     .find(candidate => /Settings|设置/i.test(candidate.innerText));
@@ -269,7 +402,7 @@ app.on("browser-window-created", (_event, window) => {
                 item.click();
                 return true;
             })()`);
-            await new Promise(resolve => setTimeout(resolve, 750));
+            await new Promise((resolve) => setTimeout(resolve, 750));
             const settings = await window.webContents.executeJavaScript(`({
                 route: location.hash,
                 visible: Boolean(document.querySelector(".main-setting-view")),
@@ -278,15 +411,21 @@ app.on("browser-window-created", (_event, window) => {
             // Fresh profiles now use Mihomo. Select legacy Clash explicitly for
             // the Script-mode checks, which remain a supported legacy capability.
             phase = "language and editor controls";
-            const languageHotload = await window.webContents.executeJavaScriptInIsolatedWorld(999, [{ code: `(${verifyLanguageHotload.toString()})()` }]);
+            const languageHotload = await window.webContents.executeJavaScriptInIsolatedWorld(999, [
+                { code: `(${verifyLanguageHotload.toString()})()` }
+            ]);
             const editorDigits = await verifyEditorDigits(window);
-            const defaultMihomo = await window.webContents.executeJavaScriptInIsolatedWorld(999, [{ code: `(() => {
-                const root = document.querySelector("#app").__vue__;
+            const defaultMihomo = await window.webContents.executeJavaScriptInIsolatedWorld(999, [
+                {
+                    code: `(async () => {
+                const root = globalThis.__CFW_PROBE__.root();
                 const selected = root.$store.state.app.settings.proxyCore;
-                root.$store.commit("SAVE_SETTINGS_OBJECT", { obj: { proxyCore: "clash" } });
+                await root.$store.dispatch("SAVE_SETTINGS_OBJECT", { obj: { proxyCore: "clash" } });
                 return selected === "mihomo";
-            })()` }]);
-            await new Promise(resolve => setTimeout(resolve, 250));
+            })()`
+                }
+            ]);
+            await new Promise((resolve) => setTimeout(resolve, 250));
             const proxiesClick = await window.webContents.executeJavaScript(`(() => {
                 const item = Array.from(document.querySelectorAll(".main-main-menu li.item"))
                     .find(candidate => /Proxies|代理/i.test(candidate.innerText));
@@ -294,7 +433,7 @@ app.on("browser-window-created", (_event, window) => {
                 item.click();
                 return true;
             })()`);
-            await new Promise(resolve => setTimeout(resolve, 750));
+            await new Promise((resolve) => setTimeout(resolve, 750));
             const scriptClick = await window.webContents.executeJavaScript(`(() => {
                 const button = Array.from(document.querySelectorAll("#main-mode-switcher .btn"))
                     .find(candidate => /Script|脚本/i.test(candidate.innerText));
@@ -302,7 +441,7 @@ app.on("browser-window-created", (_event, window) => {
                 button.click();
                 return true;
             })()`);
-            await new Promise(resolve => setTimeout(resolve, 750));
+            await new Promise((resolve) => setTimeout(resolve, 750));
             const proxies = await window.webContents.executeJavaScript(`({
                 route: location.hash,
                 scriptSelected: Boolean(Array.from(document.querySelectorAll("#main-mode-switcher .btn.selected"))
@@ -317,7 +456,7 @@ app.on("browser-window-created", (_event, window) => {
                 item.click();
                 return true;
             })()`);
-            await new Promise(resolve => setTimeout(resolve, 750));
+            await new Promise((resolve) => setTimeout(resolve, 750));
             const downloadClick = await window.webContents.executeJavaScript(`(() => {
                 const input = document.querySelector(".remote-view input");
                 const button = document.querySelector(".remote-view .btns-container > div");
@@ -327,7 +466,7 @@ app.on("browser-window-created", (_event, window) => {
                 button.click();
                 return true;
             })()`);
-            await new Promise(resolve => setTimeout(resolve, 2000));
+            await new Promise((resolve) => setTimeout(resolve, 2000));
             const profiles = await window.webContents.executeJavaScript(`({
                 route: location.hash,
                 profileItems: document.querySelectorAll(".list-view .list-item").length,
@@ -339,13 +478,18 @@ app.on("browser-window-created", (_event, window) => {
                 button.click();
                 return true;
             })()`);
-            await new Promise(resolve => setTimeout(resolve, 2000));
-            const profileRequestCount = controllerRequests.filter(request => request.url === "/profile.yaml").length;
+            await new Promise((resolve) => setTimeout(resolve, 2000));
+            const profileRequestCount = controllerRequests.filter((request) => request.url === "/profile.yaml").length;
+            const profileAlert = await window.webContents.executeJavaScript(`(() => {
+                const alert = document.querySelector('.main-alert-view-plugin');
+                return alert ? { code: alert.textContent.match(/CFW_[A-Z_]+/)?.[0] || 'UNCLASSIFIED' } : null;
+            })()`);
+            if (profileAlert) throw Error(`Unexpected profile operation alert (${profileAlert.code})`);
             const profileRequestSeen = profileRequestCount > 0;
             const yaml = require(path.join(root, "app/main/node_modules/yaml"));
             const clashDirectory = path.join(app.getPath("home"), ".config", "clash");
             const profileList = yaml.parse(fs.readFileSync(path.join(clashDirectory, "profiles", "list.yml"), "utf8"));
-            const downloadedProfile = profileList.files.find(profile => profile.url === profileUrl);
+            const downloadedProfile = profileList.files.find((profile) => profile.url === profileUrl);
             const downloadedContent = downloadedProfile
                 ? yaml.parse(fs.readFileSync(path.join(clashDirectory, "profiles", downloadedProfile.time), "utf8"))
                 : null;
@@ -379,107 +523,304 @@ app.on("browser-window-created", (_event, window) => {
                 }
                 return results;
             })()`);
-            const allPagesRendered = pageResults.every(page =>
-                page.clicked && page.route === page.expectedRoute && page.rightChildren > 0
+            const allPagesRendered = pageResults.every(
+                (page) => page.clicked && page.route === page.expectedRoute && page.rightChildren > 0
             );
+            await acceptance.routes(window);
             let connectionsPerformance;
+            if (process.env.CFW_ACCEPTANCE_VISUAL_MATRIX === "1") {
+                phase = "locale and theme visual matrix";
+                acceptance.report.visualMatrix = await require("./visual-matrix").captureVisualMatrix(
+                    window,
+                    acceptance
+                );
+                finish({
+                    ok:
+                        allPagesRendered &&
+                        monacoEditingVerified &&
+                        isolation.rendererSandboxed &&
+                        isolation.nodeModulesBlocked,
+                    visualMatrixOnly: true,
+                    isolation,
+                    monacoEditingVerified,
+                    navigation: { allPagesRendered }
+                });
+                return;
+            }
             if (process.env.CFW_CONNECTIONS_PERF === "1") {
                 phase = "100,000 live connections";
-                largeConnectionPayload = JSON.stringify(require("../large-connections").largeConnections());
+                const payloadBytes = controller.startLoad(require("../large-connections").largeConnections());
                 try {
                     const { verifyLargeConnections } = require("./large-connections");
-                    connectionsPerformance = await window.webContents.executeJavaScriptInIsolatedWorld(999, [{ code: `(${verifyLargeConnections.toString()})()` }]);
-                } finally { largeConnectionPayload = undefined; }
+                    connectionsPerformance = await window.webContents.executeJavaScriptInIsolatedWorld(999, [
+                        { code: `(${verifyLargeConnections.toString()})(${acceptance.enabled},${snapshotCount})` }
+                    ]);
+                    if (acceptance.enabled) {
+                        connectionsPerformance.payloadBytes = payloadBytes;
+                        acceptance.report.connectionsMemory = await acceptance.memory(
+                            window,
+                            "100k connections processed"
+                        );
+                        await window.webContents.executeJavaScript(
+                            `document.querySelectorAll('.main-main-menu li.item')[4].click()`
+                        );
+                        await new Promise((resolve) => setTimeout(resolve, 400));
+                        await acceptance.capture(window, "connections-100k-complete");
+                    }
+                } finally {
+                    controller.stopLoad();
+                }
+            }
+            if (process.env.CFW_ACCEPTANCE_METRICS_ONLY === "1") {
+                finish({
+                    ok:
+                        allPagesRendered &&
+                        monacoEditingVerified &&
+                        scriptWorkerIsolated &&
+                        isolatedEvalBlocked &&
+                        isolation.rendererSandboxed &&
+                        isolation.nodeModulesBlocked,
+                    measurementOnly: true,
+                    connectionsPerformance,
+                    isolation,
+                    monacoEditingVerified,
+                    navigation: { allPagesRendered }
+                });
+                return;
             }
             phase = "page UI regressions";
             const { verifyUiRegressions } = require("./ui-regressions");
+            const { captureViewportStage } = require("./viewport-screenshot");
             const screenshots = new Map();
             const screenshotDirectory = process.env.CFW_SECURITY_SMOKE_SCREENSHOTS;
             if (screenshotDirectory) fs.mkdirSync(screenshotDirectory, { recursive: true });
-            const screenshotTimer = screenshotDirectory && setInterval(async () => {
-                try {
-                    const stage = await window.webContents.executeJavaScriptInIsolatedWorld(999, [{ code: "globalThis.__cfwScreenshotStage" }]);
-                    if (!["replacement-list", "tap-scroll"].includes(stage) || screenshots.has(stage)) return;
-                    screenshots.set(stage, window.webContents.capturePage().then(image => fs.writeFileSync(path.join(screenshotDirectory, `${stage}.png`), image.toPNG())));
-                } catch (_closing) {}
-            }, 50);
+            const screenshotTimer =
+                screenshotDirectory &&
+                setInterval(async () => {
+                    try {
+                        const { stage, operation, state } = await window.webContents.executeJavaScriptInIsolatedWorld(
+                            999,
+                            [
+                                {
+                                    code: `(() => {
+                        const home = globalThis.__CFW_PROBE__.components().find(vm => vm.$options.name === 'landing-page');
+                        const alert = document.querySelector('.main-alert-view-plugin');
+                        return {stage: globalThis.__cfwScreenshotStage, operation: globalThis.__cfwUiOperation, state: {
+                            busy: home?.proxyBusy === true, mixin: home?.isMixinEnable === true, tun: home?.isTunEnable === true,
+                            applying: Number(home?.profileApplyCount) || 0, selected: home?.profiles?.index >= 0,
+                            alert: !!alert
+                        }};
+                    })()`
+                                }
+                            ]
+                        );
+                        lastUiState = state;
+                        if (typeof operation === "string" && /^[a-z-]{1,64}$/.test(operation))
+                            phase = `page UI regressions (${operation})`;
+                        if (
+                            ![
+                                "replacement-list",
+                                "tap-scroll",
+                                "editor-light-expanded",
+                                "editor-dark-expanded",
+                                "diff-side-by-side",
+                                "tun-preview"
+                            ].includes(stage) ||
+                            screenshots.has(stage)
+                        )
+                            return;
+                        screenshots.set(
+                            stage,
+                            window.webContents.capturePage().then(async (image) => {
+                                fs.writeFileSync(path.join(screenshotDirectory, `${stage}.png`), image.toPNG());
+                                await window.webContents.executeJavaScriptInIsolatedWorld(999, [
+                                    {
+                                        code: `globalThis.__cfwScreenshotCaptured = ${JSON.stringify(stage)}`
+                                    }
+                                ]);
+                            })
+                        );
+                    } catch (_closing) {}
+                }, 50);
             let uiRegressions;
-            try { uiRegressions = await window.webContents.executeJavaScriptInIsolatedWorld(999, [{ code: `(${verifyUiRegressions.toString()})()` }]); }
-            finally { clearInterval(screenshotTimer); await Promise.all(screenshots.values()); }
+            const { runUiProbe } = require("./probe-error-boundary");
+            const { installUiFailureSignals } = require("./probe-failure-signals");
+            await window.webContents.executeJavaScriptInIsolatedWorld(999, [
+                {
+                    code: `(${installUiFailureSignals.toString()})(${runUiProbe.toString()})`
+                }
+            ]);
+            const probeUrl = window.webContents.getURL();
+            const navigationsBeforeProbe = rendererLifecycle.mainNavigations;
+            try {
+                let probe;
+                try {
+                    probe = await window.webContents.executeJavaScriptInIsolatedWorld(999, [
+                        {
+                            code: `(${runUiProbe.toString()})(() => (${verifyUiRegressions.toString()})(${JSON.stringify(process.platform)}, (${captureViewportStage.toString()}), ${Boolean(screenshotDirectory)}), () => globalThis.__cfwUiOperation)`
+                        }
+                    ]);
+                } catch (_contextFailure) {
+                    const signals = await window.webContents
+                        .executeJavaScriptInIsolatedWorld(999, [
+                            {
+                                code: "globalThis.__cfwUiFailureSignals?.snapshot() || {installed: false}"
+                            }
+                        ])
+                        .catch(() => ({ installed: false, contextUnavailable: true }));
+                    const diagnostic = {
+                        signals,
+                        mainNavigations: rendererLifecycle.mainNavigations - navigationsBeforeProbe,
+                        sameDocument: !window.webContents.isDestroyed() && window.webContents.getURL() === probeUrl,
+                        loadFailures: rendererLifecycle.loadFailures,
+                        rendererGone: rendererLifecycle.gone,
+                        unresponsive: rendererLifecycle.unresponsive
+                    };
+                    throw Error(`UI_PROBE_CONTEXT_FAILURE ${JSON.stringify(diagnostic)}`);
+                }
+                if (!probe.ok) {
+                    phase = `page UI regressions (${probe.failure.stage})`;
+                    const fade = probe.failure.fade ? `; fade=${JSON.stringify(probe.failure.fade)}` : "";
+                    throw Error(
+                        `UI probe failed: ${probe.failure.kind}; ${probe.failure.code}; ${probe.failure.location || "no anonymous location"}${fade}`
+                    );
+                }
+                uiRegressions = probe.value;
+            } finally {
+                clearInterval(screenshotTimer);
+                await Promise.all(screenshots.values());
+            }
             uiRegressions.trayProxyProgress = require("./tray-progress").verifyTrayProgress(require("electron"));
-            uiRegressions.trayNodeMetadata = await require("./tray-node-metadata").verifyTrayNodeMetadata(require("electron"));
+            uiRegressions.trayNodeMetadata = await require("./tray-node-metadata").verifyTrayNodeMetadata(
+                require("electron")
+            );
             uiRegressions.mihomoVersionNavigation = dashboardOpened;
             uiRegressions.languageHotload = languageHotload;
             uiRegressions.profileStartupTime = profileStartupTime;
             uiRegressions.editorDigits = editorDigits;
-            const indicatorWindow = BrowserWindow.getAllWindows().find(candidate => candidate.webContents.getURL().endsWith("/cfw-sub.html"));
+            const indicatorWindow = BrowserWindow.getAllWindows().find(
+                (candidate) =>
+                    fixtureWindowRole(candidate, runtimeResources, fixturePolicy.getWindowPreload) === "indicator"
+            );
             let indicatorUpdates = false;
             if (indicatorWindow) {
-                const initialFrame = await indicatorWindow.webContents.executeJavaScript(`document.querySelector("#img").src`);
+                const initialFrame = await indicatorWindow.webContents.executeJavaScript(
+                    `document.querySelector("#img").src`
+                );
                 const frameDeadline = Date.now() + 1500;
                 while (Date.now() < frameDeadline && !indicatorUpdates) {
-                    await new Promise(resolve => setTimeout(resolve, 100));
-                    indicatorUpdates = initialFrame !== await indicatorWindow.webContents.executeJavaScript(`document.querySelector("#img").src`);
+                    await new Promise((resolve) => setTimeout(resolve, 100));
+                    indicatorUpdates =
+                        initialFrame !==
+                        (await indicatorWindow.webContents.executeJavaScript(`document.querySelector("#img").src`));
                 }
             }
-            uiRegressions.enhancedTray = enhancedTrayFrames > 0 && enhancedTrayRendered && indicatorUpdates;
+            if (process.platform === "linux") {
+                // The shared renderer still emits frames; Linux deliberately does
+                // not render them or create the Windows indicator window.
+                uiRegressions.linuxEnhancedTrayUnavailable = !enhancedTrayRendered && !indicatorWindow;
+            } else {
+                uiRegressions.enhancedTray = enhancedTrayFrames > 0 && enhancedTrayRendered && indicatorUpdates;
+            }
             phase = "recursive page interaction audit";
             dialog.showMessageBox = async () => ({ response: 0 });
-            const { verifyInteractionAudit } = require("./interaction-audit");
-            const interactionAudit = await window.webContents.executeJavaScriptInIsolatedWorld(999, [{ code: `(${verifyInteractionAudit.toString()})()` }]);
+            const { verifyInteractionAudit, waitForAuditCondition } = require("./interaction-audit");
+            const { verifyProxyNodeSelection } = require("./proxy-selection-proof");
+            const interactionAudit = await window.webContents.executeJavaScriptInIsolatedWorld(999, [
+                {
+                    code: `(${verifyInteractionAudit.toString()})(${JSON.stringify(process.platform)}, ${verifyProxyNodeSelection.toString()}, ${waitForAuditCondition.toString()})`
+                }
+            ]);
             finish({
-                ok: result.processType === "undefined"
-                    && result.requireType === "undefined"
-                    && result.staticType === "undefined"
-                    && result.monacoType === "undefined"
-                    && result.hostType === "undefined"
-                    && isolation.rendererSandboxed && isolation.nodeModulesBlocked
-                    && monacoEditingVerified
-                    && result.appChildren > 0
-                    && settingsClick
-                    && settings.visible
-                    && defaultMihomo
-                    && proxiesClick
-                    && scriptClick
-                    && proxies.scriptSelected
-                    && profilesClick
-                    && downloadClick
-                    && profiles.profileItems > 0
-                    && profileRequestSeen
-                    && updateAllClick
-                    && profileRequestCount > 1
-                    && profileUpdatePersisted
-                    && allPagesRendered
-                    && scriptWorkerIsolated && isolatedEvalBlocked
-                    && Object.values(uiRegressions).every(Boolean) && securityConfirmations === 2,
+                ok:
+                    result.processType === "undefined" &&
+                    result.requireType === "undefined" &&
+                    result.staticType === "undefined" &&
+                    result.monacoType === "undefined" &&
+                    result.hostType === "undefined" &&
+                    isolation.rendererSandboxed &&
+                    isolation.nodeModulesBlocked &&
+                    monacoEditingVerified &&
+                    result.appChildren > 0 &&
+                    settingsClick &&
+                    settings.visible &&
+                    defaultMihomo &&
+                    proxiesClick &&
+                    scriptClick &&
+                    proxies.scriptSelected &&
+                    profilesClick &&
+                    downloadClick &&
+                    profiles.profileItems > 0 &&
+                    profileRequestSeen &&
+                    updateAllClick &&
+                    profileRequestCount > 1 &&
+                    profileUpdatePersisted &&
+                    allPagesRendered &&
+                    scriptWorkerIsolated &&
+                    isolatedEvalBlocked &&
+                    Object.values(uiRegressions).every(Boolean) &&
+                    securityConfirmations === 2,
                 uiRegressions,
                 connectionsPerformance,
                 interactionAudit,
-                error: Object.values(uiRegressions).every(Boolean) ? undefined : `UI regressions failed: ${Object.entries(uiRegressions).filter(([_name, passed]) => !passed).map(([name]) => name).join(", ")}`,
+                error: Object.values(uiRegressions).every(Boolean)
+                    ? undefined
+                    : `UI regressions failed: ${Object.entries(uiRegressions)
+                          .filter(([_name, passed]) => !passed)
+                          .map(([name]) => name)
+                          .join(", ")}`,
                 result,
                 scriptWorkerIsolated,
                 isolatedEvalBlocked,
                 isolation,
                 monacoEditingVerified,
                 navigation: {
-                    settingsClick, settings, defaultMihomo, proxiesClick, scriptClick, proxies,
-                    profilesClick, downloadClick, profiles, profileRequestSeen,
-                    updateAllClick, profileRequestCount, profileUpdatePersisted, pageResults, allPagesRendered
+                    settingsClick,
+                    settings,
+                    defaultMihomo,
+                    proxiesClick,
+                    scriptClick,
+                    proxies,
+                    profilesClick,
+                    downloadClick,
+                    profiles,
+                    profileRequestSeen,
+                    updateAllClick,
+                    profileRequestCount,
+                    profileUpdatePersisted,
+                    pageResults,
+                    allPagesRendered
                 },
                 controllerRequests,
                 consoleMessages
             });
         } catch (error) {
-            finish({ ok: false, error: error.message, consoleMessages });
+            const stage =
+                !window.webContents.isDestroyed() &&
+                (await window.webContents
+                    .executeJavaScriptInIsolatedWorld(999, [{ code: "globalThis.__cfwAuditStage || ''" }])
+                    .catch(() => ""));
+            finish({
+                ok: false,
+                error: `${phase}${stage ? ` (${stage})` : ""}: ${error.stack || error.message}`,
+                consoleMessages
+            });
         }
     });
 });
 
 function finish(result) {
+    if (acceptance.enabled) result.acceptance = acceptance.report;
+    result.runtimeResources = runtimeResources?.report;
+    result.protocolRegistrationIntercepted = applicationEffects.protocolRegistrations.includes("clash");
+    if (result.ok && !result.protocolRegistrationIntercepted) {
+        result.ok = false;
+        result.error = "ordinary startup did not hit the protocol mock";
+    }
     if (finished) return;
     finished = true;
     clearTimeout(timeout);
-    controllerServer.close();
+    controller.close();
     if (process.env.CFW_SECURITY_SMOKE_RESULT) {
         fs.writeFileSync(process.env.CFW_SECURITY_SMOKE_RESULT, JSON.stringify(result));
     }
@@ -489,6 +830,8 @@ function finish(result) {
     setTimeout(() => process.exit(exitCode), 1000).unref();
 }
 
+process.on("unhandledRejection", (error) => finish({ ok: false, error: error?.message || String(error) }));
+
 process.on("exit", () => {
     process.chdir(root);
     const resolved = path.resolve(temporaryRoot);
@@ -496,37 +839,74 @@ process.on("exit", () => {
     if (resolved.startsWith(expectedPrefix)) fs.rmSync(resolved, { recursive: true, force: true });
 });
 
-controllerServer.on("error", error => finish({ ok: false, error: error.message, consoleMessages }));
+controllerServer.on("error", (error) => finish({ ok: false, error: error.message, consoleMessages }));
 controllerServer.listen(0, "127.0.0.1", async () => {
     const { port } = controllerServer.address();
     profileUrl = `http://127.0.0.1:${port}/profile.yaml`;
     const clashDirectory = path.join(app.getPath("home"), ".config", "clash");
     fs.mkdirSync(clashDirectory, { recursive: true });
+    if (process.env.CFW_ACCEPTANCE_DAMAGED_INDEX === "1") {
+        const folder = path.join(clashDirectory, "profiles");
+        fs.mkdirSync(folder);
+        fs.writeFileSync(path.join(folder, "list.yml"), Buffer.alloc(2752));
+        for (const name of ["recovered-local.yml", "another-local.yml"])
+            fs.writeFileSync(path.join(folder, name), "proxies: []\nproxy-groups: []\nrules: ['MATCH,DIRECT']\n");
+    }
+    if (applicationRoot.endsWith(".asar")) {
+        // A real core would follow randomized ports. This fixture's loopback
+        // controller is fixed; preserve the explicit saved port preference.
+        fs.writeFileSync(
+            path.join(clashDirectory, "cfw-settings.yaml"),
+            "randomControllerPort: false\nrandomMixedPort: false\n"
+        );
+    }
     const fixtureWorkingDirectory = path.join(temporaryRoot, "working-directory");
     const fixtureFiles = path.join(fixtureWorkingDirectory, "static", "files");
-    const packagedFiles = path.join(root, "app", "clash_core", "win_x64", "static", "files");
-    fs.mkdirSync(path.join(fixtureFiles, "default"), { recursive: true });
-    fs.mkdirSync(path.join(fixtureFiles, "win", "x64"), { recursive: true });
-    fs.copyFileSync(path.join(packagedFiles, "default", "Country.mmdb"), path.join(fixtureFiles, "default", "Country.mmdb"));
-    fs.copyFileSync(path.join(packagedFiles, "win", "x64", "wintun.dll"), path.join(fixtureFiles, "win", "x64", "wintun.dll"));
-    for (const core of ["clash-win64.exe", "mihomo-windows-amd64.exe"]) {
-        fs.copyFileSync(path.join(packagedFiles, "win", "x64", core), path.join(fixtureFiles, "win", "x64", core));
+    runtimeResources = await require("./runtime-resources").inspectRuntimeResources(applicationRoot);
+    const packagedFiles =
+        runtimeResources.nativeFiles ||
+        path.join(root, "app", "build/native", fixtureHost.sourceTarget, "static", "files");
+    const { CORE_TYPES, resolveCoreBinaryPath } = require(
+        path.join(applicationRoot, "src/shared/core/clash-core/core-selection")
+    );
+    for (const relative of nativeFixtureFiles({ resolveCoreBinaryPath, coreTypes: Object.values(CORE_TYPES) })) {
+        const destination = path.join(fixtureFiles, relative);
+        fs.mkdirSync(path.dirname(destination), { recursive: true });
+        fs.copyFileSync(path.join(packagedFiles, relative), destination);
     }
-    fs.writeFileSync(path.join(fixtureWorkingDirectory, "package.json"), JSON.stringify({
-        name: "cfw-electron-security-smoke",
-        version: "1.0.0"
-    }));
+    fs.writeFileSync(
+        path.join(fixtureWorkingDirectory, "package.json"),
+        JSON.stringify({
+            name: "cfw-electron-security-smoke",
+            version: "1.0.0"
+        })
+    );
     process.chdir(fixtureWorkingDirectory);
-    fs.writeFileSync(path.join(clashDirectory, "config.yml"), [
-        `mixed-port: ${await require(path.join(root, "app/main/node_modules/get-port"))({ host: "127.0.0.1" })}`,
-        `external-controller: 127.0.0.1:${port}`,
-        "secret: ''",
-        "mode: rule",
-        "proxies: []",
-        "proxy-groups: []",
-        "rules:",
-        "  - MATCH,DIRECT",
-        ""
-    ].join("\n"));
-    require(path.join(applicationRoot, "dist/electron/main.js"));
+    fs.writeFileSync(
+        path.join(clashDirectory, "config.yml"),
+        [
+            `mixed-port: ${await require(path.join(root, "app/main/node_modules/get-port"))({ host: "127.0.0.1" })}`,
+            `external-controller: 127.0.0.1:${port}`,
+            "secret: ''",
+            "mode: rule",
+            "proxies: []",
+            "proxy-groups: []",
+            "rules:",
+            "  - MATCH,DIRECT",
+            ""
+        ].join("\n")
+    );
+    assert.equal(
+        app.setAsDefaultProtocolClient,
+        applicationEffects.registerProtocol,
+        "protocol mock must be installed before ordinary startup"
+    );
+    assert.equal(app.relaunch, applicationEffects.relaunch, "relaunch mock must be installed before ordinary startup");
+    assert.equal(
+        require("node:module").createRequire(runtimeResources.mainEntry)("electron"),
+        fixturePolicy.adapter,
+        "ordinary entry must load the isolated native adapter"
+    );
+    phase = "native application startup";
+    require(runtimeResources.mainEntry);
 });

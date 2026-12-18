@@ -1,0 +1,19 @@
+<Hint :hint="status.label" position="right"
+    ><span
+        class="cfw-tap-status"
+        :style="{ color: installed === true ? '#13AF42' : '#8b9299' }"
+        role="img"
+        :aria-label="status.label"
+        :data-tap-mode="mode"
+        ><span v-if="installed === null" class="icon" aria-hidden="true">help_outline</span
+        ><span
+            v-else-if="status.enabled"
+            class="icon"
+            :class="{ 'cfw-tap-router-locked': status.locked }"
+            aria-hidden="true"
+            >router</span
+        ><svg v-else viewBox="0 -960 960 960" width="22" height="22" aria-hidden="true">
+            <path fill="currentColor" :d="routerOffPath" /></svg
+        ><span v-if="status.locked" class="icon cfw-tap-lock" aria-hidden="true">lock</span></span
+    ></Hint
+>

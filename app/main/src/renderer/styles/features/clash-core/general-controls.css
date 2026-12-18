@@ -1,0 +1,165 @@
+/* clash-core/general-page: General page header, version tag, system proxy checkmark, and control icons */
+
+.header[data-v-357ec510] {
+  margin-top: 10px;
+  display: flex;
+  height: 100px;
+  width: calc(100vw - 170px);
+  justify-content: center;
+  align-items: center;
+}
+
+.title[data-v-357ec510] {}
+
+.title-name[data-v-357ec510] {
+  display: inline-block;
+  cursor: pointer;
+}
+
+.new-version-tag[data-v-357ec510] {
+  display: inline-block;
+  color: #fff;
+  padding: 2px 4px;
+  background-color: rgba(170, 38, 38, 0.8);
+  border-radius: 3px;
+  font-size: 0.65em;
+  position: relative;
+  top: -8px;
+  left: 2px;
+}
+
+.item-left[data-v-357ec510] {
+  display: flex;
+  font-weight: 500;
+  font-size: 1em;
+  align-items: center;
+}
+
+.item-right[data-v-357ec510] {
+  font-size: 15px;
+  font-weight: normal;
+  display: flex;
+  align-items: center;
+}
+
+.control-icon[data-v-357ec510] {
+  width: 20px;
+  height: 20px;
+  margin-right: 20px;
+  margin-top: 2px;
+  cursor: pointer;
+}
+
+.systemCheckbox[data-v-357ec510] {
+  width: 20px;
+  height: 20px;
+}
+
+.systemCheckbox[data-v-357ec510]:checked {
+  background-color: #233376;
+  border: none;
+}
+
+.hiddenInput[data-v-357ec510] {
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.version[data-v-357ec510] {
+  font-size: 0.5em;
+  margin-left: 10px;
+  font-weight: normal;
+  cursor: pointer;
+  margin-top: 15px;
+}
+
+.checkmark-container[data-v-357ec510] {
+  display: block;
+  position: relative;
+  padding-left: 22px;
+  margin-bottom: 22px;
+  cursor: pointer;
+  font-size: 22px;
+}
+
+.checkmark-container input[data-v-357ec510] {
+  position: absolute;
+  opacity: 0;
+  cursor: pointer;
+  height: 0;
+  width: 0;
+}
+
+.system-checkmark[data-v-357ec510] {
+  cursor: pointer;
+  position: absolute;
+  top: 0;
+  border-radius: 20px;
+  left: 0;
+  height: 25px;
+  width: 25px;
+  background-color: #fff;
+  box-shadow: 0px 0px 5px 1px rgba(50, 50, 50, 0.5);
+}
+
+.checkmark-container:hover input ~ .system-checkmark[data-v-357ec510] {
+  background-color: #fff;
+}
+
+.checkmark-container input:checked ~ .system-checkmark[data-v-357ec510] {
+  background-color: #464646;
+}
+
+.system-checkmark-unknown[data-v-357ec510] {
+  background-color: #beb9b9;
+}
+
+.system-checkmark[data-v-357ec510]:after {
+  content: '';
+  position: absolute;
+  display: none;
+}
+
+.checkmark-container input:checked ~ .system-checkmark[data-v-357ec510]:after {
+  display: block;
+}
+
+.checkmark-container .system-checkmark[data-v-357ec510]:after {
+  left: 8px;
+  top: 5px;
+  width: 6px;
+  height: 9px;
+  border: solid white;
+  border-width: 0 3px 3px 0;
+  transform: rotate(45deg);
+}
+
+.interface-address[data-v-357ec510] {
+  font-size: 1em;
+}
+
+.interface-name[data-v-357ec510] {
+  font-size: 0.8em;
+  margin-left: 15px;
+}
+
+.edit-btn[data-v-357ec510] {
+  width: 25px;
+  height: 25px;
+  border-radius: 4px;
+  cursor: pointer;
+  background-color: #464646;
+  box-shadow: 0px 0px 5px 1px rgba(50, 50, 50, 0.3);
+}
+
+.edit-btn > img[data-v-357ec510] {
+  width: 17px;
+  height: 17px;
+  margin: 5px;
+  cursor: pointer;
+}
+
+.empty-div[data-v-357ec510] {
+  height: 50px;
+}

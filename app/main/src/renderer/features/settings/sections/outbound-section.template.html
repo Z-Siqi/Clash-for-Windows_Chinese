@@ -1,0 +1,19 @@
+<div class="item">
+    <div class="flex items-center">
+        <div>{{ labels.interfaceName() }}</div>
+        <Info>{{ labels.interfaceNameDescribe() }} </Info>
+    </div>
+
+    <div class="item">
+        <template v-if="viewModel.detectedInterfaceName"
+            ><MoreHint
+                class="interface-hint"
+                :text="`${labels.detected()}: ${viewModel.detectedInterfaceName}`"
+                :clickable="false"
+        /></template>
+
+        <MoreHint
+            v-bind="actionControl(viewModel.settings.interfaceName || labels.select(), viewModel.handleSelectInterface, true)"
+        />
+    </div>
+</div>

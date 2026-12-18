@@ -1,0 +1,56 @@
+/* renderer-theme/minecraft: Minecraft theme (.theme-mc) custom properties */
+
+.theme-mc {
+  animation: fade 0.2s ease-in-out;
+  --bgc: #303030;
+  --fgc: #ffffff;
+  --bc: #7e7b7bd4;
+  --mbgc: #1e1e1e;
+  --shadow: rgba(214, 214, 214, 0.1);
+  --general-item-bgc: #91a383cc;
+  --general-title-c: #e5ffe3;
+  --general-clickable-border-c: #7e7b7bd4;
+  --general-interface-card-bgc: #8f9592;
+  --general-interface-card-fgc: #fff;
+  --general-interface-card-quote-bgc: #52a535;
+  --general-settings-icon-c: #525b5ae8;
+  --proxy-fake-item-bgc: #696969;
+  --proxy-item-now-fgc: rgb(226, 226, 226);
+  --proxy-item-now-bgc: rgb(184, 112, 4);
+  --proxy-item-type-bgc: rgb(184, 112, 4);
+  --proxy-item-type-fgc: rgb(226, 226, 226);
+  --proxy-item-border-c: #bebdbd;
+  --proxy-item-selected-border-c: #1bb406c9;
+  --proxy-item-bgc: #0e0e0e;
+  --proxy-item-hint-c: #d6d6d6c7;
+  --proxy-item-subs-fgc: rgb(209, 209, 209);
+  --proxy-item-subs-bgc: rgba(151, 151, 151, 0.295);
+  --proxy-item-subs-used-bgc: #81b3f7;
+  --proxy-item-latency-online-c: rgb(22, 167, 22);
+  --proxy-item-latency-offline-c: rgb(223, 9, 9);
+  --mode-switcher-selected-bgc: #228208d6;
+  --mode-switcher-selected-fgc: #fff;
+  --mode-switcher-normal-bgc: #696969;
+  --mode-switcher-normal-fgc: #d6d6d6c7;
+  --log-item-border-c: #7e7b7bd4;
+  --log-item-rule-c: rgb(63, 63, 63);
+  --log-item-payload-c: rgb(13, 80, 143);
+  --log-list-border-c: #7e7b7bd4;
+  --profile-card-bgc: #10105a;
+  --profile-card-hint-c: #3aa1cc;
+  --profile-list-item-bgc: #a77018;
+  --profile-list-item-cur-bgc: #da141e99;
+  --feedback-link-c: #e5ffe3;
+  --status-bgc: #517843;
+  --status-close-hover: rgba(250, 250, 250, 0.2);
+  --switch-bgc: #d6d6d6c7;
+  --switch-bgc-second: #d6d6d6c7;
+  --menu-fgc: #b7d4b5;
+  --scroll-bar-bgc: #515151;
+  --input-bgc: #d6d6d6c7;
+  --input-phc: #dfffc8d4;
+  --error-text: rgb(255, 0, 0);
+  --mask-c: rgba(50, 50, 50, 0.6);
+  --setting-input-bgc: #ddf6ff69;
+  --setting-item-hover-bgc: #218306ab;
+}

@@ -1,0 +1,56 @@
+/* renderer-theme/cyberpunk-2077: Cyberpunk 2077 theme (.theme-2077) custom properties */
+
+.theme-2077 {
+  animation: fade 0.2s ease-in-out;
+  --bgc: #136377;
+  --fgc: #fcec0c;
+  --bc: #0691b485;
+  --mbgc: #084a5a;
+  --shadow: rgba(214, 214, 214, 0.1);
+  --general-item-bgc: #084a5a;
+  --general-title-c: #f8ed53;
+  --general-clickable-border-c: #dde9373f;
+  --general-interface-card-bgc: #0e5668;
+  --general-interface-card-fgc: #fff;
+  --general-interface-card-quote-bgc: #09303a;
+  --general-settings-icon-c: #c0e732ef;
+  --proxy-fake-item-bgc: #043441;
+  --proxy-item-now-fgc: rgb(207, 245, 146);
+  --proxy-item-now-bgc: #064453;
+  --proxy-item-type-bgc: #064453;
+  --proxy-item-type-fgc: rgb(207, 245, 146);
+  --proxy-item-border-c: rgba(6, 49, 70, 0.411);
+  --proxy-item-selected-border-c: #f8ed53;
+  --proxy-item-bgc: #09738dea;
+  --proxy-item-hint-c: #bbb33f;
+  --proxy-item-subs-fgc: #fff;
+  --proxy-item-subs-bgc: rgb(78, 138, 111);
+  --proxy-item-subs-used-bgc: #b4555d;
+  --proxy-item-latency-online-c: rgb(68, 196, 68);
+  --proxy-item-latency-offline-c: rgb(255, 101, 101);
+  --mode-switcher-selected-bgc: #dfd43f;
+  --mode-switcher-selected-fgc: #000;
+  --mode-switcher-normal-bgc: #58482c;
+  --mode-switcher-normal-fgc: #c5c5c5;
+  --log-item-border-c: rgb(73, 66, 66);
+  --log-item-rule-c: rgba(224, 224, 224, 0.712);
+  --log-item-payload-c: rgb(95, 190, 202);
+  --log-list-border-c: rgb(98, 98, 98);
+  --profile-card-bgc: #58482c;
+  --profile-card-hint-c: #3aa1cc;
+  --profile-list-item-bgc: #043441;
+  --profile-list-item-cur-bgc: #b4aa39;
+  --feedback-link-c: #a5dbe9;
+  --status-bgc: #fcec0c;
+  --status-close-hover: rgba(250, 250, 250, 0.2);
+  --switch-bgc: #837a00;
+  --switch-bgc-second: #968c03;
+  --menu-fgc: #c79707;
+  --scroll-bar-bgc: #eede00cb;
+  --input-bgc: rgba(2, 45, 53, 0.822);
+  --input-phc: rgb(163, 163, 163);
+  --error-text: rgb(255, 95, 95);
+  --mask-c: rgba(50, 50, 50, 0.6);
+  --setting-input-bgc: rgba(2, 45, 53, 0.822);
+  --setting-item-hover-bgc: rgba(255, 255, 255, 0.2);
+}

@@ -1,0 +1,80 @@
+/* providers/provider-button: ProviderButton pill control and wave loading animation */
+
+.main-button-view[data-v-f3b3ccf8] {
+  height: 26px;
+  width: 90px;
+  text-align: center;
+  line-height: 26px;
+  background-color: #6777ef;
+  border-radius: 1500px;
+  color: #fff;
+  font-size: .78em;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.main-button-view *[data-v-f3b3ccf8] {
+  cursor: pointer;
+}
+
+.main-button-view .line[data-v-f3b3ccf8] {
+  display: flex;
+  height: 100%;
+  width: 100%;
+  justify-content: center;
+  align-items: center;
+}
+
+.main-button-view .line .box[data-v-f3b3ccf8] {
+  border-radius: 20px;
+  transform: scale(0.5, 0.5);
+  background-color: #b3b3b3;
+}
+
+.main-button-view .line .large[data-v-f3b3ccf8] {
+  height: 8px;
+  width: 8px;
+  margin-left: 2px;
+  margin-right: 2px;
+}
+
+.main-button-view .line .small[data-v-f3b3ccf8] {
+  height: 5px;
+  width: 5px;
+  margin-left: 1px;
+  margin-right: 1px;
+}
+
+.animation-delay1[data-v-f3b3ccf8] {
+  animation: wave-f3b3ccf8 1s linear 0s infinite;
+}
+
+.animation-delay2[data-v-f3b3ccf8] {
+  animation: wave-f3b3ccf8 1s linear .2s infinite;
+}
+
+.animation-delay3[data-v-f3b3ccf8] {
+  animation: wave-f3b3ccf8 1s linear .4s infinite;
+}
+
+.animation-delay4[data-v-f3b3ccf8] {
+  animation: wave-f3b3ccf8 1s linear .6s infinite;
+}
+
+.animation-delay5[data-v-f3b3ccf8] {
+  animation: wave-f3b3ccf8 1s linear .8s infinite;
+}
+
+@keyframes wave-f3b3ccf8 {
+  from {
+    background-color: #f8f8f8;
+    transform: scale(1.1, 1.1);
+  }
+
+  to {
+    background-color: #adadad;
+    transform: scale(0.5, 0.5);
+  }
+}

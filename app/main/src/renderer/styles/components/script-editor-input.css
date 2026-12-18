@@ -1,0 +1,26 @@
+/* renderer-ui/script-editor: Script editor metadata input border, background, and placeholder styling */
+
+input[data-v-05227e49] {
+  border-radius: 0.25rem;
+  border-width: 1px;
+  border-style: solid;
+  --tw-border-opacity: 1;
+  border-color: rgb(85 79 79 / var(--tw-border-opacity));
+  --tw-bg-opacity: 1;
+  background-color: rgb(44 42 56 / var(--tw-bg-opacity));
+}
+
+input[data-v-05227e49]::-moz-placeholder {
+  --tw-text-opacity: 1;
+  color: rgb(163 163 163 / var(--tw-text-opacity));
+}
+
+input[data-v-05227e49]:-ms-input-placeholder {
+  --tw-text-opacity: 1;
+  color: rgb(163 163 163 / var(--tw-text-opacity));
+}
+
+input[data-v-05227e49]::placeholder {
+  --tw-text-opacity: 1;
+  color: rgb(163 163 163 / var(--tw-text-opacity));
+}

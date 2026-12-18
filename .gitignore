@@ -4,8 +4,7 @@
 /CFW/BuildRelease/Build/
 /app/.electron-*
 /node_modules
+/app/main/node_modules/
 .DS_Store
-# Mihomo is restored from the pinned manifest by tests and packaging.
-/app/clash_core/*/static/files/win/*/mihomo-*.exe
-/app/clash_core/*/static/files/linux/*/mihomo-*
-/app/clash_core/*/static/files/darwin/*/mihomo-*
+# Obsolete output trees can remain in pre-migration checkouts. Builds never read them.
+/app/clash_core/

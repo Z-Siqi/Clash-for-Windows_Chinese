@@ -1,0 +1,60 @@
+<div id="main-log-view">
+    <div class="header">
+        <div class="title">{{ labels.topMatchRule() }}({{ memoryData.length }}).</div>
+        <div class="header-btns">
+            <div class="btn btn-add md-button" @click="showAlterModel = true">{{ labels.add() }}</div>
+            <div
+                class="btn btn-save md-button"
+                :aria-disabled="String(loading || loadFailed || saving)"
+                @click="applyRules"
+            >
+                {{ saveBtnText == null ? labels.save() : saveBtnText }}
+            </div>
+            <div class="btn btn-back md-button" @click="$emit('cancel')">{{ labels.cancel() }}</div>
+        </div>
+    </div>
+    <div class="filter-view">
+        <input
+            v-model="filterKeywords"
+            type="text"
+            :placeholder="labels.fiterByKeywords()"
+            @update:model-value="queueFilter"
+        />
+    </div>
+    <div class="log-list">
+        <div
+            v-for="(rule, index) in listData"
+            :key="index"
+            class="log-item"
+            :title="rule.payload"
+            @click="handleRuleClick(rule)"
+        >
+            <div class="left">
+                <div class="url" :class="{ 'rule-set': providerOfPayload(rule.payload) }">{{ rule.payload }}</div>
+                <div class="rule">
+                    {{ rule.type }}
+                    <template v-if="providerOfPayload(rule.payload)">
+                        <div>Rules: {{ providerOfPayload(rule.payload).ruleCount }}</div>
+                        <div>Last Updated: {{ fromNow(providerOfPayload(rule.payload).updatedAt) }}</div>
+                        <div>
+                            {{ providerOfPayload(rule.payload).vehicleType }} {{
+                            providerOfPayload(rule.payload).behavior }}
+                        </div>
+                    </template>
+                </div>
+            </div>
+            <div class="right-main">
+                <div class="right" :style="randomBGC(rule.proxy)">{{ rule.proxy }}</div>
+                <span class="icon ctl-icon" @click.stop="moveItem(true, rule, index)">north</span
+                ><span class="icon ctl-icon" @click.stop="moveItem(false, rule, index)">south</span
+                ><span class="icon ctl-icon" @click.stop="removeItem(rule, index)">delete</span>
+            </div>
+        </div>
+    </div>
+    <rule-alter-view
+        v-if="showAlterModel"
+        :profile-name="profileName"
+        @close="showAlterModel = false"
+        @done="inputDone"
+    />
+</div>

@@ -6,10 +6,15 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 
 const repositoryRoot = path.resolve(__dirname, "../..");
-const preparation = spawnSync(process.execPath, [path.join(__dirname, "mihomo.js"),
-    "prepare", "--target", "mac-x64", "--target", "mac-arm64"], {
-    cwd: repositoryRoot, stdio: "inherit", windowsHide: true
-});
+const preparation = spawnSync(
+    process.execPath,
+    [path.join(__dirname, "mihomo.js"), "prepare", "--target", "mac-x64", "--target", "mac-arm64"],
+    {
+        cwd: repositoryRoot,
+        stdio: "inherit",
+        windowsHide: true
+    }
+);
 if (preparation.status !== 0) throw new Error("Failed to prepare locked Mihomo dependencies");
 // The helper is portable POSIX Go code; keep one audited implementation for
 // Linux and macOS even though its historical source directory names Linux.
@@ -18,12 +23,12 @@ const goCache = path.join(repositoryRoot, "app/build/toolchains/go-cache");
 const targets = [
     {
         goArch: "amd64",
-        directory: path.join(repositoryRoot, "app/clash_core/darwin-x64/static/files/darwin/x64"),
+        directory: path.join(repositoryRoot, "app/build/native/darwin-x64/static/files/darwin/x64"),
         cores: ["clash-darwin", "mihomo-darwin-amd64"]
     },
     {
         goArch: "arm64",
-        directory: path.join(repositoryRoot, "app/clash_core/darwin-arm64/static/files/darwin/arm64"),
+        directory: path.join(repositoryRoot, "app/build/native/darwin-arm64/static/files/darwin/arm64"),
         cores: ["clash-darwin", "mihomo-darwin-arm64"]
     }
 ];
@@ -37,24 +42,26 @@ for (const target of targets) {
     const helper = path.join(serviceDirectory, "clash-core-service");
     fs.mkdirSync(serviceDirectory, { recursive: true });
     fs.mkdirSync(goCache, { recursive: true });
-    const result = spawnSync("go", [
-        "build", "-trimpath", "-buildvcs=false", "-ldflags=-s -w -buildid=", "-o", helper, "."
-    ], {
-        cwd: sourceRoot,
-        env: {
-            ...process.env,
-            GOOS: "darwin",
-            GOARCH: target.goArch,
-            CGO_ENABLED: "0",
-            GOCACHE: goCache
-        },
-        stdio: "inherit",
-        windowsHide: true
-    });
+    const result = spawnSync(
+        "go",
+        ["build", "-trimpath", "-buildvcs=false", "-ldflags=-s -w -buildid=", "-o", helper, "."],
+        {
+            cwd: sourceRoot,
+            env: {
+                ...process.env,
+                GOOS: "darwin",
+                GOARCH: target.goArch,
+                CGO_ENABLED: "0",
+                GOCACHE: goCache
+            },
+            stdio: "inherit",
+            windowsHide: true
+        }
+    );
     if (result.status !== 0) throw new Error(`macOS service helper build failed for ${target.goArch}`);
     fs.chmodSync(helper, 0o755);
     const manifest = {
-        cores: target.cores.map(name => ({ name, sha256: sha256(path.join(target.directory, name)) })),
+        cores: target.cores.map((name) => ({ name, sha256: sha256(path.join(target.directory, name)) })),
         helpers: [{ name: "sysproxy", sha256: sha256(path.join(target.directory, "sysproxy")) }]
     };
     fs.writeFileSync(path.join(serviceDirectory, "core-hashes.json"), `${JSON.stringify(manifest, null, 2)}\n`);

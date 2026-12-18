@@ -2,25 +2,62 @@
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { createTrayState } = require("../../main/dist/electron/features/tray/tray-state");
-const { createTrayProxyProgress, proxyMenuEntries } = require("../../main/dist/electron/features/tray/proxy-operation-progress");
+const { createTrayState } = require("../../main/src/main/features/tray/tray-state");
+const {
+    createTrayProxyProgress,
+    proxyMenuEntries
+} = require("../../main/src/main/features/tray/proxy-operation-progress");
 
 function fixture(sendError = false) {
     const state = { ...createTrayState(), isReady: true, tunModeChecked: true };
-    const calls = [], timers = new Map();
+    const calls = [],
+        timers = new Map();
     let progress;
-    const actions = { requestProxyOperation: (...args) => progress.request(...args), getProxyProgressIcon: () => progress?.getIcon() };
+    const actions = {
+        requestProxyOperation: (...args) => progress.request(...args),
+        getProxyProgressIcon: () => progress?.getIcon()
+    };
     const entries = [
-        ...proxyMenuEntries({ state, actions, operation: "tun", item: { id: "tun", label: "TUN", type: "checkbox", checked: true } }),
-        ...proxyMenuEntries({ state, actions, operation: "mixin", item: { id: "mixin", label: "Mixin", type: "checkbox" } }),
-        ...proxyMenuEntries({ state, actions, operation: "mode", item: { id: "mode-global", label: "Global", type: "radio" } })
+        ...proxyMenuEntries({
+            state,
+            actions,
+            operation: "tun",
+            item: { id: "tun", label: "TUN", type: "checkbox", checked: true }
+        }),
+        ...proxyMenuEntries({
+            state,
+            actions,
+            operation: "mixin",
+            item: { id: "mixin", label: "Mixin", type: "checkbox" }
+        }),
+        ...proxyMenuEntries({
+            state,
+            actions,
+            operation: "mode",
+            item: { id: "mode-global", label: "Global", type: "radio" }
+        })
     ];
     const node = { id: "tray-proxy-fixture-node", enabled: true, checked: true };
-    const menu = { items: [...entries, { submenu: { items: [node] } }], getMenuItemById: id => entries.find(item => item.id === id) };
-    progress = createTrayProxyProgress({ state, getMenus: () => [menu], refreshMenu() {},
-        sendRenderer(...args) { calls.push(args); if (sendError) throw Error("renderer gone"); },
+    const menu = {
+        items: [...entries, { submenu: { items: [node] } }],
+        getMenuItemById: (id) => entries.find((item) => item.id === id)
+    };
+    progress = createTrayProxyProgress({
+        state,
+        getMenus: () => [menu],
+        refreshMenu() {},
+        sendRenderer(...args) {
+            calls.push(args);
+            if (sendError) throw Error("renderer gone");
+        },
         nativeImage: { createFromBitmap: (pixels, size) => ({ pixels: [...pixels], size }) },
-        repeat(fn) { timers.set(1, fn); return 1; }, cancel(id) { timers.delete(id); }
+        repeat(fn) {
+            timers.set(1, fn);
+            return 1;
+        },
+        cancel(id) {
+            timers.delete(id);
+        }
     });
     return { state, calls, timers, menu, progress, node };
 }
@@ -76,4 +113,20 @@ test("a failed tray IPC send releases its reservation and timer", () => {
     assert.equal(h.state.proxyBusy, false);
     assert.equal(h.timers.size, 0);
     assert.equal(h.menu.getMenuItemById("mixin").enabled, true);
+});
+
+test("disposing tray progress retires its timer and rejects late acknowledgements and clicks", () => {
+    const h = fixture();
+    assert.equal(h.progress.request("tun", false), true);
+    const callback = h.timers.get(1),
+        icon = h.progress.getIcon();
+    h.progress.dispose();
+    h.progress.dispose();
+    assert.equal(h.timers.size, 0);
+    callback();
+    assert.equal(h.progress.getIcon(), icon);
+    assert.equal(h.progress.request("mixin", true), false);
+    h.progress.update({ busy: false, operation: "", target: null, requestId: h.calls[0][2] });
+    assert.equal(h.calls.length, 1);
+    assert.equal(h.state.proxyBusy, true, "a retired owner must not publish a new operation state");
 });

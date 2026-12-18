@@ -1,0 +1,31 @@
+/* profiles/append-proxy-view: AppendProxyView full-pane modal container and themed input colors */
+
+.main[data-v-f638b328] {
+  position: fixed;
+  left: 170px;
+  top: 30px;
+  width: calc(100vw - 170px);
+  height: 100%;
+  background-color: var(--bgc);
+  padding: 10px 30px;
+  overflow-y: auto;
+}
+
+.main[data-v-f638b328]::-webkit-scrollbar {
+  width: 16px;
+}
+
+.main[data-v-f638b328]::-webkit-scrollbar-thumb {
+  background-color: var(--scroll-bar-bgc);
+  border-radius: 100px;
+  border: 3px solid var(--bgc);
+}
+
+.main[data-v-f638b328]::-webkit-scrollbar-corner {
+  background-color: var(--bgc);
+}
+
+.main input[data-v-f638b328] {
+  color: var(--fgc);
+  background-color: var(--bgc);
+}

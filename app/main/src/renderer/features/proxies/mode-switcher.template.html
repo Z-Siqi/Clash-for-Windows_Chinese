@@ -1,0 +1,18 @@
+<div id="main-mode-switcher" class="main">
+    <div class="btns" :class="{ compact: !scriptModeVisible }">
+        <Hint
+            v-for="button in modeButtons"
+            :key="button.mode"
+            class="gap-x-2 clickable"
+            :class="[btnTheme(button.mode), disabled ? 'cfw-operation-disabled' : '']"
+            style="flex-direction: row"
+            position="bottom"
+            :hint="button.hint"
+            :aria-disabled="String(!!disabled)"
+            @click="switchMode(button.mode)"
+        >
+            <span>{{ button.title }}</span>
+            <div class="icon rotate-90">{{ button.icon }}</div>
+        </Hint>
+    </div>
+</div>

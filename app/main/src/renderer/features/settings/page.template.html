@@ -1,0 +1,27 @@
+<div class="main-setting-view">
+    <div class="title" :class="{ blur: viewModel.isEditingExternal }">
+        <div>{{ labels.settings() }}</div>
+        <div class="btns">
+            <div class="btn" v-bind="resetControl">{{ labels.resetAllSettings() }}</div>
+            <div class="btn clickable btn-force-quit" @click="viewModel.handleQuit(true)">{{ labels.forceQuit() }}</div>
+            <div class="btn clickable btn-quit" @click="viewModel.handleQuit()">{{ labels.quit() }}</div>
+        </div>
+    </div>
+    <div
+        v-if="viewModel.settings"
+        ref="mixin-scroll-content"
+        class="content"
+        :class="{ blur: viewModel.isEditingExternal }"
+    >
+        <component v-for="(section, index) in sectionNodes" :key="index" :is="section" />
+    </div>
+    <Navigator :list="viewModel.sections" @select="viewModel.handleNavigateToGroup" />
+    <div v-if="viewModel.isEditingExternal" class="edit-hint">
+        <div>
+            {{ labels.externalEditorLaunching({ editor: ['', 'Visual Studio Code',
+            labels.custom()][viewModel.settings.editor] }) }}
+        </div>
+        <div>{{ labels.closeEditingFileSave() }}</div>
+        <div class="btn" @click="viewModel.cancelExternalEdit">{{ labels.cancel() }}</div>
+    </div>
+</div>

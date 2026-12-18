@@ -1,0 +1,15 @@
+<div class="item">
+    <div class="flex items-center">
+        <div>{{ labels.type() }}</div>
+        <Info><a :href="MIXIN_DOCS_URL">{{ labels.onlineDocs() }}</a></Info>
+    </div>
+    <SelectView v-bind="selectControl('mixinType', ['YAML', 'JavaScript'])" />
+</div>
+<div class="item">
+    <div>YAML</div>
+    <MoreHint v-bind="actionControl(labels.edit(), viewModel.handleEditMixinYAML, true)" />
+</div>
+<div class="item">
+    <div>JavaScript</div>
+    <MoreHint v-bind="actionControl(labels.edit(), viewModel.handleEditMixinJS, true)" />
+</div>

@@ -1,0 +1,13 @@
+<div class="item">
+    <div class="flex items-center">
+        <div>{{ labels.preload() }}</div>
+        <Info>{{ labels.preloadDescribe() }}</Info>
+    </div>
+    <SimpleInput
+        v-bind="inputControl('logPreloadLineCount', {
+                type: 'number',
+                placeholder: '30',
+                suffix: labels.lines()
+            })"
+    />
+</div>

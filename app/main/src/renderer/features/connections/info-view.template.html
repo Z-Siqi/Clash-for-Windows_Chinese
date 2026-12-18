@@ -1,0 +1,36 @@
+<EscCapture
+    class="main bg-[color:var(--mask-c)]"
+    :class="'theme-' + theme"
+    @mousedown="$emit('close')"
+    @esc="$emit('close')"
+>
+    <div class="card-main bg-[color:var(--bgc)] text-[color:var(--fgc)]" @mousedown.stop>
+        <div class="card-content">
+            <div class="content-title px-4 flex justify-between items-baseline gap-3">
+                <span>{{ labels.connectInfo() }}</span>
+                <div class="flex-grow" />
+                <div v-if="speedStr" class="text-xs">{{ speedStr }}</div>
+                <div>
+                    <span v-if="isConnectionClosed" class="text-sm text-[#D44545]">{{ labels.close() }}</span
+                    ><span v-else class="text-sm text-[#13AF42]">{{ labels.alive() }}</span>
+                </div>
+            </div>
+            <div class="w-full h-[1px] bg-gray-300" />
+            <div class="content-list">
+                <div v-for="(key, index) in Object.keys(data)" :key="index" class="content-item pl-4 pr-4 pt-2 pb-2">
+                    <div class="item-key">{{ key }}</div>
+                    <div v-if="data[key]" class="item-value flex flex-wrap gap-2 opacity-80 font-normal items-center">
+                        {{ data[key] }}
+                        <div
+                            class="bg-[color:#64646480] text-white rounded-lg px-2 py-[2px] text-xs h-fit"
+                            @click="handleCopyVal(data[key])"
+                        >
+                            {{ labels.copy() }}
+                        </div>
+                    </div>
+                    <div v-else>--</div>
+                </div>
+            </div>
+        </div>
+    </div>
+</EscCapture>

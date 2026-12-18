@@ -1,0 +1,16 @@
+<div id="lazy-image-view clickable">
+    <div v-show="isDefault" class="placeholder ad-img twinkling">
+        <div>{{ labels.imageIsOnWay() }}</div>
+    </div>
+    <img
+        v-show="isLoaded"
+        class="ad-img clickable"
+        :src="src"
+        @load="imgLoaded"
+        @error="imgFailed"
+        @click="$emit('click')"
+    />
+    <div v-show="isFailed" class="ad-img error-img clickable" @click="$emit('click')">
+        <div>{{ labels.imageFailedLoad() }}</div>
+    </div>
+</div>
