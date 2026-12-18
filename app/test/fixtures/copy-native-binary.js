@@ -12,4 +12,9 @@ function copyNativeBinary(source, directory) {
     return binary;
 }
 
-module.exports = { copyNativeBinary };
+function removeNativeFixture(directory) {
+    // Windows can briefly retain a copied executable after its process exits.
+    fs.rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+}
+
+module.exports = { copyNativeBinary, removeNativeFixture };

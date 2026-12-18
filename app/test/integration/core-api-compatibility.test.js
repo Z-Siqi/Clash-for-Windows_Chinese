@@ -4,7 +4,7 @@ require("../fixtures/vue-dom");
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
-const { copyNativeBinary } = require("../fixtures/copy-native-binary");
+const { copyNativeBinary, removeNativeFixture } = require("../fixtures/copy-native-binary");
 const http = require("node:http");
 const net = require("node:net");
 const dgram = require("node:dgram");
@@ -289,14 +289,17 @@ async function verifyManualPortEdit(api, initialPort, home) {
     const tcp = net.createServer(),
         udp = dgram.createSocket("udp4");
     try {
-        await new Promise((resolve, reject) => {
-            tcp.once("error", reject);
-            tcp.listen(candidate, "127.0.0.2", resolve);
+        // macOS normally has no 127.0.0.2 alias. Still exercise the real port edit.
+        const alias = await new Promise((resolve, reject) => {
+            tcp.once("error", (error) => (error.code === "EADDRNOTAVAIL" ? resolve(false) : reject(error)));
+            tcp.listen(candidate, "127.0.0.2", () => resolve(true));
         });
-        await new Promise((resolve, reject) => {
-            udp.once("error", reject);
-            udp.bind(candidate, "127.0.0.2", resolve);
-        });
+        if (alias) {
+            await new Promise((resolve, reject) => {
+                udp.once("error", reject);
+                udp.bind(candidate, "127.0.0.2", resolve);
+            });
+        }
         assert.equal(await setManualMixedPort({ ...options, port: candidate }), candidate);
         assert.equal((await api.getConfig()).data["mixed-port"], candidate);
         assert.equal(yaml.parse(fs.readFileSync(file, "utf8"))["mixed-port"], candidate);
@@ -634,7 +637,7 @@ async function verifyCore(coreName, relativeBinary) {
         await verifyMeanDelay(coreName, api);
     } finally {
         await stopChild(child);
-        fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        removeNativeFixture(home);
     }
 }
 

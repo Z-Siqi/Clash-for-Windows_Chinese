@@ -719,9 +719,6 @@ function validateManifestAndSources(sourceDir, manifest) {
     }
 
     const indexFile = path.join(sourceDir, "index.css");
-    if (!fs.statSync(indexFile, { throwIfNoEntry: false })?.isFile()) {
-        throw new Error(`Missing stylesheet entry chain: ${indexFile}`);
-    }
     const indexNodes = parseCssStylesheet(fs.readFileSync(indexFile, "utf8"), "index.css");
     if (indexNodes.some((node) => node.type !== "import")) {
         throw new Error("index.css must contain only ordered @import statements");

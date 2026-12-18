@@ -33,7 +33,10 @@ case "$HOST_OS:$ARCHITECTURE" in
 esac
 TARGET_ROOT="${2:-$DEFAULT_TARGET_ROOT}"
 
-WORK_ROOT="$(mktemp -d)"
+# macOS mktemp can return a /var alias. The service requires the physical
+# directory both in the installation policy and in the core command line.
+WORK_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/cfw-service.XXXXXXXX")"
+WORK_ROOT="$(cd "$WORK_ROOT" && pwd -P)"
 HELPER_PID=""
 cleanup() {
     if [[ -n "${SERVICE_BASE_URL:-}" ]]; then
@@ -44,6 +47,9 @@ cleanup() {
 }
 report_and_cleanup() {
     local result=$?
+    if [[ "$result" != "0" ]]; then
+        printf 'Service smoke failed during %s (exit %s)\n' "${STAGE:-setup}" "$result" >&2
+    fi
     if [[ "$result" != "0" && "${CFW_TEST_TUN:-0}" == "1" ]]; then
         printf 'Isolated TUN smoke failed during %s\n' "${STAGE:-setup}" >&2
         python3 - "$WORK_ROOT" "${SERVICE_TOKEN:-}" <<'PY'
@@ -117,10 +123,16 @@ verify_tun() {
     exit 1
 }
 
+STAGE=helper-start
 CFW_SERVICE_TEST_MODE=1 CFW_SERVICE_TEST_LISTEN_ADDRESS="127.0.0.1:$SERVICE_PORT" \
     "$WORK_ROOT/service/clash-core-service" >"$WORK_ROOT/helper.log" 2>&1 &
 HELPER_PID="$!"
 for _ in $(seq 1 50); do
+    if ! kill -0 "$HELPER_PID" 2>/dev/null; then
+        # Only known policy diagnostics may leave the fixture.
+        grep -Eo 'service data directory is redirected|packaged executable hash mismatch|unsupported service installation|service data directory is absent|address already in use' "$WORK_ROOT/helper.log" >&2 || true
+        exit 1
+    fi
     if curl --silent --fail --max-time 1 --header "Authorization: Bearer $SERVICE_TOKEN" "$SERVICE_BASE_URL/ping" >/dev/null; then break; fi
     sleep 0.1
 done
@@ -129,12 +141,14 @@ curl --silent --fail --max-time 1 --header "Authorization: Bearer $SERVICE_TOKEN
 payload() {
     python3 -c 'import json,sys; print(json.dumps({"core":sys.argv[1].rsplit("/",1)[-1],"silent":sys.argv[2]!="1"}))' "$1" "${CFW_TEST_TUN:-0}"
 }
+STAGE=unknown-core-rejection
 UNTRUSTED_STATUS="$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 2 \
     --request POST --header 'Content-Type: application/json' --data "$(payload /bin/true)" \
     --header "Authorization: Bearer $SERVICE_TOKEN" "$SERVICE_BASE_URL/start")"
 [[ "$UNTRUSTED_STATUS" == "403" ]]
 
 if [[ "$HOST_OS" == "Darwin" ]]; then
+    STAGE=proxy-argument-check
     proxy_payload() {
         python3 -c 'import json,sys; print(json.dumps({"args":sys.argv[2:]}))' "$@"
     }
@@ -143,10 +157,12 @@ if [[ "$HOST_OS" == "Darwin" ]]; then
         --data "$(proxy_payload "$WORK_ROOT/service/cores/sysproxy" -http 127.0.0.1:7890)" \
         --header "Authorization: Bearer $SERVICE_TOKEN" "$SERVICE_BASE_URL/system-proxy")"
     [[ "$INVALID_PROXY_STATUS" == "400" ]]
+    STAGE=proxy-query
     PROXY_OUTPUT="$(curl --silent --fail --max-time 3 --request POST --header 'Content-Type: application/json' \
         --data "$(proxy_payload "$WORK_ROOT/service/cores/sysproxy" -show)" \
         --header "Authorization: Bearer $SERVICE_TOKEN" "$SERVICE_BASE_URL/system-proxy")"
     [[ "$PROXY_OUTPUT" == *-show* ]]
+    STAGE=legacy-command-rejection
     LEGACY_COMMAND_STATUS="$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 2 \
         --request POST --header 'Content-Type: application/json' --data '{}' \
         --header "Authorization: Bearer $SERVICE_TOKEN" "$SERVICE_BASE_URL/command")"
@@ -165,6 +181,7 @@ done
 pgrep -f "$WORK_ROOT/service/cores/$CLASH_NAME -d $WORK_ROOT/profile" >/dev/null
 verify_tun "$CLASH_NAME"
 
+STAGE=mihomo-start
 curl --silent --fail --max-time 3 --request POST --header 'Content-Type: application/json' \
     --data "$(payload "$WORK_ROOT/service/cores/$MIHOMO_NAME")" --header "Authorization: Bearer $SERVICE_TOKEN" "$SERVICE_BASE_URL/start" >/dev/null
 for _ in $(seq 1 100); do
@@ -177,6 +194,7 @@ if pgrep -f "$WORK_ROOT/service/cores/$CLASH_NAME -d $WORK_ROOT/profile" >/dev/n
 fi
 pgrep -f "$WORK_ROOT/service/cores/$MIHOMO_NAME -d $WORK_ROOT/profile" >/dev/null
 verify_tun "$MIHOMO_NAME"
+STAGE=mihomo-stop
 curl --silent --fail --max-time 2 --request POST --header "Authorization: Bearer $SERVICE_TOKEN" "$SERVICE_BASE_URL/stop" >/dev/null
 
 printf '%s Service Mode switched from Clash to Mihomo through the allow-listed helper\n' "$HOST_OS"

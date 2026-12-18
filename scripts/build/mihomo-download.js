@@ -6,6 +6,7 @@ const path = require("node:path");
 const { Transform } = require("node:stream");
 const { pipeline } = require("node:stream/promises");
 const { createGunzip } = require("node:zlib");
+const { setTimeout: delay } = require("node:timers/promises");
 
 const MAX_ARCHIVE_BYTES = 128 * 1024 * 1024;
 const MAX_BINARY_BYTES = 256 * 1024 * 1024;
@@ -20,12 +21,35 @@ function sizeLimit(maximum) {
     });
 }
 
-async function downloadFile(
+const retryable = new Set(["ETIMEDOUT", "ECONNRESET", "EAI_AGAIN", "ERR_STREAM_PREMATURE_CLOSE"]);
+
+async function downloadFile(source, destination, options = {}) {
+    const signal = AbortSignal.timeout(options.timeout ?? 180000);
+    const stage = fs.mkdtempSync(path.join(path.dirname(destination), ".download-"));
+    try {
+        for (let attempt = 0; ; attempt++) {
+            const candidate = path.join(stage, String(attempt));
+            try {
+                await downloadAttempt(source, candidate, signal, options);
+            } catch (error) {
+                if (signal.aborted || attempt >= 2 || !retryable.has(error.code)) throw error;
+                await delay(500 * 2 ** attempt, undefined, { signal });
+                continue;
+            }
+            fs.copyFileSync(candidate, destination, fs.constants.COPYFILE_EXCL);
+            return;
+        }
+    } finally {
+        fs.rmSync(stage, { recursive: true, force: true });
+    }
+}
+
+async function downloadAttempt(
     source,
     destination,
-    { request = https.get, env = process.env, timeout = 180000, maximum = MAX_ARCHIVE_BYTES } = {}
+    signal,
+    { request = https.get, env = process.env, maximum = MAX_ARCHIVE_BYTES }
 ) {
-    const signal = AbortSignal.timeout(timeout);
     let url = new URL(source);
     let proxyAgent;
     try {
@@ -49,7 +73,9 @@ async function downloadFile(
                     resolve
                 );
                 req.on("error", reject);
-                req.setTimeout(30000, () => req.destroy(new Error("Mihomo download timed out")));
+                req.setTimeout(30000, () =>
+                    req.destroy(Object.assign(new Error("Dependency download timed out"), { code: "ETIMEDOUT" }))
+                );
             });
             if ([301, 302, 303, 307, 308].includes(response.statusCode)) {
                 response.resume();

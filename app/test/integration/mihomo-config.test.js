@@ -2,7 +2,7 @@
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
-const { copyNativeBinary } = require("../fixtures/copy-native-binary");
+const { copyNativeBinary, removeNativeFixture } = require("../fixtures/copy-native-binary");
 const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
@@ -34,5 +34,5 @@ try {
     assert.match(`${result.stdout}\n${result.stderr}`, /test is successful|configuration/i);
     console.log("Mihomo AnyTLS config smoke: PASS");
 } finally {
-    fs.rmSync(home, { recursive: true, force: true });
+    removeNativeFixture(home);
 }

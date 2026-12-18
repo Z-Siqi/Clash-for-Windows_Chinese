@@ -9,7 +9,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { test } = require("node:test");
 const axios = require("../../main/node_modules/axios/dist/node/axios.cjs");
-const { copyNativeBinary } = require("../fixtures/copy-native-binary");
+const { copyNativeBinary, removeNativeFixture } = require("../fixtures/copy-native-binary");
 const { createLoopbackHttpAgent } = require("../fixtures/loopback-http-agent");
 const { targets } = require("../../../scripts/build/mihomo-dependency");
 const { ClashCoreLifecycle } = require("../../main/src/main/features/clash-core/clash-core-lifecycle");
@@ -64,7 +64,7 @@ test(
         });
         t.after(async () => {
             await lifecycle.shutdown();
-            fs.rmSync(home, { recursive: true, force: true });
+            removeNativeFixture(home);
         });
         fs.mkdirSync(path.join(home, "logs"));
         fs.copyFileSync(path.join(packagedFiles, "default", "Country.mmdb"), path.join(home, "Country.mmdb"));

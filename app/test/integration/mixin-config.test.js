@@ -3,7 +3,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
-const { copyNativeBinary } = require("../fixtures/copy-native-binary");
+const { copyNativeBinary, removeNativeFixture } = require("../fixtures/copy-native-binary");
 const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
@@ -34,7 +34,7 @@ for (const [name, index] of [
         },
         async (t) => {
             const directory = fs.mkdtempSync(path.join(os.tmpdir(), "cfw-mixin-config-"));
-            t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+            t.after(() => removeNativeFixture(directory));
             fs.copyFileSync(
                 path.join(root, "app/build/native/win-x64/static/files/default/Country.mmdb"),
                 path.join(directory, "Country.mmdb")

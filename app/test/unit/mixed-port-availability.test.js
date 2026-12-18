@@ -18,6 +18,27 @@ async function freePort() {
 }
 const close = (socket) => new Promise((resolve) => socket.close(resolve));
 
+// A specific IPv4 listener may coexist with a wildcard on some kernels.
+// Measure the host's bind policy independently for TCP and UDP.
+async function wildcardCanBind(protocol, port) {
+    const socket = protocol === "tcp" ? net.createServer() : dgram.createSocket("udp6");
+    try {
+        await new Promise((resolve, reject) => {
+            socket.once("error", reject);
+            if (protocol === "tcp") socket.listen(port, "::", resolve);
+            else socket.bind(port, "::", resolve);
+        });
+    } catch (error) {
+        try {
+            socket.close();
+        } catch {}
+        if (error.code === "EADDRINUSE") return false;
+        throw error;
+    }
+    await close(socket);
+    return true;
+}
+
 test("mixed-port scope preserves loopback, distinct addresses, brackets and custom hostname semantics", () => {
     for (const [config, expected] of [
         [{ "allow-lan": false, "bind-address": "[::]" }, "127.0.0.1"],
@@ -38,17 +59,25 @@ test("mixed-port preflight rejects TCP and UDP collisions while preserving same-
     for (const protocol of ["tcp", "udp"]) {
         const port = await freePort();
         const socket = protocol === "tcp" ? net.createServer() : dgram.createSocket("udp4");
-        await new Promise((resolve, reject) => {
-            socket.once("error", reject);
-            if (protocol === "tcp") socket.listen(port, "127.0.0.2", resolve);
-            else socket.bind(port, "127.0.0.2", resolve);
-        });
+        let host = "127.0.0.2";
+        const bind = () =>
+            new Promise((resolve, reject) => {
+                socket.once("error", reject);
+                if (protocol === "tcp") socket.listen(port, host, resolve);
+                else socket.bind(port, host, resolve);
+            });
         try {
-            assert.equal(await available(port), true, `${protocol}: another local address must remain usable`);
-            assert.equal(await available(port, { "allow-lan": true, "bind-address": "127.0.0.2" }), false);
-            // Windows permits a dual-stack wildcard beside a specific IPv4
-            // listener. Both packaged cores preserve that working arrangement.
-            const wildcardAvailable = process.platform === "win32";
+            await bind();
+        } catch (error) {
+            if (error.code !== "EADDRNOTAVAIL") throw error;
+            t.diagnostic("No secondary IPv4 loopback alias, testing collisions on 127.0.0.1");
+            host = "127.0.0.1";
+            await bind();
+        }
+        try {
+            assert.equal(await available(port), host !== "127.0.0.1", `${protocol}: loopback scope`);
+            assert.equal(await available(port, { "allow-lan": true, "bind-address": host }), false);
+            const wildcardAvailable = await wildcardCanBind(protocol, port);
             assert.equal(
                 await available(port, { "allow-lan": true, "bind-address": "*" }),
                 wildcardAvailable,

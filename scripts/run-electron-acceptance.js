@@ -1,6 +1,7 @@
 "use strict";
 
 const fs = require("node:fs");
+const { replaceContents } = require("./build/file-descriptor");
 const path = require("node:path");
 const os = require("node:os");
 const { execFileSync } = require("node:child_process");
@@ -29,7 +30,6 @@ async function runAcceptance({
     fs.mkdirSync(output, { recursive: true });
     // Never silently combine different runs or erase existing evidence.
     const reportFile = path.join(output, "report.json");
-    if (fs.existsSync(reportFile)) throw Error("Choose a fresh evidence directory");
     const report = {
         revision: execFileSync("git", ["rev-parse", "HEAD"], {
             cwd: path.join(__dirname, ".."),
@@ -50,6 +50,13 @@ async function runAcceptance({
             "audited isolated real Electron app; fake loopback controller sends 100k snapshots at 1Hz; throughput is observed completion at offered rate, not core/proxy network throughput",
         trials: []
     };
+    let descriptor;
+    try {
+        descriptor = fs.openSync(reportFile, "wx", 0o600);
+    } catch (error) {
+        if (error.code === "EEXIST") throw Error("Choose a fresh evidence directory");
+        throw error;
+    }
     try {
         for (let index = 0; index < trials; index++) {
             const trialDirectory = path.join(output, `trial-${index + 1}`);
@@ -85,7 +92,7 @@ async function runAcceptance({
                     resources: result.runtimeResources
                 }
             });
-            fs.writeFileSync(reportFile, JSON.stringify(report, null, 2));
+            replaceContents(descriptor, JSON.stringify(report, null, 2));
             console.log(
                 result.visualMatrixOnly
                     ? `Accepted visual trial ${index + 1}/${trials}: ${result.acceptance.visualMatrix.length} locale/theme combinations`
@@ -120,7 +127,11 @@ async function runAcceptance({
         throw error;
     } finally {
         report.finishedAt = new Date().toISOString();
-        fs.writeFileSync(reportFile, JSON.stringify(report, null, 2));
+        try {
+            replaceContents(descriptor, JSON.stringify(report, null, 2));
+        } finally {
+            fs.closeSync(descriptor);
+        }
     }
     return report;
 }

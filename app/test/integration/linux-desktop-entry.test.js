@@ -102,6 +102,8 @@ exec sh "$1"
         mode: 0o755
     });
     fs.writeFileSync(path.join(tools, "chown"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    // Simulate the privileged GNU chmod call too. BSD chmod parses "--" differently.
+    fs.writeFileSync(path.join(tools, "chmod"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
     const rootDriver = fs
         .readFileSync(driver, "utf8")
         .replace('exec sh "$1"', 'export CFW_TEST_UID=0 SUDO_UID=1000 SUDO_USER=desktop-fixture\nexec sh "$1"');

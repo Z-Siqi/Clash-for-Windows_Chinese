@@ -1,6 +1,7 @@
 "use strict";
 
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { prepareMihomo } = require("./build/mihomo-dependency");
@@ -40,8 +41,17 @@ async function main() {
     // Asset and Service Mode tests inspect every package, including foreign CPUs.
     await prepareNativeAssets();
     await prepareMihomo();
+    // GitHub runners use /var aliases on macOS and 8.3 user names on Windows.
+    // Fixtures and native child processes must agree on the physical home path.
+    const env = { ...process.env };
+    const temp = fs.realpathSync.native(os.tmpdir());
+    if (process.platform === "win32") {
+        for (const key of Object.keys(env)) if (/^(TMP|TEMP)$/i.test(key)) delete env[key];
+        env.TEMP = env.TMP = temp;
+    } else env.TMPDIR = temp;
     const result = spawnSync(process.execPath, ["--test", "--test-concurrency=1", ...files], {
         cwd: root,
+        env,
         stdio: "inherit",
         windowsHide: true
     });

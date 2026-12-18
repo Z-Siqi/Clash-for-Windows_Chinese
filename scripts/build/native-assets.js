@@ -15,17 +15,44 @@ const manifestPath = "app/main/resources/native-assets-manifest.json";
 const targetNames = new Set(Object.keys(PLATFORM_ASSET_TARGETS));
 const tapRoot = "app/build/native/common/win/tun2socks/";
 const tapFiles = new Set(["OemVista.inf", "tap0901.cat", "tap0901.sys"]);
+const tapArchiveUrl = "https://github.com/OpenVPN/tap-windows6/releases/download/9.27.0/dist.win10.zip";
+const legacyRevision = "c81e0c4f6d2ac2bf6c3dd9e1073f6942f1c44101";
+
+// The archived tree is immutable. A manifest can select one of these public
+// files, but cannot supply arbitrary data for a network request.
+function legacyFiles() {
+    const files = ["darwin-arm64/static/files/default/Country.mmdb"];
+    for (const arch of ["arm64", "x64"]) {
+        for (const os of ["darwin", "linux"]) {
+            const root = `${os}-${arch}/static/files/${os}/${arch}/`;
+            files.push(root + "clash-" + os, root + "service/clash-core-service");
+            if (os === "darwin") files.push(root + "sysproxy");
+        }
+        const win = arch === "arm64" ? "win32-arm64" : "win_x64";
+        const root = `${win}/static/files/win/${arch}/`;
+        files.push(root + (arch === "arm64" ? "clash-win-arm64.exe" : "clash-win64.exe"));
+        for (const name of ["go-tun2socks.exe", "service/clash-core-service.exe", "service/service.exe", "wintun.dll"])
+            files.push(root + name);
+    }
+    files.push(
+        "win32-arm64/static/files/win/common/EnableLoopback.exe",
+        "win32-arm64/static/files/win/common/sysproxy.exe"
+    );
+    return files.map((file) => "app/clash_core/" + file);
+}
+const legacyMembers = legacyFiles();
+
+function legacySource(sourcePath) {
+    const member = legacyMembers.find((item) => item === sourcePath);
+    if (!member) throw Error("Invalid native asset source");
+    return `https://raw.githubusercontent.com/Z-Siqi/Clash-for-Windows_Chinese/${legacyRevision}/${member}`;
+}
 
 function validSource(asset, archive) {
-    if (asset.tapEntry === undefined)
-        return (
-            relativeFile(asset.sourcePath) &&
-            asset.sourcePath.startsWith("app/clash_core/") &&
-            /^[a-f0-9]{40}$/.test(asset.gitBlob)
-        );
+    if (asset.tapEntry === undefined) return legacySource(asset.sourcePath) && /^[a-f0-9]{40}$/.test(asset.gitBlob);
     const name = path.posix.basename(asset.path);
     return (
-        archive?.url === "https://github.com/OpenVPN/tap-windows6/releases/download/9.27.0/dist.win10.zip" &&
+        archive?.url === tapArchiveUrl &&
         archive.size === 189720 &&
         /^[a-f0-9]{64}$/.test(archive.sha256) &&
         tapFiles.has(name) &&
@@ -39,7 +66,7 @@ function validSource(asset, archive) {
 
 async function extractTapFile(archive, asset, candidate, stage, download) {
     const file = path.join(stage, "tap.zip");
-    if (!fs.existsSync(file)) await download(archive.url, file, { maximum: archive.size, timeout: 90000 });
+    if (!fs.existsSync(file)) await download(tapArchiveUrl, file, { maximum: archive.size, timeout: 90000 });
     if (!(await verifiedFile(file, { ...archive, path: "tap.zip" }))) throw Error("Missing TAP archive");
     const zip = await require("yauzl").openPromise(file, { autoClose: false, strictFileNames: true });
     try {
@@ -76,7 +103,7 @@ function validateManifest(manifest) {
     if (
         manifest.version !== 2 ||
         manifest.project !== "Z-Siqi/Clash-for-Windows_Chinese" ||
-        !/^[a-f0-9]{40}$/.test(manifest.revision) ||
+        manifest.revision !== legacyRevision ||
         !Array.isArray(manifest.assets) ||
         !manifest.assets.length
     )
@@ -125,14 +152,22 @@ function sameFileIdentity(before, opened, platform = process.platform) {
 }
 
 async function verifiedFile(filename, asset, { ownedOutput = false, applyMode = false } = {}) {
-    const stat = fs.lstatSync(filename, { throwIfNoEntry: false, bigint: true });
-    if (!stat) return false;
-    if (!stat.isFile() || stat.size !== BigInt(asset.size) || (ownedOutput && stat.nlink !== 1n))
-        throw Error(`Refusing to replace unknown native asset: ${asset.path}`);
-    const descriptor = fs.openSync(filename, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+    let descriptor;
+    try {
+        descriptor = fs.openSync(
+            filename,
+            fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0)
+        );
+    } catch (error) {
+        if (error.code === "ENOENT") return false;
+        throw error;
+    }
     try {
         const opened = fs.fstatSync(descriptor, { bigint: true });
-        if (!opened.isFile() || !sameFileIdentity(stat, opened) || (ownedOutput && opened.nlink !== 1n))
+        const stat = fs.lstatSync(filename, { bigint: true });
+        if (!opened.isFile() || opened.size !== BigInt(asset.size) || (ownedOutput && opened.nlink !== 1n))
+            throw Error(`Refusing to replace unknown native asset: ${asset.path}`);
+        if (!stat.isFile() || !sameFileIdentity(stat, opened))
             throw Error("Native asset identity changed during verification");
         const hash = crypto.createHash("sha256");
         for await (const chunk of fs.createReadStream(filename, { fd: descriptor, autoClose: false }))
@@ -198,7 +233,7 @@ async function prepareNativeAssets({
                     if (bytes) fs.writeFileSync(candidate, bytes, { flag: "wx" });
                     else {
                         if (offline) throw Error(`Native asset unavailable offline: ${asset.path}`);
-                        const source = `https://raw.githubusercontent.com/${manifest.project}/${manifest.revision}/${asset.sourcePath}`;
+                        const source = legacySource(asset.sourcePath);
                         await download(source, candidate, { maximum: asset.size, timeout: 90000 });
                     }
                 }
@@ -281,7 +316,13 @@ function assemblyInputs(root, name, assets) {
 function assembleCommonAssets(root, selectedTargets = [...targetNames], assets = []) {
     if (selectedTargets.some((name) => !targetNames.has(name))) throw Error("Unknown native asset target");
     const receiptFile = ownedPath(root, "app/build/dependencies/native-resources.json");
-    const receipt = fs.existsSync(receiptFile) ? JSON.parse(fs.readFileSync(receiptFile, "utf8")) : {};
+    let receipt;
+    try {
+        receipt = JSON.parse(fs.readFileSync(receiptFile, "utf8"));
+    } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+        receipt = {};
+    }
     if (!receipt || typeof receipt !== "object" || Array.isArray(receipt))
         throw Error("Invalid native assembly receipt");
     const digest = (filename) => crypto.createHash("sha256").update(fs.readFileSync(filename)).digest("hex");
@@ -352,7 +393,13 @@ function assembleCommonAssets(root, selectedTargets = [...targetNames], assets =
     }
     for (const filename of stale) fs.unlinkSync(filename);
     fs.mkdirSync(path.dirname(receiptFile), { recursive: true });
-    fs.writeFileSync(receiptFile, `${JSON.stringify(receipt, null, 2)}\n`);
+    const stagedReceipt = `${receiptFile}.${crypto.randomUUID()}`;
+    fs.writeFileSync(stagedReceipt, `${JSON.stringify(receipt, null, 2)}\n`, { flag: "wx" });
+    try {
+        fs.renameSync(stagedReceipt, receiptFile);
+    } finally {
+        fs.rmSync(stagedReceipt, { force: true });
+    }
     return files.length;
 }
 

@@ -144,6 +144,7 @@ async function main() {
     });
     registerDownloadIpc({
         ipcMain,
+        platform: "win32",
         getMainWindow: () => mainWindow,
         app: { getPath: () => "C:/temp" },
         fs: {

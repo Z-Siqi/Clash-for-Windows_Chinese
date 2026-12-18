@@ -173,6 +173,7 @@ test("asset manifests reject traversal, duplicate paths, malformed hashes and un
         { path: "app/main/resources/common/win/injected.exe" },
         { path: "app/build/native/../outside" },
         { sourcePath: "https://example.test" },
+        { sourcePath: "app/clash_core/linux-x64/static/files/linux/x64/clash-linux?extra=data" },
         { sha256: "f" },
         { gitBlob: "HEAD:filename" },
         { size: 65 * 1024 * 1024 },
@@ -252,6 +253,18 @@ test("a clean build only assembles selected resources and never publishes binari
     assert.equal(fs.existsSync(path.join(state.root, "app/clash_core")), false);
     fs.writeFileSync(path.join(resources, "targets/linux-x64/stray.exe"), bytes);
     assert.throws(() => assembleCommonAssets(state.root, ["linux-x64"]), /Unexpected native resource/);
+});
+
+test("publishing an assembly receipt never rewrites another hard link", (context) => {
+    const { root } = fixture(context);
+    const receipt = path.join(root, "app/build/dependencies/native-resources.json");
+    fs.mkdirSync(path.dirname(receipt), { recursive: true });
+    const original = path.join(root, "original.json");
+    fs.writeFileSync(original, "{}");
+    fs.linkSync(original, receipt);
+    assembleCommonAssets(root, ["linux-x64"]);
+    assert.equal(fs.readFileSync(original, "utf8"), "{}");
+    assert.equal(fs.statSync(receipt).nlink, 1);
 });
 
 test("assembly preserves unknown edits and retires only receipt-identified stale outputs", (context) => {

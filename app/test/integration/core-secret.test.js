@@ -7,7 +7,7 @@ const { homeWorkflow } = require("../fixtures/home-workflow");
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
-const { copyNativeBinary } = require("../fixtures/copy-native-binary");
+const { copyNativeBinary, removeNativeFixture } = require("../fixtures/copy-native-binary");
 const { createLoopbackHttpAgent } = require("../fixtures/loopback-http-agent");
 const os = require("node:os");
 const path = require("node:path");
@@ -108,7 +108,7 @@ for (const coreType of ["mihomo", "clash"])
             }
             t.after(async () => {
                 await stop();
-                fs.rmSync(home, { recursive: true, force: true });
+                removeNativeFixture(home);
             });
             const filesPath = path.join(root, "app/build/native", target, "static/files");
             const binary = copyNativeBinary(resolveCoreBinaryPath({ path, filesPath, coreType }), home);

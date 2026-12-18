@@ -12,7 +12,7 @@ const dgram = require("node:dgram");
 const { randomUUID, randomInt } = require("node:crypto");
 const { createLoopbackHttpAgent } = require("../fixtures/loopback-http-agent");
 const yaml = require("../../main/node_modules/yaml");
-const { copyNativeBinary } = require("../fixtures/copy-native-binary");
+const { copyNativeBinary, removeNativeFixture } = require("../fixtures/copy-native-binary");
 const { resolveCoreBinaryPath } = require("../../main/src/shared/core/clash-core/core-selection");
 const { createProfilesRepository } = require("../../main/src/shared/features/profiles/profiles-repository");
 const { ClashCoreLifecycle } = require("../../main/src/main/features/clash-core/clash-core-lifecycle");
@@ -92,7 +92,7 @@ for (const coreType of ["clash", "mihomo"])
                     await lifecycle?.shutdown();
                     await helper?.close();
                     await new Promise((resolve) => origin.close(resolve));
-                    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+                    removeNativeFixture(root);
                 });
                 await new Promise((resolve) => origin.listen(0, "127.0.0.1", resolve));
                 const home = path.join(root, "data"),

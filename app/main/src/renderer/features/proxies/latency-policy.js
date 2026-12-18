@@ -6,7 +6,7 @@ const validDelay = (value) => typeof value === "number" && Number.isFinite(value
 const canceled = () => Object.assign(new Error("Latency test was superseded"), { code: "ERR_CANCELED" });
 
 /** @typedef {{delay?:number,meanDelay?:number,time?:string}} DelaySample */
-/** @typedef {{value:number,delay:number,started:number,ended:number,anchor:string|null}} MeanSample */
+/** @typedef {{value:number,firstDelay:number,delay:number,started:number,ended:number,anchor:string|null}} MeanSample */
 
 class LatencyPolicy {
     #now;
@@ -68,6 +68,7 @@ class LatencyPolicy {
         const value = firstDelay > 0 && secondDelay > 0 ? Math.round((firstDelay + secondDelay) / 2) : 0;
         this.#means.set(key, {
             value,
+            firstDelay,
             delay: second?.delay ?? (secondStart === started ? first?.delay : 0) ?? 0,
             started: secondStart,
             ended: this.#now(),
@@ -93,7 +94,11 @@ class LatencyPolicy {
         // An older poll can arrive before the paired test's history. Preserve
         // the result until a new history entry can identify the second sample.
         if (Number.isFinite(time) && time < mean.started) return mean.value;
-        if (Number.isFinite(time) && time <= mean.ended && latest.delay === mean.delay) {
+        // The core's wall clock can lead Date.now() by one Windows timer tick.
+        // Only tolerate that skew when both consecutive samples identify the pair.
+        const previous = history[history.length - 2];
+        const paired = mean.value > 0 && previous?.delay === mean.firstDelay;
+        if (Number.isFinite(time) && time <= mean.ended + (paired ? 16 : 0) && latest.delay === mean.delay) {
             mean.anchor = latest.time || null;
             return mean.value;
         }

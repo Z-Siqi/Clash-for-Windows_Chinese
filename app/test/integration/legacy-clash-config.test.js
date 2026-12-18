@@ -2,7 +2,7 @@
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
-const { copyNativeBinary } = require("../fixtures/copy-native-binary");
+const { copyNativeBinary, removeNativeFixture } = require("../fixtures/copy-native-binary");
 const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
@@ -37,5 +37,5 @@ try {
     assert.equal(result.status, 0, result.stderr || result.stdout || result.error);
     console.log("Legacy Clash config smoke: PASS");
 } finally {
-    fs.rmSync(home, { recursive: true, force: true });
+    removeNativeFixture(home);
 }

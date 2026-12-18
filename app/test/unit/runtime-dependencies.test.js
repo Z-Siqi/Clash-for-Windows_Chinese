@@ -326,6 +326,7 @@ test(
         const directory = path.join(state.root, "case-test");
         fs.mkdirSync(directory);
         fs.writeFileSync(path.join(directory, "Input.js"), "first");
+        if (fs.existsSync(path.join(directory, "input.js"))) return context.skip("Case-insensitive filesystem");
         fs.writeFileSync(path.join(directory, "input.js"), "second");
         assert.throws(() => treeFingerprint(directory), /case collision/);
     }

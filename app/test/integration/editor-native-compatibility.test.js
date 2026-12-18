@@ -3,7 +3,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
-const { copyNativeBinary } = require("../fixtures/copy-native-binary");
+const { copyNativeBinary, removeNativeFixture } = require("../fixtures/copy-native-binary");
 const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
@@ -39,7 +39,7 @@ for (const coreType of ["clash", "mihomo"]) {
         },
         async (t) => {
             const home = fs.mkdtempSync(path.join(os.tmpdir(), "cfw-editor-native-"));
-            t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+            t.after(() => removeNativeFixture(home));
             const binary = copyNativeBinary(
                 resolveCoreBinaryPath({
                     path,

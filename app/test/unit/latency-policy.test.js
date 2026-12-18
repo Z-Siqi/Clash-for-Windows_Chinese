@@ -135,6 +135,31 @@ test("paired means bind to exact native history, remain provider-specific, and e
     assert.equal(read(), undefined);
 });
 
+test("Mihomo history can lead the JS clock by one tick only for the matching pair", async () => {
+    for (const [lead, first, expected] of [
+        [16, 20, 50],
+        [17, 20, undefined],
+        [1, 30, undefined]
+    ]) {
+        const policy = createLatencyPolicy({ now: () => 10000 });
+        const delays = [20, 80];
+        const query = { name: "node", kind: "meanDelay" };
+        await policy.measure({
+            ...query,
+            core: "mihomo",
+            timeout: 1000,
+            sample: async () => ({ delay: delays.shift() })
+        });
+        const history = [
+            { delay: first, time: new Date(9900).toISOString() },
+            { delay: 80, time: new Date(10000 + lead).toISOString() }
+        ];
+        assert.equal(policy.read({ ...query, history }), expected);
+        history.push({ delay: 80, time: new Date(10020).toISOString() });
+        assert.equal(policy.read({ ...query, history }), undefined);
+    }
+});
+
 test("an automatic check after the pair cannot bind an old mean even when its delay is identical", async () => {
     let time = 10000,
         calls = 0;

@@ -82,6 +82,24 @@ test("downloads follow HTTPS redirects and reject HTTP errors, downgrades and ov
     );
 });
 
+test("an interrupted transfer retries into a clean file without replacing an existing destination", async (t) => {
+    let attempts = 0;
+    const f = await serverFixture(t, (_req, res) => {
+        if (++attempts === 1) {
+            res.write("partial");
+            setImmediate(() => res.destroy());
+        } else res.end("complete");
+    });
+    const destination = path.join(f.directory, "binary");
+    await downloadFile("https://fixture.test/binary", destination, f.options);
+    assert.equal(attempts, 2);
+    assert.equal(fs.readFileSync(destination, "utf8"), "complete");
+    fs.writeFileSync(destination, "original");
+    await assert.rejects(downloadFile("https://fixture.test/binary", destination, f.options), { code: "EEXIST" });
+    assert.equal(fs.readFileSync(destination, "utf8"), "original");
+    assert.deepEqual(fs.readdirSync(f.directory), ["binary"]);
+});
+
 test("stalled downloads have a bounded total timeout", async (t) => {
     const f = await serverFixture(t, (req, res) => {
         res.writeHead(200);

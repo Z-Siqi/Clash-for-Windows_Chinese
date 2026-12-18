@@ -4,7 +4,8 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
-const { ownedPath } = require("./native-assets");
+const { ownedPath, sameFileIdentity } = require("./native-assets");
+const { replaceContents } = require("./file-descriptor");
 
 const repositoryRoot = path.resolve(__dirname, "../..");
 const hash = (bytes) => crypto.createHash("sha256").update(bytes).digest("hex");
@@ -124,20 +125,27 @@ function applyRuntimePatches(directory, patches) {
         )
             throw Error("Invalid runtime patch path");
         const filename = ownedPath(directory, patch.file);
-        const stat = fs.lstatSync(filename);
-        if (!stat.isFile() || stat.nlink !== 1) throw Error("Runtime patch input must not be linked");
-        const before = fs.readFileSync(filename);
-        if (hash(before) === patch.patchedSha256) continue;
-        if (hash(before) !== patch.upstreamSha256) throw Error(`Unrecognized runtime patch input: ${patch.file}`);
-        let source = before.toString("utf8");
-        for (const change of patch.changes) {
-            if (!change.from || source.split(change.from).length !== 2)
-                throw Error("Runtime patch must match exactly once");
-            source = source.replace(change.from, change.to);
+        const fd = fs.openSync(filename, fs.constants.O_RDWR | (fs.constants.O_NOFOLLOW || 0));
+        try {
+            const stat = fs.fstatSync(fd, { bigint: true });
+            const named = fs.lstatSync(filename, { bigint: true });
+            if (!stat.isFile() || stat.nlink !== 1n || !named.isFile() || !sameFileIdentity(named, stat))
+                throw Error("Runtime patch input must not be linked");
+            const before = fs.readFileSync(fd);
+            if (hash(before) === patch.patchedSha256) continue;
+            if (hash(before) !== patch.upstreamSha256) throw Error(`Unrecognized runtime patch input: ${patch.file}`);
+            let source = before.toString("utf8");
+            for (const change of patch.changes) {
+                if (!change.from || source.split(change.from).length !== 2)
+                    throw Error("Runtime patch must match exactly once");
+                source = source.replace(change.from, change.to);
+            }
+            if (hash(Buffer.from(source)) !== patch.patchedSha256)
+                throw Error("Runtime patch output does not match its reviewed digest");
+            replaceContents(fd, source);
+        } finally {
+            fs.closeSync(fd);
         }
-        if (hash(Buffer.from(source)) !== patch.patchedSha256)
-            throw Error("Runtime patch output does not match its reviewed digest");
-        fs.writeFileSync(filename, source);
     }
 }
 

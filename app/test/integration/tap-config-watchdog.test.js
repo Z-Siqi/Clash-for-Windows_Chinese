@@ -31,16 +31,27 @@ test(
                 // The production supervisor runs unchanged, without touching a real adapter.
                 fs.writeFileSync(
                     path.join(directory, "tap_device_state.ps1"),
-                    `$script:reads = 0\nfunction Get-CfwTapState { $script:reads++; return @{ configured = ${scenario.endsWith("-complete") ? "$script:reads -gt 1" : "$false"} } }\n`
+                    `$script:reads = 0
+function Get-CfwTapState {
+    $script:reads++
+    if ($script:reads -eq 1) {
+        $script:timer = [System.Diagnostics.Stopwatch]::StartNew()
+    } else {
+        [Console]::WriteLine("STATE_CHECK_MS=" + $script:timer.ElapsedMilliseconds)
+    }
+    return @{ configured = ${scenario.endsWith("-complete") ? "$script:reads -gt 1" : "$false"} }
+}
+`
                 );
                 fs.writeFileSync(
                     script,
                     source.slice(0, source.indexOf(marker)) +
                         (scenario.startsWith("stalled")
-                            ? "Start-Sleep -Seconds 30\nexit 0\n"
+                            ? "Start-Sleep -Seconds 45\nexit 0\n"
                             : `exit ${scenario.startsWith("failed") ? 1 : 0}\n`)
                 );
-                const started = Date.now();
+                // Bound the whole process separately from the interval between
+                // state checks. Cold PowerShell startup is outside the watchdog.
                 const result = await new Promise((resolve) =>
                     execFile(
                         "powershell.exe",
@@ -58,11 +69,11 @@ test(
                             "-Gateway",
                             "10.0.0.0"
                         ],
-                        { windowsHide: true, timeout: 15000 },
+                        { windowsHide: true, timeout: 30000 },
                         (error, stdout, stderr) => resolve({ error, stdout, stderr })
                     )
                 );
-                const elapsed = Date.now() - started;
+                assert.ok(!result.error?.killed, "PowerShell supervisor exceeded the process timeout");
                 if (scenario.endsWith("-complete")) {
                     assert.equal(result.error, null, result.stderr);
                     assert.match(result.stdout, /CFW_TAP_CONFIGURED/);
@@ -70,8 +81,10 @@ test(
                     assert.equal(result.error?.code, scenario.startsWith("stalled") ? 10 : 1, result.stderr);
                     if (scenario.startsWith("stalled")) assert.match(result.stdout, /CFW_TAP_SETUP_TIMEOUT/);
                 }
-                if (scenario.startsWith("stalled"))
+                if (scenario.startsWith("stalled")) {
+                    const elapsed = Number(/STATE_CHECK_MS=(\d+)/.exec(result.stdout)?.[1]);
                     assert.ok(elapsed >= 8000 && elapsed < 14000, `watchdog finished after ${elapsed} ms`);
+                }
             });
         }
     }
