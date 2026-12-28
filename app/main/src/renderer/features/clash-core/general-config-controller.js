@@ -1,7 +1,8 @@
 // @ts-check
 "use strict";
 const { Delay } = require("../../../shared/core/time/delay");
-const { setManualMixedPort } = require("../../../shared/core/network/manual-mixed-port");
+const { setManualMixedPort, saveManualMixedPort } = require("../../../shared/core/network/manual-mixed-port");
+const { readActiveMixedPort } = require("../../../shared/core/network/mixed-port-recovery");
 /**
  * @typedef {{
  *     clashPath: string;
@@ -42,8 +43,10 @@ const { setManualMixedPort } = require("../../../shared/core/network/manual-mixe
  *         file: string,
  *         key: "allow-lan" | "ipv6" | "bind-address" | "mixed-port" | "log-level",
  *         value: unknown,
+ *         expectedMixedPort?: number | "missing",
  *     ) => Promise<unknown>;
- *     checkMixedPort: (port: number) => Promise<boolean>;
+ *     checkMixedPort: (port: number) => Promise<boolean | null>;
+ *     readMixedPort: (home: string) => Promise<unknown>;
  *     schedule?: (callback: () => void, delay: number) => unknown;
  *     firewall: {
  *         status: () => Promise<boolean>;
@@ -114,6 +117,14 @@ class GeneralConfigController {
                 sleep: (/** @type {number} */ delay) => this.#clock.sleep(delay),
                 persist: (/** @type {number} */ value) => this.#persistManualPort(value)
             });
+            // Publishing confData can also reconfigure the system proxy.
+            // Keep the saved startup choice if the live listener has moved.
+            const beforeRead = view.port;
+            const actual = await readActiveMixedPort(view.clashApi);
+            if ((view.port !== beforeRead && view.port !== port) || actual !== port) {
+                if (view.port === beforeRead) view.port = actual ?? -1;
+                throw Object.assign(Error("verify"), { reason: "verify" });
+            }
             view.port = port;
             view.setConfData({ data: { ...view.confData, "mixed-port": port } });
         } catch (error) {
@@ -124,18 +135,15 @@ class GeneralConfigController {
     }
     /** @param {number} port */
     async #persistManualPort(port) {
-        const { view, dependencies } = this,
-            file = dependencies.path.join(view.clashPath, "config.yaml"),
-            previous = view.confData["mixed-port"];
-        await dependencies.updateYaml(file, "mixed-port", port);
-        try {
-            await view.patchSettings({ obj: { randomMixedPort: false } });
-        } catch (error) {
-            // Failed fixed-port intent must restore the saved port before the
-            // shared transaction restores the core's actual listener.
-            if (typeof previous === "number") await dependencies.updateYaml(file, "mixed-port", previous);
-            throw error;
-        }
+        const { view, dependencies } = this;
+        const home = view.clashPath,
+            file = dependencies.path.join(home, "config.yaml");
+        await saveManualMixedPort({
+            port,
+            write: (value, expected) => dependencies.updateYaml(file, "mixed-port", value, expected),
+            read: () => dependencies.readMixedPort(home),
+            fix: () => view.patchSettings({ obj: { randomMixedPort: false } })
+        });
     }
     /** @param {string} level */
     async changeLogLevel(level) {

@@ -9,6 +9,51 @@ const { spawnSync } = require("node:child_process");
 const prettier = require("prettier");
 const { checkQuality, checkTypePolicy } = require("../../../scripts/check-quality");
 
+test("the full test command lists every file without repeating the checkout path", async () => {
+    const root = path.resolve(__dirname, "../../..");
+    const runner = fs.readFileSync(path.join(root, "scripts/run-test-group.js"), "utf8");
+    const calls = [];
+    const modules = {
+        "node:fs": fs,
+        "node:path": path,
+        "node:os": os,
+        "node:child_process": {
+            spawnSync(binary, args, options) {
+                calls.push({ binary, args: [...args], cwd: options.cwd });
+                return { status: 1 };
+            }
+        },
+        "./build/mihomo-dependency": { prepareMihomo() {} },
+        "./build/native-assets": { prepareNativeAssets() {} },
+        "./build/runtime-dependencies": { prepareRuntimeDependencies() {} }
+    };
+    const host = { argv: ["node", "run-test-group.js", "all"], execPath: process.execPath, platform: "win32", env: {} };
+    await require("node:vm").runInNewContext(runner, {
+        __dirname: path.join(root, "scripts"),
+        process: host,
+        require: (name) => modules[name]
+    });
+    assert.equal(calls.length, 1);
+    assert.equal(host.exitCode, 1);
+    const [{ binary, args, cwd }] = calls;
+    assert.equal(binary, process.execPath);
+    assert.equal(cwd, root);
+    assert.deepEqual(args.slice(0, 2), ["--test", "--test-concurrency=1"]);
+    const files = args.slice(2);
+    assert.ok(
+        files.every((file) => !path.isAbsolute(file)),
+        "the checkout path must not be repeated per file"
+    );
+    const expected = [];
+    for (const group of ["architecture", "integration", "unit"]) {
+        const directory = path.join(root, "app", "test", group);
+        for (const file of fs.readdirSync(directory).sort())
+            if (file.endsWith(".test.js")) expected.push(path.join(directory, file));
+    }
+    const resolved = files.map((file) => path.resolve(cwd, file));
+    assert.deepEqual(resolved, expected);
+});
+
 test("new readable templates receive formatting and syntax checks without a Git baseline", async (context) => {
     const repository = fs.mkdtempSync(path.join(os.tmpdir(), "cfw-template-quality-"));
     context.after(() => fs.rmSync(repository, { recursive: true, force: true }));

@@ -14,34 +14,39 @@ class SettingsFile {
         this.#dependencies = dependencies;
     }
 
-    /** @param {string} content @param {ProfileLanguageObserver} [onProfileLanguage] */
-    #decode(content, onProfileLanguage) {
-        /** @type {Record<string, unknown>} */
-        let settings = {};
+    /** @param {string} content @param {ProfileLanguageObserver} [onProfileLanguage] @param {boolean} [requireReadable] */
+    #decode(content, onProfileLanguage, requireReadable) {
+        /** @type {Record<string, unknown> | undefined} */
+        let settings;
         try {
             /** @type {unknown} */
             const value = this.#dependencies.yaml.parse(content);
             if (value !== null && typeof value === "object" && !Array.isArray(value))
                 settings = /** @type {Record<string, unknown>} */ (value);
         } catch (_error) {
-            /* Invalid or incomplete settings retain the established defaults. */
+            /* Normal startup still tolerates an invalid or incomplete file. */
         }
-        if (settings.language != null) onProfileLanguage?.(settings.language);
+        if (!settings && requireReadable) throw Error("Saved preferences are unavailable");
+        if (settings?.language != null) onProfileLanguage?.(settings.language);
         return mergeSettings(settings);
     }
 
-    /** @param {string} clashPath @param {ProfileLanguageObserver} [onProfileLanguage] */
-    async loadAsync(clashPath, onProfileLanguage) {
+    /** @param {string} clashPath @param {ProfileLanguageObserver} [onProfileLanguage] @param {boolean} [requireReadable] @param {()=>Promise<boolean|undefined>} [onMissing] */
+    async loadAsync(clashPath, onProfileLanguage, requireReadable, onMissing) {
         let content = "";
         try {
             content = await this.#dependencies.fs.promises.readFile(
                 this.#dependencies.path.join(clashPath, "cfw-settings.yaml"),
                 "utf8"
             );
-        } catch (_error) {
+        } catch (error) {
+            if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") {
+                if (await onMissing?.()) return mergeSettings();
+            }
+            if (requireReadable) throw Error("Saved preferences are unavailable");
             /* Missing or unreadable settings retain the established defaults. */
         }
-        return this.#decode(content, onProfileLanguage);
+        return this.#decode(content, onProfileLanguage, requireReadable);
     }
 }
 

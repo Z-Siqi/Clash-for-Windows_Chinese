@@ -24,7 +24,8 @@ require("./pin-request-audit").installPinRequestAudit(ipcMain);
 clipboard.writeText = () => {};
 clipboard.readText = () => "";
 shell.openPath = async () => "";
-shell.openExternal = async () => {};
+const dashboard = require("./dashboard-navigation").dashboardNavigation();
+shell.openExternal = dashboard.openExternal;
 shell.showItemInFolder = () => {};
 dialog.showOpenDialogSync = () => undefined;
 dialog.showOpenDialog = async () => ({ canceled: true, filePaths: [] });
@@ -45,6 +46,7 @@ process.on("uncaughtException", (error) => {
 });
 const { verifyLanguageHotload } = require("./language-hotload");
 const { verifyEditorDigits } = require("./editor-digits");
+const { verifyDocumentIsolation } = require("./document-isolation");
 
 const root = path.resolve(__dirname, "../../../..");
 const applicationRoot = process.env.CFW_SECURITY_SMOKE_APP_ROOT || path.join(root, "app", "main");
@@ -74,6 +76,8 @@ const temporaryRoot = suppliedTemporaryRoot || fs.mkdtempSync(path.join(os.tmpdi
 let securityConfirmations = 0;
 dialog.showMessageBox = async (...args) => {
     const options = args.at(-1);
+    if (options.message?.includes("https://yacd.haishan.me/"))
+        return dashboard.confirm(options, controllerServer.address().port);
     if (/remote JavaScript parsers|远程 JavaScript|HTTP links to open|HTTP 链接/.test(options.message || "")) {
         securityConfirmations++;
         return { response: 1 };
@@ -143,6 +147,7 @@ for (const name of ["home", "userData", "sessionData", "temp", "logs", "appData"
 }
 
 let startupProfileReloaded = false;
+const documentIsolation = [];
 let profileUrl = "";
 const allowedWorkerMessages = new WeakSet();
 const fixturePolicy = require("./fixture-policy").createFixturePolicy({
@@ -163,16 +168,6 @@ const { snapshotCount, extraTimeoutMs } = require("./connection-sampling").sampl
 const consoleMessages = [];
 let enhancedTrayFrames = 0;
 let enhancedTrayRendered = false;
-let dashboardOpened = false;
-// Exercise the real navigation IPC without opening a browser or recording a secret.
-shell.openExternal = async (value) => {
-    const url = new URL(value);
-    dashboardOpened =
-        url.protocol === "https:" &&
-        url.hostname === "yacd.haishan.me" &&
-        url.searchParams.get("hostname") === "127.0.0.1" &&
-        Number(url.searchParams.get("port")) > 0;
-};
 ipcMain.on("speed-update", (_event, image) => {
     if (typeof image === "string" && image.startsWith("data:image/png;")) {
         enhancedTrayFrames++;
@@ -189,8 +184,10 @@ const timeout = setTimeout(
     120000 + extraTimeoutMs
 );
 app.on("browser-window-created", (_event, window) => {
-    phase = "window load";
+    // Opening an indicator must not replace a later dashboard diagnostic.
+    if (phase === "native application startup") phase = "window load";
     const rendererLifecycle = { mainNavigations: 0, loadFailures: 0, gone: "", unresponsive: false };
+    const navigationVerified = require("./navigation-events").observeNavigationEvents(window.webContents);
     window.webContents.on("did-start-navigation", (_event, _url, _sameDocument, isMainFrame) => {
         if (isMainFrame) rendererLifecycle.mainNavigations++;
     });
@@ -236,6 +233,7 @@ app.on("browser-window-created", (_event, window) => {
         }
         if (windowRole !== "dashboard") throw Error("Unexpected application window role in guarded UI fixture");
         phase = "isolated renderer startup";
+        documentIsolation.push(await verifyDocumentIsolation(window.webContents));
         const { installProbeAccess } = require("./probe-access");
         await window.webContents.executeJavaScriptInIsolatedWorld(999, [
             { code: `(${installProbeAccess.toString()})()` }
@@ -457,43 +455,83 @@ app.on("browser-window-created", (_event, window) => {
                 return true;
             })()`);
             await new Promise((resolve) => setTimeout(resolve, 750));
-            const downloadClick = await window.webContents.executeJavaScript(`(() => {
-                const input = document.querySelector(".remote-view input");
-                const button = document.querySelector(".remote-view .btns-container > div");
-                if (!input || !button) return false;
-                input.value = ${JSON.stringify(profileUrl)};
-                input.dispatchEvent(new Event("input", { bubbles: true }));
-                button.click();
-                return true;
-            })()`);
-            await new Promise((resolve) => setTimeout(resolve, 2000));
-            const profiles = await window.webContents.executeJavaScript(`({
-                route: location.hash,
-                profileItems: document.querySelectorAll(".list-view .list-item").length,
-                inputValue: document.querySelector(".remote-view input")?.value || ""
-            })`);
-            const updateAllClick = await window.webContents.executeJavaScript(`(() => {
-                const button = document.querySelector(".update-all-btn");
-                if (!button) return false;
-                button.click();
-                return true;
-            })()`);
-            await new Promise((resolve) => setTimeout(resolve, 2000));
-            const profileRequestCount = controllerRequests.filter((request) => request.url === "/profile.yaml").length;
-            const profileAlert = await window.webContents.executeJavaScript(`(() => {
-                const alert = document.querySelector('.main-alert-view-plugin');
-                return alert ? { code: alert.textContent.match(/CFW_[A-Z_]+/)?.[0] || 'UNCLASSIFIED' } : null;
-            })()`);
-            if (profileAlert) throw Error(`Unexpected profile operation alert (${profileAlert.code})`);
-            const profileRequestSeen = profileRequestCount > 0;
+            phase = "profile download";
             const yaml = require(path.join(root, "app/main/node_modules/yaml"));
-            const clashDirectory = path.join(app.getPath("home"), ".config", "clash");
-            const profileList = yaml.parse(fs.readFileSync(path.join(clashDirectory, "profiles", "list.yml"), "utf8"));
-            const downloadedProfile = profileList.files.find((profile) => profile.url === profileUrl);
-            const downloadedContent = downloadedProfile
-                ? yaml.parse(fs.readFileSync(path.join(clashDirectory, "profiles", downloadedProfile.time), "utf8"))
-                : null;
-            const profileUpdatePersisted = downloadedContent?.["profile-version"] === profileRequestCount;
+            const directory = path.join(app.getPath("home"), ".config", "clash", "profiles");
+            const readList = () => yaml.parse(fs.readFileSync(path.join(directory, "list.yml"), "utf8"));
+            let downloadClick, updateAllClick, profiles;
+            const subscription = await require("./profile-subscription")({
+                controllerRequests,
+                async click(version) {
+                    if (version === 1) {
+                        downloadClick = await window.webContents.executeJavaScript(`(() => {
+                            const input = document.querySelector(".remote-view input");
+                            const button = document.querySelector(".remote-view .btns-container > div");
+                            if (!input || !button?.getClientRects().length) return false;
+                            input.value = ${JSON.stringify(profileUrl)};
+                            input.dispatchEvent(new Event("input", { bubbles: true }));
+                            button.click();
+                            return true;
+                        })()`);
+                        return downloadClick;
+                    }
+                    phase = "profile update all";
+                    profiles = await window.webContents.executeJavaScript(`(() => {
+                        const button = document.querySelector(".update-all-btn");
+                        if (!button?.getClientRects().length) return null;
+                        const before = {
+                            route: location.hash,
+                            profileItems: document.querySelectorAll(".list-view .list-item").length
+                        };
+                        button.click();
+                        return before;
+                    })()`);
+                    updateAllClick = !!profiles;
+                    return updateAllClick;
+                },
+                inspect: () =>
+                    window.webContents.executeJavaScriptInIsolatedWorld(999, [
+                        {
+                            code: `(() => {
+                        const components = globalThis.__CFW_PROBE__.components();
+                        const home = components.find(vm => vm.$options.name === "landing-page");
+                        const page = components.find(vm => vm.$options.methods?.handleUpdateAllProfiles);
+                        const { files, index } = home.profiles;
+                        const file = files[index];
+                        const card = document.querySelectorAll(".list-view .list-item")[index];
+                        const status = home.profileActivation;
+                        return {
+                            time: file?.url === ${JSON.stringify(profileUrl)} ? file.time : null,
+                            busy: !!home.proxyBusy || !page || page.btnType === 3 || !!page.profileCancellations[file?.time],
+                            applied: status?.phase === "applied",
+                            assigned: status?.runningTime === file?.time,
+                            highlighted: card?.classList.contains("item-cur") && card.getAttribute("aria-busy") === "false",
+                            alert: !!document.querySelector(".main-alert-view-plugin") || !!page?.downloadNotice
+                        };
+                    })()`
+                        }
+                    ]),
+                readSaved() {
+                    const list = readList();
+                    const selected = list.files[list.index];
+                    if (selected?.url !== profileUrl || path.basename(selected.time) !== selected.time) return;
+                    const content = yaml.parse(fs.readFileSync(path.join(directory, selected.time), "utf8"));
+                    return { time: selected.time, version: content?.["profile-version"] };
+                }
+            });
+            const profileRequestCount = controllerRequests.filter((request) => request.url === "/profile.yaml").length;
+            const profileRequestSeen = profileRequestCount > 0;
+            const profileUpdatePersisted = subscription.version === profileRequestCount;
+            phase = "profile activation";
+            const verifiedProfileSelection =
+                !!subscription.time &&
+                (await require("./profile-selection")({
+                    window,
+                    controllerRequests,
+                    readList,
+                    downloadedTime: subscription.time
+                }));
+            if (!verifiedProfileSelection) throw Error("Could not verify both profile selections");
             const pageResults = await window.webContents.executeJavaScript(`(async () => {
                 const pages = [
                     [/General|主页/i, "#/home/general"],
@@ -694,9 +732,11 @@ app.on("browser-window-created", (_event, window) => {
             uiRegressions.trayNodeMetadata = await require("./tray-node-metadata").verifyTrayNodeMetadata(
                 require("electron")
             );
-            uiRegressions.mihomoVersionNavigation = dashboardOpened;
+            uiRegressions.mihomoVersionNavigation = dashboard.verified();
             uiRegressions.languageHotload = languageHotload;
             uiRegressions.profileStartupTime = profileStartupTime;
+            uiRegressions.verifiedProfileSelection = verifiedProfileSelection;
+            uiRegressions.navigationEvents = navigationVerified();
             uiRegressions.editorDigits = editorDigits;
             const indicatorWindow = BrowserWindow.getAllWindows().find(
                 (candidate) =>
@@ -714,6 +754,23 @@ app.on("browser-window-created", (_event, window) => {
                         initialFrame !==
                         (await indicatorWindow.webContents.executeJavaScript(`document.querySelector("#img").src`));
                 }
+                if (process.platform === "win32") {
+                    phase = "indicator restores the hidden dashboard";
+                    window.hide();
+                    if (window.isVisible()) throw Error("Dashboard did not hide before the indicator check");
+                    const clicked = await indicatorWindow.webContents.executeJavaScript(`(() => {
+                        const target = document.getElementById("click-target");
+                        const bounds = target.getBoundingClientRect();
+                        if (Math.abs(bounds.left - innerWidth / 2) > 1 || Math.abs(bounds.right - innerWidth) > 1)
+                            return false;
+                        target.click();
+                        return true;
+                    })()`);
+                    const deadline = Date.now() + 3000;
+                    while (!window.isVisible() && Date.now() < deadline)
+                        await new Promise((resolve) => setTimeout(resolve, 25));
+                    uiRegressions.indicatorShowsDashboard = clicked && window.isVisible();
+                }
             }
             if (process.platform === "linux") {
                 // The shared renderer still emits frames; Linux deliberately does
@@ -724,15 +781,20 @@ app.on("browser-window-created", (_event, window) => {
             }
             phase = "recursive page interaction audit";
             dialog.showMessageBox = async () => ({ response: 0 });
-            const { verifyInteractionAudit, waitForAuditCondition } = require("./interaction-audit");
+            const {
+                verifyInteractionAudit,
+                waitForAuditCondition,
+                waitForConnectionCopy
+            } = require("./interaction-audit");
             const { verifyProxyNodeSelection } = require("./proxy-selection-proof");
             const interactionAudit = await window.webContents.executeJavaScriptInIsolatedWorld(999, [
                 {
-                    code: `(${verifyInteractionAudit.toString()})(${JSON.stringify(process.platform)}, ${verifyProxyNodeSelection.toString()}, ${waitForAuditCondition.toString()})`
+                    code: `(${verifyInteractionAudit.toString()})(${JSON.stringify(process.platform)}, ${verifyProxyNodeSelection.toString()}, ${waitForAuditCondition.toString()}, ${waitForConnectionCopy.toString()})`
                 }
             ]);
             finish({
                 ok:
+                    documentIsolation.length === 2 &&
                     result.processType === "undefined" &&
                     result.requireType === "undefined" &&
                     result.staticType === "undefined" &&
@@ -772,6 +834,7 @@ app.on("browser-window-created", (_event, window) => {
                 result,
                 scriptWorkerIsolated,
                 isolatedEvalBlocked,
+                documentIsolation,
                 isolation,
                 monacoEditingVerified,
                 navigation: {
@@ -788,6 +851,7 @@ app.on("browser-window-created", (_event, window) => {
                     updateAllClick,
                     profileRequestCount,
                     profileUpdatePersisted,
+                    subscriptionSamples: subscription.observations,
                     pageResults,
                     allPagesRendered
                 },

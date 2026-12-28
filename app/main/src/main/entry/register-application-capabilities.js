@@ -1,7 +1,9 @@
 // @ts-check
 "use strict";
 
+const { groupQuitCleanups } = require("../core/native/quit-cleanup");
 const { registerApplicationIpc } = require("../features/application/register-application-ipc");
+const { applicationConsole } = require("../core/native/application-console");
 const { registerWindowIpc } = require("../features/window/register-window-ipc");
 const { registerDialogIpc } = require("../features/dialog/register-dialog-ipc");
 const { registerGlobalShortcutIpc } = require("../features/shortcuts/register-global-shortcut-ipc");
@@ -52,10 +54,14 @@ const { createOperationActivity } = require("../../shared/core/native/operation-
  * clashClientRegistry:import("../core/network/clash-client-registry").ClashClientRegistry,
  * staticRoot?:string,profileWorkerPath:string,scriptWorkerPath:string,
  * unsafeUrlPolicy:import("../features/security/unsafe-url-policy").UnsafeUrlPolicy,
- * getLanguage:()=>import("../../shared/core/i18n/language").TranslationClient,flushWindowBounds?:()=>Promise<void>}} CoreIpcDependencies
+ * getLanguage:()=>import("../../shared/core/i18n/language").TranslationClient,flushWindowBounds?:()=>Promise<void>}} ApplicationCapabilityDependencies
  */
-/** @param {CoreIpcDependencies} dependencies */
-function registerCoreIpc({
+/** @param {ApplicationCapabilityDependencies} dependencies */
+function registerApplicationCapabilities(dependencies) {
+    return groupQuitCleanups(dependencies.app, () => installCapabilities(dependencies));
+}
+/** @param {ApplicationCapabilityDependencies} dependencies */
+function installCapabilities({
     ipcMain,
     app,
     dialog,
@@ -92,7 +98,6 @@ function registerCoreIpc({
                       app.getPath("userData"),
                       app.getName()
                   ),
-                  console,
                   getSensitiveValues
               })
             : undefined;
@@ -109,13 +114,15 @@ function registerCoreIpc({
     };
     /** @type {ReturnType<typeof registerCoreShutdown>|undefined} */
     let coreShutdown;
+    // The dashboard, preference stores and network inventory are always available.
+    const os = require("os");
     registerApplicationIpc({
         ipcMain,
         app,
         getMainWindow,
-        fs: require("fs"),
-        path: require("path"),
-        os: require("os"),
+        fs,
+        path,
+        os,
         async stopCore() {
             await coreShutdown?.stopCore();
         },
@@ -127,37 +134,43 @@ function registerCoreIpc({
     registerNativeThemeIpc({ ipcMain, nativeTheme, getMainWindow, app });
     registerPowerSaveIpc({ ipcMain, powerSaveBlocker, app, getMainWindow });
     registerClipboardIpc({ ipcMain, clipboard, getMainWindow });
+    const yaml = require("yaml");
+    const getPort = require("get-port");
+    const coreFiles = (/** @type {string} */ root) =>
+        app.isPackaged ? path.join(root, "files") : path.resolve("static", "files");
     const repositories = registerRepositoryIpc({
         ipcMain,
         app,
         getMainWindow,
-        fs: require("fs"),
-        path: require("path"),
-        yaml: require("yaml"),
-        filesPath:
-            staticRoot &&
-            (app.isPackaged ? require("path").join(staticRoot, "files") : require("path").resolve("static", "files")),
-        getPort: require("get-port"),
+        fs,
+        path,
+        yaml,
+        filesPath: staticRoot && coreFiles(staticRoot),
+        getPort,
         uuid: require("crypto").randomUUID,
         Koa: require("koa"),
         dialog,
         shell,
         getLanguage,
-        axios: axios,
+        axios,
         zlib: require("zlib"),
         tarStream: require("tar-stream"),
-        logger: logger || console,
+        logger: logger || applicationConsole,
         activity: profileActivity
     });
+    const childProcess = require("child_process");
     registerNetworkInfoIpc({
         ipcMain,
         getMainWindow,
         platform: process.platform,
-        networkInterfaces: require("os").networkInterfaces,
-        exec: require("child_process").exec,
+        networkInterfaces: os.networkInterfaces,
+        exec: childProcess.exec,
         isIP: require("net").isIP,
         isIPv4: require("net").isIPv4
     });
+
+    // Navigation and public content also require the full host, even though
+    // they do not call the controller directly.
     /** @type {ClashCoreLifecycle|undefined} */
     let coreLifecycle;
     if (clashApi && staticRoot && logger) {
@@ -165,15 +178,15 @@ function registerCoreIpc({
             ipcMain,
             app,
             getMainWindow,
-            fs: require("fs"),
-            path: require("path"),
+            fs,
+            path,
             shell,
             allowExternalHttp: () => unsafeUrlPolicy?.allowsExternalHttp() === true
         });
         registerPublicContentIpc({
             ipcMain,
             getMainWindow,
-            axios: axios,
+            axios,
             certificateRequestOptions: (url) =>
                 createCertificateRequestOptions({
                     url,
@@ -186,7 +199,7 @@ function registerCoreIpc({
             getMainWindow,
             net: require("net"),
             dgram: require("dgram"),
-            getPort: require("get-port"),
+            getPort,
             clashApi,
             permissionMayDiffer: process.platform !== "win32"
         });
@@ -195,8 +208,8 @@ function registerCoreIpc({
             getMainWindow,
             app,
             shell,
-            fs: require("fs"),
-            path: require("path"),
+            fs,
+            path,
             logger,
             getSensitiveValues
         });
@@ -206,7 +219,7 @@ function registerCoreIpc({
             getMainWindow,
             powerSaveBlocker,
             dhcp: require("dhcp"),
-            networkInterfaces: require("os").networkInterfaces,
+            networkInterfaces: os.networkInterfaces,
             isIPv4: require("net").isIPv4
         });
         const appliedProviders = new AppliedProviderState((source) =>
@@ -227,8 +240,8 @@ function registerCoreIpc({
             ipcMain,
             app,
             getMainWindow,
-            fs: require("fs"),
-            path: require("path"),
+            fs,
+            path,
             dialog: dialogs,
             shell,
             getLanguage,
@@ -247,8 +260,8 @@ function registerCoreIpc({
             getMainWindow,
             fs,
             path,
-            yaml: require("yaml"),
-            childProcess: require("child_process")
+            yaml,
+            childProcess
         });
         registerExternalEditorIpc({
             ipcMain: profileIpc,
@@ -256,21 +269,27 @@ function registerCoreIpc({
             getMainWindow,
             fs,
             path,
-            yaml: require("yaml"),
-            childProcess: require("child_process")
+            yaml,
+            childProcess
         });
+        const forkWorker = (
+            /** @type {string} */ file,
+            /** @type {string[]} */ args,
+            /** @type {{serviceName:string,stdio:"ignore"}} */ options
+        ) => utilityWorker(require("electron").utilityProcess.fork(file, args, options));
         registerProfileDownloadIpc({
             ipcMain: profileIpc,
             app,
             getMainWindow,
             fs,
             path,
-            yaml: require("yaml"),
+            yaml,
             profilesRepository: repositories.profiles,
+            captureWatcher: repositories.captureWatcher,
             settingsRepository: repositories.settings,
             authorizeDownload: repositories.authorizeDownload,
             Notification: require("electron").Notification,
-            forkWorker: (...args) => utilityWorker(require("electron").utilityProcess.fork(...args)),
+            forkWorker,
             workerPath: profileWorkerPath
         });
         registerUserScriptIpc({
@@ -279,27 +298,27 @@ function registerCoreIpc({
             getMainWindow,
             fs,
             path,
-            yaml: require("yaml"),
+            yaml,
             dialog: dialogs,
             getLanguage,
             Notification: scriptNotification(require("electron").Notification),
             clashApi,
-            forkWorker: (...args) => utilityWorker(require("electron").utilityProcess.fork(...args)),
+            forkWorker,
             workerPath: scriptWorkerPath
         });
         const standardHome = path.resolve(app.getPath("home"), ".config", "clash");
         const portableHome = path.resolve(app.getPath("exe"), "..", "data");
         coreLifecycle = new ClashCoreLifecycle({
-            childProcess: require("child_process"),
+            childProcess,
             fs,
             path,
             clashApi,
             logger,
             allowedHomes: [standardHome, portableHome],
-            filesPath: app.isPackaged ? path.join(staticRoot, "files") : path.resolve("static", "files"),
+            filesPath: coreFiles(staticRoot),
             platform: process.platform,
             arch: process.arch,
-            getSensitiveValues: () => [clashClientRegistry.getConnectionInfo()?.secret],
+            getSensitiveValues,
             getControllerPort: () => clashClientRegistry.getConnectionInfo()?.controllerPort,
             serviceApi: createClashServiceApi({
                 client: axios,
@@ -325,15 +344,17 @@ function registerCoreIpc({
             shell
         });
     }
-    registerNativeAdminIpc({
+
+    // The existing native commands also support a host without a running core.
+    const native = registerNativeAdminIpc({
         ipcMain,
         app,
         getMainWindow,
         getActiveCore: () => coreLifecycle?.getActiveCore() ?? null,
-        fs: require("fs"),
-        path: require("path"),
+        fs,
+        path,
         crypto: require("crypto"),
-        childProcess: require("child_process"),
+        childProcess,
         sudoPrompt: createSudoPromptCompat({
             sudoPrompt: {
                 exec: (command, options, callback) =>
@@ -343,10 +364,14 @@ function registerCoreIpc({
             },
             util: require("util")
         }),
-        axios: axios,
-        getPort: require("get-port"),
+        axios,
+        getPort,
         shell
     });
+    return {
+        requiresDesktop: native.requiresDesktop,
+        cleanupBlockedExit: () => native.cleanupBlockedExit(repositories.dnsResetForExit)
+    };
 }
 
-module.exports = { registerCoreIpc };
+module.exports = { registerApplicationCapabilities };

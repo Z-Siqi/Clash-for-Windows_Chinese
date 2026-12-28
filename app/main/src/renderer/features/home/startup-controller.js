@@ -18,6 +18,7 @@ class HomeStartupController {
     constructor(dependencies) {
         this.dependencies = dependencies;
         this.closed = false;
+        this.awaitingConnection = false;
         /** @type {Promise<void> | null} */
         this.running = null;
     }
@@ -28,35 +29,54 @@ class HomeStartupController {
         if (!this.running) this.running = this.runOnce();
         return this.running;
     }
-    async runOnce() {
-        const { state, environment, desktop, core, profiles, background } = this.dependencies;
+    async startCore() {
+        const { environment, desktop, core } = this.dependencies;
+        if (!(await environment.prepareDesktop()) || !this.alive()) return false;
+        desktop.bind();
+        if (!(await environment.prepareConfiguration()) || !this.alive()) return false;
+        core.poll();
+        await core.publishController();
+        if (!this.alive()) return false;
+        await core.start();
+        if (!this.alive()) return false;
+        const ready = await core.ready();
+        if (!this.alive()) return false;
+        if (!ready) {
+            this.awaitingConnection = true;
+            core.failed();
+            return false;
+        }
+        core.connected();
+        return true;
+    }
+    // Keep no launch credentials or old selection across the timeout. The
+    // first connected session owns the missing part of startup.
+    /** @param {() => boolean} begin */
+    resumeAfterTimeout(begin, afterUserAction = false) {
+        if (!this.awaitingConnection || !this.alive()) return;
+        this.awaitingConnection = false;
+        this.running = this.runOnce(begin, afterUserAction);
+        return this.running;
+    }
+    /** @param {() => boolean} [beginLate] */
+    async runOnce(beginLate, afterUserAction = false) {
+        const { state, desktop, profiles, background } = this.dependencies;
         if (!this.alive()) return;
         try {
-            if (!(await environment.prepareDesktop()) || !this.alive()) return;
-            desktop.bind();
-            if (!(await environment.prepareConfiguration()) || !this.alive()) return;
-            core.poll();
-            await core.publishController();
-            if (!this.alive()) return;
-            await core.start();
-            if (!this.alive()) return;
-            const ready = await core.ready();
-            if (!this.alive()) return;
-            if (!ready) {
-                core.failed();
-                return;
-            }
-            core.connected();
+            if (!beginLate && (!(await this.startCore()) || !this.alive())) return;
+            const restore = !beginLate || beginLate();
             // List recovery cannot block authenticated base Core availability.
-            await profiles.recover();
+            if (restore) await profiles.recover();
             if (!this.alive()) return;
             background.announce();
-            await profiles.detectInterface();
-            if (!this.alive()) return;
-            await profiles.ssid();
-            if (!this.alive()) return;
-            await profiles.apply();
-            if (!this.alive()) return;
+            if (restore) {
+                await profiles.detectInterface();
+                if (!this.alive()) return;
+                if (!afterUserAction) await profiles.ssid();
+                if (!this.alive()) return;
+                await profiles.apply();
+                if (!this.alive()) return;
+            }
             await profiles.finish();
             if (!this.alive()) return;
             background.start();

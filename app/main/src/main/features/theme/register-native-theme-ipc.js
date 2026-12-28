@@ -1,5 +1,6 @@
 // @ts-check
 "use strict";
+const { registerQuitCleanup } = require("../../core/native/quit-cleanup");
 
 const { IPC_CHANNELS } = require("../../../shared/core/ipc/contracts");
 const { sendToRenderer } = require("../../core/native/ipc-sender");
@@ -45,7 +46,7 @@ class NativeThemeRelay {
 function registerNativeThemeIpc(dependencies) {
     const relay = new NativeThemeRelay(dependencies);
     dependencies.ipcMain.handle(IPC_CHANNELS.NATIVE_THEME, (_event, operation) => relay.read(operation));
-    dependencies.app?.once("will-quit", () => relay.close());
+    if (dependencies.app) registerQuitCleanup(dependencies.app, () => relay.close());
     return relay;
 }
 module.exports = { registerNativeThemeIpc, NativeThemeRelay };

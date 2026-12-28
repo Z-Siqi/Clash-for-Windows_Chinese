@@ -2,10 +2,11 @@
 "use strict";
 
 const { format } = require("node:util");
+const { applicationConsole, createApplicationConsole } = require("../../core/native/application-console");
 
 /** @typedef {"info"|"warn"|"error"|"debug"|"verbose"|"silly"} LogLevel */
 /** @typedef {{data:unknown[],date:Date,level:LogLevel}} LogMessage */
-/** @typedef {{fs:Pick<typeof import("node:fs/promises"),"mkdir"|"stat"|"appendFile"|"rename"|"readdir"|"unlink">,path:typeof import("node:path"),file:string,console:Pick<Console,"info"|"warn"|"error"|"debug">,getSensitiveValues?:()=>unknown[],now?:()=>Date,maxBytes?:number,capacity?:number}} LogDependencies */
+/** @typedef {{fs:Pick<typeof import("node:fs/promises"),"mkdir"|"stat"|"appendFile"|"rename"|"readdir"|"unlink">,path:typeof import("node:path"),file:string,console?:Pick<Console,"info"|"warn"|"error"|"debug">,streams?:Pick<NodeJS.Process,"stdout"|"stderr">,getSensitiveValues?:()=>unknown[],now?:()=>Date,maxBytes?:number,capacity?:number}} LogDependencies */
 
 /** @param {Date} date */
 function localDay(date) {
@@ -42,9 +43,13 @@ class AsyncApplicationLog {
     #size;
     #dropped = 0;
     #closed = false;
+    #output;
     /** @param {LogDependencies} dependencies */
     constructor(dependencies) {
         this.#deps = dependencies;
+        this.#output = dependencies.console
+            ? createApplicationConsole(dependencies.console, dependencies.streams)
+            : applicationConsole;
         // These transport properties are used by the application log IPC.
         this.transports = {
             console: {
@@ -86,7 +91,7 @@ class AsyncApplicationLog {
                   : ["debug", "verbose", "silly"].includes(level)
                     ? "debug"
                     : "info";
-        this.#deps.console[method](consoleText);
+        this.#output[method](consoleText);
         if (this.#queue.length >= (this.#deps.capacity || 256)) {
             this.#dropped++;
             return;
@@ -112,11 +117,11 @@ class AsyncApplicationLog {
                 await this.#append(line.text, line.day);
             } catch (_error) {
                 this.#size = undefined;
-                this.#deps.console.warn("Could not write application log");
+                this.#output.warn("Could not write application log");
             }
         }
         if (this.#dropped) {
-            this.#deps.console.warn("Application log queue overflow", this.#dropped);
+            this.#output.warn("Application log queue overflow", this.#dropped);
             this.#dropped = 0;
         }
     }

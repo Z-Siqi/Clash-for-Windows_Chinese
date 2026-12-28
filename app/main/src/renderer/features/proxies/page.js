@@ -139,6 +139,7 @@ function createProxiesPage({
         data() {
             return {
                 proxies: /** @type {import("./proxy-session").ProxyGroup[]} */ ([]),
+                proxyReadFailed: false,
                 axiosCancelTokens: /** @type {(()=>void)[]} */ ([]),
                 showSecIdxs: /** @type {number[]} */ ([]),
                 hideTimeoutSecNames: /** @type {string[]} */ ([]),
@@ -409,7 +410,8 @@ function createProxiesPage({
                 const group = this.proxies.find((item) => item.name === proxy.name);
                 if (!group) return "";
                 const type = group.data.type;
-                if (["Selector", "Fallback", "URLTest"].includes(type || "")) return `${type} - ${group.data.now}`;
+                if (group.data.now && ["Selector", "Fallback", "URLTest"].includes(type || ""))
+                    return `${type} - ${group.data.now}`;
                 if (type === "LoadBalance") {
                     return `${type} - ${group.data.all.length} server${group.data.all.length > 1 ? "s" : ""}`;
                 }
@@ -421,9 +423,18 @@ function createProxiesPage({
             async switchProxy(
                 /** @type {string} */ groupName,
                 /** @type {string} */ proxyName,
-                isUnselectable = false
+                isUnselectable = false,
+                /** @type {(() => void) | undefined} */ onFailure = undefined
             ) {
-                return ownerFor(this).switchProxy(groupName, proxyName, isUnselectable);
+                return ownerFor(this).switchProxy(groupName, proxyName, isUnselectable, onFailure);
+            },
+            async reportProxySelectionFailure() {
+                const labels = getLanguage();
+                try {
+                    await this.$alert({ title: labels.proxies(), content: labels.proxySelectionUnconfirmed() });
+                } catch {
+                    // Dismissing this alert does not change the user's selection.
+                }
             },
             async startLatencyTest(/** @type {string} */ groupName, /** @type {number} */ groupIndex) {
                 return ownerFor(this).startLatencyTest(groupName, groupIndex);
@@ -467,7 +478,7 @@ function createProxiesPage({
                 viewModel.isShowFilter = viewModel.filterKeyword !== "";
                 viewModel.intervalID = scheduler.add(async () => {
                     if (!viewModel.isScrolling && viewModel.clashAxiosFlyingRequestCount < 5) {
-                        await Promise.allSettled([viewModel.getMode(), viewModel.fetchData()]);
+                        await ownerFor(viewModel).poll();
                     }
                 }, 5000);
                 await viewModel.fetchData().catch(() => {

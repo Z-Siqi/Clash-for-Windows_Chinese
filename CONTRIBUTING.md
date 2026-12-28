@@ -1,19 +1,23 @@
 # 参与 CFW Chinese 开发
 
-第一次改动可以从一个已有设置开始。先在界面复现行为，记下操作系统、应用版本、所选内核和用户看到的结果。然后按[功能扩展指南](docs/development/extending-electron.md)找到负责该行为的模块和对应测试。
+先记录复现环境、操作步骤、应用版本、所选核心和可见结果。界面问题可以从控件文字或模板事件开始，用函数名追到对应的 `app/main/src/renderer/features/` 模块。涉及磁盘或原生操作时，从语义客户端和[进程通信契约](docs/development/ipc-contracts.md)找到主进程处理者。具体示例见[功能开发指南](docs/development/extending-electron.md)。
 
 ## 在本地验证一次改动
 
-在仓库根目录安装锁定的依赖。测试支持 Node.js 18 及以上版本，打包需要 Node.js 22.12 及以上版本。
+请使用正常的 Git 检出目录，先确认 `git rev-parse HEAD` 能解析当前提交。完整测试会记录提交身份，仅解压源码无法满足这一要求。在仓库根目录安装锁定的依赖。测试支持 Node.js 18 及以上版本，打包需要 Node.js 22.12 及以上版本。
 
 ```sh
 npm ci
-npm run test:unit
+node --test app/test/unit/profiles-page-options.test.js
 ```
 
-根据变更选择[测试入口](docs/development/testing.md)。修改进程边界时运行 `npm run test:architecture`，调整内核、持久化或 IPC 时运行 `npm run test:integration`。修复故障时，把复现条件写进回归测试，先确认旧行为会导致失败，再检查修复后的结果。
+安装会核实 `app/main/node_modules`，在 `app/build/generated/` 生成编辑器和渲染资源。请直接修改源码、模板、样式或清单输入，保留已存在的未知依赖供检查，避免手改生成件。准备步骤或下载受阻时参考[依赖说明](docs/development/native-dependencies.md)。
 
-涉及界面时，用[隔离的 Electron 验证流程](docs/development/local-runtime.md)走一遍用户操作。以相同的语言、主题和窗口大小截取修改前后的画面，特别检查加载中、操作失败和重新打开页面后的状态。截图和日志要移除订阅、认证信息及个人路径。
+上例单独运行配置页面的行为测试。可在 `app/test/` 下搜索对应的文件名、方法名或事件，再查同一功能附近的集成测试。直接运行测试文件会跳过构建和资源准备。改动模板、样式或编译依赖后，运行 `npm run build:renderer`。原生资源和多平台测试按[测试指南](docs/development/testing.md)选择 `npm run test:integration` 等分组。
+
+修复故障时先让回归用例重现旧版本的问题，检查失败原因，再验证修复。纯重构先记录成功路径和容易出错的输入，再让同一组断言覆盖改动前后。检查进程边界用 `npm run test:architecture`，还要覆盖运行时真实拒绝和成功调用。
+
+涉及界面时，先查看[隔离的 Electron 验证流程](docs/development/local-runtime.md)。`npm run dev:smoke` 只执行预设场景，也会替代部分系统操作。改动未被覆盖时，补充受控场景，或在可丢弃的桌面环境中实际操作。以相同的语言、主题和窗口大小截取修改前后的画面，特别检查加载中、操作失败和重新打开页面后的状态。截图和日志要移除订阅、认证信息及个人路径。
 
 提交前在根目录完成全量验证。
 
@@ -35,6 +39,6 @@ git status --short
 
 无论由人还是 AI 编写，提交者都应能从实际入口解释变更。审查时可沿一次操作追踪状态归属、跨进程参数、持久化时机、失败后的反馈和资源释放。拿一次旧配置、重复点击或迟到响应验证边界条件。涉及双内核与服务模式时，按[产品不变量](docs/architecture/invariants.md)分别检查普通启动、托管启动及回退路径。
 
-在请求中注明测试平台、实际运行的命令、跳过的项目和仍需实机验证的行为。使用临时目录和回环服务。系统代理、防火墙、真实服务或驱动安装的验证应放在可丢弃的环境中进行。
+按[提交模板](.github/pull_request_template.md)注明测试平台、实际运行的命令、跳过的项目和仍需实机验证的行为。使用临时目录和回环服务。系统代理、防火墙、真实服务或驱动安装的验证应放在可丢弃的环境中进行。
 
 更多说明见[开发文档](docs/README.md)、[架构说明](docs/architecture/electron.md)和[仓库协作规则](AGENTS.md)。

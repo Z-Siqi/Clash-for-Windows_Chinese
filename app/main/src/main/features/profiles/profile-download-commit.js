@@ -2,7 +2,10 @@
 "use strict";
 
 const { writeAtomicAsync } = require("../../../shared/core/storage/atomic-file");
+const { profileSourceDigest } = require("../../../shared/core/storage/profile-source-digest");
 const { readBoundedTextAsync } = require("../../core/storage/read-bounded-text");
+const { createTranslator } = require("../../../shared/core/i18n/language");
+const { downloadFailure } = require("../../../shared/core/network/profile-download-failure");
 
 /** @typedef {import("./profile-download-snapshot").SnapshotRequest} SnapshotRequest */
 /** @typedef {import("../../../shared/features/profiles/profiles-repository").ProfilesRepository} ProfilesRepository */
@@ -14,15 +17,15 @@ class ProfileDownloadCommit {
     constructor(dependencies) {
         this.dependencies = dependencies;
     }
-    /** @param {SnapshotRequest} request @param {string} folder @param {string} generatedTime @param {unknown} value @param {()=>boolean} current @param {()=>Promise<boolean>} [authorized] */
+    /** @param {SnapshotRequest & {savedHeaders?: unknown,onPublishing?:(name:string,stat:import("node:fs").BigIntStats,digest:string)=>void}} request @param {string} folder @param {string} generatedTime @param {unknown} value @param {()=>boolean} current @param {()=>Promise<boolean>} [authorized] */
     async commit(request, folder, generatedTime, value, current, authorized = async () => true) {
         if (!value || typeof value !== "object") throw Error("Invalid profile result");
         const response =
-            /** @type {{result?:{success?:boolean,message?:string,mergeConflict?:boolean},mutations?:unknown[],writes?:unknown[],checks?:unknown[]}} */ (
+            /** @type {{result?:{success?:boolean,code?:unknown,httpStatus?:unknown,mergeConflict?:boolean},mutations?:unknown[],writes?:unknown[],checks?:unknown[]}} */ (
                 value
             );
         if (!response.result?.success && !response.result?.mergeConflict)
-            return { result: { success: false, message: response.result?.message }, mutations: [] };
+            return { result: downloadFailure(createTranslator(request.language), response.result), mutations: [] };
         const { fs, path, profiles } = this.dependencies;
         const time = request.time || generatedTime;
         return profiles.exclusive(folder, async () => {
@@ -33,7 +36,7 @@ class ProfileDownloadCommit {
             const index = list.files.findIndex((profile) => profile.time === time && profile.url === request.url);
             if (
                 request.time
-                    ? index < 0
+                    ? index < 0 || (list.files[index].headers ?? "") !== (request.savedHeaders ?? "")
                     : list.files.some((profile) => profile.url === request.url || profile.time === time)
             )
                 throw changed();
@@ -91,13 +94,40 @@ class ProfileDownloadCommit {
             });
             if (conflict ? !request.time || !allowed.has(target) || checked.length !== 2 : allowed.has(target))
                 throw Error("Invalid profile writes");
+            // Only the current client owns a separate reload decision. Legacy
+            // callers still rely on native changes, as do edits outside the app.
+            const body = (!request.time || request.headersDigest) && checked.find((write) => write.file === target);
+            const sourceDigest = body ? await profileSourceDigest(body.content) : undefined;
+            // Refuse a known impossible index save before replacing any body.
+            // A later disk error can still leave the file and list out of sync.
+            if (body) await profiles.assertLocalTargetAsync(folder, ".list.yml.valid");
             for (const write of checked) {
                 if (!current()) throw changed();
                 await profiles.assertLocalTargetAsync(folder, path.basename(write.file));
-                await writeAtomicAsync({ fs, path, file: write.file, content: write.content });
+                await writeAtomicAsync({
+                    fs,
+                    path,
+                    file: write.file,
+                    content: write.content,
+                    onPublishing:
+                        sourceDigest && write === body
+                            ? (stat) => request.onPublishing?.(time, stat, sourceDigest)
+                            : undefined
+                });
             }
-            if (conflict) return { result: { success: false, message: response.result?.message }, mutations: [] };
-            return { result: { success: true, targetIndex: request.time ? index : list.files.length }, mutations };
+            if (conflict)
+                return {
+                    result: downloadFailure(createTranslator(request.language), { code: "CFW_PROFILE_MERGE_CONFLICT" }),
+                    mutations: []
+                };
+            // Another download can replace this path before IPC returns. Only
+            // the validated, committed body identifies this particular update.
+            if (!current()) throw changed();
+            return {
+                result: { success: true, targetIndex: request.time ? index : list.files.length },
+                ...(sourceDigest ? { sourceDigest } : {}),
+                mutations
+            };
         });
     }
 }

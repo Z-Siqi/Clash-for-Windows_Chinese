@@ -2,6 +2,7 @@
 "use strict";
 
 const { sleep: delay } = require("../../../shared/core/time/delay");
+const { applicationConsole } = require("../../core/native/application-console");
 
 const { resolveCoreBinaryPath } = require("../../../shared/core/clash-core/core-selection");
 const { LocalCoreProcess } = require("./local-core-process");
@@ -61,7 +62,7 @@ class ClashCoreLifecycle {
         arch,
         getSensitiveValues = () => [],
         getControllerPort = () => undefined,
-        logger = console,
+        logger = applicationConsole,
         stopTimeout = 2500,
         now,
         logDate = () => new Date(),

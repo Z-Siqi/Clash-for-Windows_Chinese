@@ -46,6 +46,46 @@ CPUs and source directories are declared in the checked shared
 `platform-assets.js` descriptor, reused by dependency resolution, packaging and
 the guarded GUI fixture.
 
+## Service helper ownership
+
+For a core startup change, inspect all three launch paths. A normal core is
+spawned by `app/main/src/main/features/clash-core/local-core-process.js`.
+The Windows service uses `app/main/resources/common/win/clash-core-service.ps1`.
+Linux and macOS both build the Go source in
+`scripts/native/linux-service-helper/main.go`. Each supplies `-d` with the
+shared CFW data directory. Changing the process working directory alone
+cannot select this data. Keep the packaged binary names, hash allow-lists,
+firewall and service policy aligned for each target.
+
+Normal packaging obtains the pinned helpers. A maintainer evaluating a
+helper change can run `npm run build:linux-service-helper` or
+`npm run build:mac-service-helper` with Go 1.22 or newer in a disposable
+source copy. Each command prepares the two corresponding targets and
+writes `clash-core-service` and `core-hashes.json` inside their ignored
+`app/build/native/` trees. The macOS allow-list also includes `sysproxy`.
+
+These build commands can overwrite assembled files. They do not approve
+new native bytes. The next preparation can reject a different helper hash
+or changed output. Keep the candidate separate and retain known-good inputs.
+Before adopting it, review source and toolchain provenance, the exact target
+format, CPU, modes and hashes, a reproducible pinned source for the bytes,
+and the matching service policy. Review changes to the manifest, notices and
+tracked target inputs together. There is no automatic import of a local helper
+build. Do not replace a cached executable or weaken an allow-list to accept it.
+
+Run the matching unit test in `app/test/unit/` (`windows-service-helper.test.js`,
+`linux-service-helper.test.js` or `macos-service-helper.test.js`) and the
+platform's `*-service-helper-runtime.test.js` on its supported host. Exercise
+a rejected executable and both permitted cores. Use a disposable system
+for elevated installation or actual service changes.
+
+`unit/clash-core-lifecycle.test.js` checks the launch decisions and
+`integration/core-lifecycle-native.test.js` exercises local startup. API
+tests and simulated services can launch cores with their own arguments.
+For Service Mode, verify the actual installed helper version, the selected
+core and its data directory on each target. Check both the launch arguments
+and the configuration the core actually loaded.
+
 ## JavaScript runtime dependencies
 
 Root `npm ci` restores the ignored `app/main/node_modules` before native,
@@ -144,6 +184,16 @@ process was forcibly terminated, confirm that it has stopped before removing thi
 lockfile and retrying. Staging directories are uniquely allocated and cleaned up
 after success or failure.
 
+### Electron package inputs
+
+The [stock runtime for the source smoke](local-runtime.md#prepare-the-runtime)
+is separate from Electron Packager's download cache. For packaging,
+`CFW_ELECTRON_CACHE` supplies only the cache root. An existing ZIP alone
+may still require upstream checksum retrieval. Native-asset and Mihomo
+offline switches do not make Electron packaging or npm installation offline.
+Verify the exact target in an isolated build environment before relying on a
+prefetched cache. Preserve all checksum checks.
+
 ## Deliberate version upgrades
 
 Run `npm run mihomo:update -- <exact-version>` (an optional leading `v` is accepted).
@@ -159,8 +209,7 @@ extraction failure leaves the previous release intact; a replacement failure rol
 back earlier replacements. This is a file transaction, not a crash-proof database:
 after power loss, inspect the lockfile and rerun preparation before building.
 
-Review and commit the manifest, six `MIHOMO_NOTICE.txt` files and six
-`service/core-hashes.json` files. The latter preserve legacy Clash and macOS system
+Review and commit the manifest, the shared `app/main/resources/notices/MIHOMO_NOTICE.txt` and the six target-specific `service/core-hashes.json` files. The latter preserve legacy Clash and macOS system
 proxy helper hashes and the Windows `wintun.dll` dependency hashes while pinning the new Mihomo digest. Run `npm test`, then the
 appropriate platform packaging and runtime checks. Binaries and caches must stay
 out of Git; an architecture test rejects indexed Mihomo executable paths.

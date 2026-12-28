@@ -156,7 +156,10 @@ async function checkDynamicMenu() {
     groups[1].submenu[1].click();
     await new Promise((resolve) => setImmediate(resolve));
     assert.deepEqual(requests.at(-1), ["put", "/proxies/Auto", { name: "Slow" }]);
-    assert.deepEqual(dynamicCalls.slice(-2), [["persist-selected-proxy"], ["break-connections", "Auto"]]);
+    assert.deepEqual(dynamicCalls.slice(-2), [
+        ["persist-selected-proxy", "Auto", "Slow"],
+        ["break-connections", "Auto"]
+    ]);
 
     menu.find((item) => item.id === "system-proxy").click({ checked: false });
     menu.find((item) => item.id === "mode-global").click();

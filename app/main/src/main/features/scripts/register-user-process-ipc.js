@@ -1,5 +1,6 @@
 // @ts-check
 "use strict";
+const { registerQuitCleanup } = require("../../core/native/quit-cleanup");
 
 const { IPC_CHANNELS } = require("../../../shared/core/ipc/contracts");
 const { SavedScriptRepository, SavedScriptSettingsError } = require("./saved-script-repository");
@@ -171,7 +172,7 @@ class UserProcessService {
 function registerUserProcessIpc(dependencies) {
     const service = new UserProcessService(dependencies);
     dependencies.ipcMain.handle(IPC_CHANNELS.USER_PROCESSES_START, (event, home) => service.execute(event, home));
-    dependencies.app.once("will-quit", () => service.close());
+    registerQuitCleanup(dependencies.app, () => service.close());
     return service;
 }
 module.exports = { SavedProcessCatalog, UserProcessService, registerUserProcessIpc };

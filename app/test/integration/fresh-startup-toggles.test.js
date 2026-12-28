@@ -106,7 +106,6 @@ for (const core of ["mihomo", "clash"])
                         async killSpawned() {},
                         async startUserProcesses() {},
                         async checkForUpdate() {},
-                        async profileUpdater() {},
                         $alert: async (message) => {
                             alerts.push(message);
                         }

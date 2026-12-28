@@ -414,6 +414,49 @@ test("profile download through Clash uses Axios with an authenticated loopback p
     }
 });
 
+test("subscription HTTP failures expose only a numeric status and never parse or commit the body", async () => {
+    const { createTranslator } = require("../../main/src/shared/core/i18n/language");
+    const marker = require("node:crypto").randomUUID();
+    const url = `https://example.invalid/${marker}?key=${marker}`;
+    for (const proxy of [true, false]) {
+        const planner = new ProfileDownloadPlanner({
+            store: { state: { app: { profiles: { files: [] }, settings: { updateProfileThroughClashProxy: proxy } } } },
+            getLanguage: () => createTranslator(proxy ? 1 : 0)
+        });
+        let parsed = false;
+        planner.processing.parseProfile = () => {
+            parsed = true;
+        };
+        for (const status of [404, marker, 999]) {
+            const request = async () => {
+                throw Object.assign(Error(url), {
+                    response: { status, data: marker, headers: { "X-Private": marker } }
+                });
+            };
+            if (proxy) planner.requests.proxiedRequest = request;
+            else planner.requests.directRequest = request;
+            const failure = await planner.downloadProfile({ url });
+            assert.ok(!JSON.stringify(failure).includes(marker));
+            assert.equal(failure.result.httpStatus, status === 404 ? 404 : undefined);
+            assert.deepEqual([failure.mutations, failure.writes, failure.checks], [[], [], []]);
+        }
+        for (const status of [401, 404, 500, 99, 600, 200.1, marker, null]) {
+            const request = async () => ({ status, data: `proxies: []\n# ${marker}`, headers: { "X-Debug": marker } });
+            if (proxy) planner.requests.proxiedRequest = request;
+            else planner.requests.directRequest = request;
+            const failure = await planner.downloadProfile({ url, headersString: `X-Private: ${marker}` });
+            assert.equal(failure.result.success, false);
+            assert.ok(!JSON.stringify(failure).includes(marker));
+            if (Number.isInteger(status) && status >= 100 && status <= 599) {
+                assert.equal(failure.result.httpStatus, status);
+                assert.ok(failure.result.message.includes(String(status)));
+            } else assert.equal(failure.result.httpStatus, undefined);
+            assert.equal(parsed, false);
+            assert.deepEqual([failure.mutations, failure.writes, failure.checks], [[], [], []]);
+        }
+    }
+});
+
 test("profile metadata parsers keep legacy fallbacks", () => {
     assert.deepEqual(parseHeaderString("A: one\nB: two"), { A: "one", B: "two" });
     assert.deepEqual(parseHeaderString("broken"), {});

@@ -1,8 +1,8 @@
 # JavaScript quality gates
 
-Run `npm ci` from the repository root. `npm test` runs the portable quality
-commands before the test groups. All tools are pinned in the root lockfile and
-support Node 18. Packaging retains its separate Node 22.12 minimum.
+Run `npm ci` from the repository root. `npm test` runs these quality
+commands before the test groups. CI exercises the test path on Node 18
+and 22.12. Packaging requires Node 22.12 or newer.
 
 ```sh
 npm run lint
@@ -20,12 +20,24 @@ request contents, controller credentials or profile data in diagnostics.
 
 ## Formatting a focused change
 
-Prettier checks each JavaScript file and Vue template against the repository
-configuration. Run `npx prettier --write <file>` on the files you changed and
-review the diff. The comparison normalizes Windows line endings. It needs no
-Git history, allowance file or generated baseline.
+The format check compares whole `.js`, `.d.ts` and `.template.html` files
+under `app/main/src`, `scripts`, `app/test` and `types`. The scanner excludes
+`scripts/refactor`. It normalizes Windows line endings and needs no Git history.
+Use the pinned Prettier on individual files you changed and review the diff.
+
+```sh
+node node_modules/prettier/bin/prettier.cjs --write app/main/src/renderer/entry/create-pages.js
+```
+
+Replace that example path with your own. Avoid rewriting unrelated files.
 
 ## Strict application types
+
+The first half of `npm run typecheck` runs the application source policy and
+compiles templates with the shared compiler. Then `tsc -p jsconfig.json`
+checks the application, its declarations, the declarations under `types/`
+and the fixtures in `app/test/types/`. The ordinary test implementations
+and build scripts are linted separately.
 
 Every JavaScript module under `app/main/src` is part of the strict TypeScript
 project. Start modules with `// @ts-check` for readers and editors. The compiler

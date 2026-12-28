@@ -1,4 +1,4 @@
-/* profiles/server-page: Profiles/Server URL input, action buttons, hints, and progress animations */
+/* profiles/profiles-page: Profiles URL input, action buttons, hints, and progress animations */
 
 input[data-v-820f0efe] {
   cursor: text;
@@ -227,4 +227,40 @@ input[data-v-820f0efe]:focus {
 }
 .cfw-profile-recovery-actions button[data-v-820f0efe]:hover:not(:disabled) {
   background: #8882;
+}
+
+.cfw-profile-status[data-v-820f0efe] {
+  display: flex;
+  align-items: stretch;
+  gap: 12px;
+  margin: 84px 24px 4px 30px;
+  padding: 10px 14px;
+  border: 1px solid #c99a30;
+  border-radius: 8px;
+  color: var(--fgc);
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-line;
+  max-height: 32%;
+}
+.cfw-profile-status span[data-v-820f0efe] {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+}
+.cfw-profile-status .cfw-profile-recovery-actions[data-v-820f0efe] {
+  align-self: center;
+  flex: none;
+  flex-direction: column;
+}
+.cfw-profile-status + .list-view[data-v-820f0efe] {
+  flex: 1;
+  min-height: 0;
+  margin-top: 0;
+}
+.cfw-profile-startup[data-v-820f0efe] {
+  margin-left: 8px;
+  font-size: 12px;
+  white-space: nowrap;
 }

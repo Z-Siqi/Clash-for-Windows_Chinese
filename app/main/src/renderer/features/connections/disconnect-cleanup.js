@@ -4,8 +4,8 @@
 // Capture before disabling a proxy, then close only that snapshot after success.
 // A bulk DELETE would also kill connections established after the user turned it off.
 /** @typedef {{id?:string,metadata?:{type?:string}}} Connection */
-/** @typedef {{isReady:()=>boolean,getConnections:(options:object)=>Promise<{status:number,data?:{connections?:Connection[]}}>,closeConnection:(id:string,options:object)=>Promise<{status:number}>}} CleanupApi */
-/** @typedef {{api?:CleanupApi,settings?:{connProxyDisconnect?:boolean},disconnecting:boolean,scope?:string,includeSocks?:boolean,onError?:()=>void}} CleanupOptions */
+/** @typedef {{isReady:()=>boolean,getConnections:(options:object)=>Promise<{status:number,data?:{connections?:Connection[]|null}}>,closeConnection:(id:string,options:object)=>Promise<{status:number}>}} CleanupApi */
+/** @typedef {{api?:CleanupApi,settings?:{connProxyDisconnect?:boolean},disconnecting:boolean,scope?:string,includeSocks?:boolean,verifyTunOff?:()=>Promise<boolean>,onError?:()=>void}} CleanupOptions */
 
 /** @param {Connection} connection @param {string} scope @param {boolean} includeSocks */
 function matchesInbound(connection, scope, includeSocks) {
@@ -13,6 +13,7 @@ function matchesInbound(connection, scope, includeSocks) {
     const type = String(connection?.metadata?.type || "")
         .toLowerCase()
         .replace(/[\s_-]/g, "");
+    if (scope === "tun") return type === "tun";
     if (["socks", "socks4", "socks5"].includes(type)) return includeSocks === true;
     // Legacy Clash calls CONNECT "HTTP CONNECT"; Mihomo reports "HTTPS".
     if (scope === "system") return ["http", "https", "httpconnect"].includes(type);
@@ -46,11 +47,14 @@ class DisconnectCleanup {
         /** @type {string[]} */
         let ids;
         try {
-            const response = await api.getConnections({ timeout: 1000 });
-            if (response.status !== 200 || !Array.isArray(response.data?.connections)) throw Error("Invalid snapshot");
+            const { status, data } = await api.getConnections({ timeout: 1000 });
+            if (status !== 200 || !data || !Object.hasOwn(data, "connections")) throw Error("Invalid snapshot");
+            // Mihomo serializes an empty tracker slice as null. Clash sends [].
+            if (data.connections === null) return noop;
+            if (!Array.isArray(data.connections)) throw Error("Invalid snapshot");
             ids = [
                 ...new Set(
-                    response.data.connections
+                    data.connections
                         .filter((connection) => matchesInbound(connection, scope, includeSocks))
                         .map((connection) => connection?.id)
                         .filter(/** @returns {id is string} */ (id) => typeof id === "string" && id.length > 0)
@@ -65,6 +69,13 @@ class DisconnectCleanup {
         return async (success) => {
             if (!success || consumed) return;
             consumed = true;
+            if (scope === "tun" && ids.length) {
+                try {
+                    if (!(await this.#options.verifyTunOff?.())) return onError();
+                } catch {
+                    return onError();
+                }
+            }
             let index = 0,
                 failed = false;
             // Bound parallel controller requests even when many connections are present.

@@ -1,5 +1,6 @@
 // @ts-check
 "use strict";
+const { registerQuitCleanup } = require("../../core/native/quit-cleanup");
 
 const { IPC_CHANNELS } = require("../../../shared/core/ipc/contracts");
 const { sendToRenderer } = require("../../core/native/ipc-sender");
@@ -14,7 +15,8 @@ const { sendToRenderer } = require("../../core/native/ipc-sender");
 /**
  * @typedef {{BrowserWindow:new(options:IndicatorWindowOptions)=>IndicatorWindow,
  * nativeImage:{createFromDataURL:(url:string)=>IndicatorImage,createFromPath:(file:string)=>IndicatorImage},
- * app:{once?:(event:'will-quit',callback:()=>void)=>unknown},path:Pick<typeof import("node:path"),"join">,
+ * app:Partial<Pick<import("electron").App,"once"|"on"|"removeListener">> & {isQuiting?:boolean},
+ * path:Pick<typeof import("node:path"),"join">,
  * staticRoot:string,preloadPath:string,getTray:()=>{setImage:(image:IndicatorImage)=>void}|null|undefined,
  * platform?:NodeJS.Platform}} SpeedIndicatorDependencies
  */
@@ -178,11 +180,24 @@ function registerSpeedIndicator(dependencies) {
         if (typeof dataUrl !== "string" || typeof width !== "number" || typeof backgroundColor !== "string") return;
         return indicator.update(dataUrl, width, backgroundColor);
     });
-    dependencies.app.once?.("will-quit", () => {
+    const { app, platform = process.platform } = dependencies;
+    function dispose() {
         void indicator.dispose().catch(() => {
             // Electron may already have destroyed native windows during quit.
         });
-    });
+    }
+    // Electron cannot reach will-quit while the non-closable window is open.
+    // The core's earlier before-quit handler can still defer an explicit quit.
+    /** @param {Electron.Event} event */
+    function beforeQuit(event) {
+        if (app.isQuiting && !event.defaultPrevented) dispose();
+    }
+    if (platform === "win32") app.on?.("before-quit", beforeQuit);
+    if (app.once)
+        registerQuitCleanup(app, () => {
+            if (platform === "win32") app.removeListener?.("before-quit", beforeQuit);
+            dispose();
+        });
     return indicator;
 }
 module.exports = { SpeedIndicator, registerSpeedIndicator };

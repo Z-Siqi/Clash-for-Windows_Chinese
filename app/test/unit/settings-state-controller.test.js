@@ -94,6 +94,104 @@ test("a failed edit leaves confirmed state intact, blocks dependent flush and pe
     assert.equal(h.state.settings.second, 4);
 });
 
+test("a lost fixed-port preference reply is confirmed inside the settings queue before a later edit", async () => {
+    const reading = deferred(),
+        release = deferred();
+    let writes = 0;
+    const h = fixture(async () => {
+        if (++writes === 1) throw Error("private missing acknowledgement");
+    });
+    h.state.settings.randomMixedPort = true;
+    h.owner.dependencies.repository.loadAsync = async (directory) => {
+        assert.equal(directory, h.state.clashPath);
+        reading.resolve();
+        await release.promise;
+        return { randomMixedPort: false, unrelated: "external" };
+    };
+    const fixed = h.owner.run(h.context, "patch", { obj: { randomMixedPort: false } });
+    const next = h.owner.run(h.context, "patch", { obj: { first: 2 } });
+    await Promise.race([reading.promise, fixed]);
+    assert.equal(writes, 1);
+    assert.equal(h.state.settings.randomMixedPort, true);
+    release.resolve();
+    assert.deepEqual(await Promise.all([fixed, next]), [true, true]);
+    await h.owner.flush();
+    assert.deepEqual(
+        h.writes.map((value) => [value.randomMixedPort, value.first]),
+        [
+            [false, 0],
+            [false, 2]
+        ]
+    );
+    assert.equal(h.state.settings.unrelated, undefined);
+    assert.equal(h.writes[1].unrelated, "external");
+    assert.equal(h.state.settings.randomMixedPort, false);
+});
+
+test("a recovery read is bound to its directory and cannot be used to publish another directory's preferences", async () => {
+    let failed = false;
+    const h = fixture(async () => {
+        if (!failed) {
+            failed = true;
+            throw Error("missing reply");
+        }
+    });
+    let move = false;
+    h.owner.dependencies.repository.loadAsync = async () => {
+        if (move) h.state.clashPath = "other";
+        return { randomMixedPort: false, theme: 1 };
+    };
+    await h.owner.run(h.context, "patch", { obj: { randomMixedPort: false } });
+    move = true;
+    assert.equal(await h.owner.run(h.context, "patch", { obj: { first: 1 } }), false);
+    assert.equal(h.writes.length, 1);
+    assert.equal(h.published.length, 1);
+    assert.equal(h.state.settings.theme, undefined);
+    await h.owner.run(h.context, "patch", { obj: { first: 2 } });
+    assert.equal(h.writes[1].theme, undefined);
+});
+
+test("only a confirmed single fixed-port edit may use preference readback", async () => {
+    for (const fault of ["other", "many", "random", "replace", "changed", "missing", "unknown", "denied", "move"]) {
+        const h = fixture(async () => {
+            throw Error("private settings error");
+        });
+        let reads = 0;
+        h.state.settings.randomMixedPort = true;
+        h.owner.dependencies.repository.loadAsync = async () => {
+            reads++;
+            if (fault === "move") h.state.clashPath = "another-home";
+            if (fault === "denied") throw Error("private read error");
+            if (fault === "missing") return {};
+            return { randomMixedPort: fault === "changed" ? true : fault === "unknown" ? "false" : false };
+        };
+        const obj =
+            fault === "many"
+                ? { randomMixedPort: false, first: 4 }
+                : fault === "other"
+                  ? { second: 1 }
+                  : { randomMixedPort: fault === "random" };
+        const action = h.owner.run(h.context, fault === "replace" ? "replace" : "patch", { obj });
+        if (fault === "move") assert.equal(await action, false);
+        else {
+            await assert.rejects(action, (error) => {
+                assert.equal(error.code, "CFW_SETTINGS_PERSIST_FAILED");
+                assert.equal(
+                    error.reason,
+                    ["missing", "unknown", "denied"].includes(fault) ? "unconfirmed" : undefined
+                );
+                assert.doesNotMatch(error.message, /private/);
+                return true;
+            });
+            await assert.rejects(h.owner.flush(), { code: "CFW_SETTINGS_PERSIST_FAILED" });
+        }
+        assert.equal(reads, ["other", "many", "random", "replace"].includes(fault) ? 0 : 1);
+        assert.equal(h.state.settings.randomMixedPort, true);
+        assert.deepEqual(h.published, []);
+        assert.equal(h.writes.length, 1);
+    }
+});
+
 test("async settings proxies expose only confirmed values, isolate nested reads and report failed writes", async () => {
     const gate = deferred(),
         entered = deferred();

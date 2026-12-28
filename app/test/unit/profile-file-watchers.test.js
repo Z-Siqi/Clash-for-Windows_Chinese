@@ -4,6 +4,117 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
 const { ProfileFileWatchers } = require("../../main/src/main/features/profiles/profile-file-watchers");
+const { createHash } = require("node:crypto");
+if (!globalThis.crypto) globalThis.crypto = require("node:crypto").webcrypto;
+
+test("only the current watch, published file identity and unchanged bytes can identify an internal update", async () => {
+    const sender = { isDestroyed: () => false },
+        events = [];
+    const original = { isFile: () => true, isSymbolicLink: () => false, ino: 1n, dev: 2n, mtimeNs: 3n, size: 3n };
+    let actual = original,
+        source = "one",
+        change,
+        next,
+        pause;
+    const owner = new ProfileFileWatchers({
+        files: {
+            watch(_folder, callback) {
+                change = callback;
+                return Object.assign(new EventEmitter(), {
+                    close() {
+                        this.emit("close");
+                    }
+                });
+            },
+            stat: async () => {
+                if (!actual) throw Error("identity unavailable");
+                return actual;
+            }
+        },
+        snapshots: {
+            load: async () => ({ files: [{ time: "one.yml" }, { time: "other.yml" }] }),
+            read: async () => {
+                if (pause) {
+                    const hold = pause;
+                    pause = undefined;
+                    hold.started.resolve();
+                    await hold.finished.promise;
+                    throw Error("old file was replaced");
+                }
+                return source;
+            }
+        },
+        notifications: {
+            notify(_sender, filename, kind, ...details) {
+                events.push([filename, kind, ...details]);
+                next.resolve();
+            }
+        }
+    });
+    const publish = { stat: original, digest: createHash("sha256").update("one").digest("hex"), kind: "download" };
+    async function verify(kind, filename = "one.yml", ...details) {
+        next = deferred();
+        change("rename", filename);
+        await next.promise;
+        assert.deepEqual(events.pop(), [filename, kind, ...details]);
+    }
+    assert.equal(owner.capture(sender), undefined);
+    await owner.start(sender, "dir");
+    const record = owner.capture(sender);
+    record("other", "one.yml", publish);
+    await verify(undefined);
+    record("dir", "one.yml", publish);
+    await verify("download");
+    await verify("download");
+    await verify(undefined, "other.yml");
+    const hold = (pause = { started: deferred(), finished: deferred() });
+    change("rename", "one.yml");
+    await hold.started.promise;
+    record("dir", "one.yml", { ...publish });
+    await verify("download");
+    hold.finished.resolve();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(events, [], "a stale failed read cannot override a subsequent identified write");
+    source = "two";
+    await verify(undefined);
+    source = "one";
+    await verify(undefined);
+    const receipt = { committed: false };
+    const editor = { ...publish, kind: 42, receipt };
+    actual = { ...original, ino: 77n };
+    record("dir", "one.yml", editor);
+    await verify(undefined);
+    receipt.committed = true;
+    record("dir", "one.yml", editor);
+    await verify("replaced-edit", "one.yml", 42);
+    await verify(undefined);
+    actual = undefined;
+    record("dir", "one.yml", editor);
+    await verify(undefined);
+    actual = original;
+    record("dir", "one.yml", editor);
+    await verify(42);
+    source = "different";
+    await verify("replaced-edit", "one.yml", 42);
+    source = "one";
+    record("other", "one.yml", editor);
+    await verify(undefined);
+    for (const edit of [{ ino: 2n }, { mtimeNs: 9n }, { size: 4n }, { dev: 4n }, { isSymbolicLink: () => true }]) {
+        record("dir", "one.yml", publish);
+        actual = { ...original, ...edit };
+        await verify(undefined);
+        actual = original;
+        await verify(undefined);
+    }
+    await owner.start(sender, "dir");
+    record("dir", "one.yml", publish);
+    await verify(undefined);
+    actual = { ...original, ino: 77n };
+    record("dir", "one.yml", editor);
+    await verify(undefined);
+    assert.equal(owner.capture({ isDestroyed: () => false }), undefined);
+    await owner.dispose();
+});
 
 function deferred() {
     let resolve;

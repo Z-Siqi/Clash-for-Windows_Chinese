@@ -1,6 +1,21 @@
 // @ts-check
 "use strict";
 
+/** @typedef {{time:string,directory:string,url?:unknown,saveOnly?:boolean,refreshOnly?:boolean,matchesDownload?:(digest:string)=>boolean}} ProfileCandidate */
+/** @typedef {{matchesFailure:()=>boolean, check:(current:()=>boolean)=>Promise<boolean>|undefined}} ProfileFileReview */
+/** @typedef {{phase:"applying"|"applied"|"failed"|"partial"|"unknown"|"unsaved"|"unconfirmed",directory:string,coreRevision?:number,runningTime?:string,pendingTime?:string,pendingRefresh?:"running"|"unconfirmed",message?:string|null,startupTunUnconfirmed?:boolean,wifiTunPending?:boolean,selectionError?:string|null,warnings?:string[],unsavedProxyGroups?:string[],unrestored?:{name:string,now:string}[]}} ProfileActivation */
+
+// A background event may continue an explicit pending selection. Refreshing
+// an already running file must not make it the next startup selection.
+/** @param {ProfileActivation|null|undefined} status @param {string|undefined} directory @param {number|undefined} coreRevision */
+function profileRefreshTarget(status, directory, coreRevision) {
+    if (!status || status.phase === "unknown" || status.directory !== directory || status.coreRevision !== coreRevision)
+        return;
+    const pending = status.phase === "applying";
+    const time = pending ? status.pendingTime : status.runningTime;
+    if (time) return { time, refreshOnly: !pending || !!status.pendingRefresh };
+}
+
 /** Coordinates snapshots with the refresh queue for each controller client. */
 class ProfileRefreshState {
     /** @type {WeakMap<object,Promise<unknown>>} */
@@ -44,4 +59,10 @@ function readStableProfileState(api, read) {
 function waitForProfileRefresh(api) {
     return state.wait(api);
 }
-module.exports = { ProfileRefreshState, trackProfileRefresh, readStableProfileState, waitForProfileRefresh };
+module.exports = {
+    ProfileRefreshState,
+    profileRefreshTarget,
+    trackProfileRefresh,
+    readStableProfileState,
+    waitForProfileRefresh
+};

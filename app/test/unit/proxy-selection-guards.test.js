@@ -90,6 +90,24 @@ test("an ordinary refresh of the same profile does not discard a valid node sele
     assert.deepEqual(effects, ["persist", "disconnect"]);
 });
 
+test("a confirmed re-selection identifies its exact group and choice only in the original application", async () => {
+    for (const change of ["same", "coreRunRevision", "profileApplyRevision", "profilesPath"]) {
+        const { vm, effects, owner } = fixture();
+        Object.assign(owner, {
+            coreRunRevision: 1,
+            profileApplyRevision: 2,
+            profilesPath: "first",
+            profileActivation: { directory: "first", runningTime: "one", coreRevision: 1, phase: "applied" },
+            persistSelectedProxy: (...args) => effects.push(args)
+        });
+        await vm.fetchData();
+        const pending = vm.switchProxy("Auto", "old");
+        if (change !== "same") owner[change] = change === "profilesPath" ? "second" : 3;
+        await pending;
+        assert.deepEqual(effects, change === "same" ? [["Auto", "old"], "disconnect"] : [], change);
+    }
+});
+
 test("rapid selections serialize within one group, preserve other groups and publish successful core choices", async () => {
     const { vm, effects } = fixture();
     vm.proxies = ["Auto", "Other"].map((name) => ({ name, data: { now: "old", all: [] } }));
@@ -173,6 +191,30 @@ test("failed selections release their group queue and queued choices cannot cros
     assert.deepEqual(effects, []);
     await vm.switchProxy("Auto", "current");
     assert.equal(vm.proxies[0].data.now, "current");
+});
+
+test("a late proxy read failure cannot clear a newer selection, controller or page", async () => {
+    for (const reason of ["newer", "selected", "controller", "profile", "left"]) {
+        const { vm, page } = fixture();
+        await vm.fetchData();
+        let fail;
+        const read = vm.clashApi.getProxies;
+        vm.clashApi.getProxies = () =>
+            new Promise((_, reject) => {
+                fail = reject;
+            });
+        const request = vm.fetchData();
+        vm.clashApi.getProxies = read;
+        if (reason === "newer") await vm.fetchData();
+        if (reason === "selected") await vm.switchProxy("Auto", "new");
+        if (reason === "controller") vm.clashApi = { ...vm.clashApi };
+        if (reason === "profile") vm.currentProfilePayload = {};
+        if (reason === "left") page.beforeRouteLeave.call(vm, {}, {}, () => {});
+        fail(Error("synthetic rejection"));
+        await request;
+        assert.equal(vm.proxyReadFailed, false);
+        assert.equal(vm.proxies[0].data.now, reason === "selected" ? "new" : "old");
+    }
 });
 
 test("retiring Proxies drops late controller reads and queued selection side effects", async () => {

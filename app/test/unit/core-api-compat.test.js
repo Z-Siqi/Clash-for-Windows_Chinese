@@ -6,7 +6,7 @@ const path = require("node:path");
 
 const root = path.resolve(__dirname, "../../..");
 const { test } = require("node:test");
-const { createGeneralPageWorkflow } = require("../../main/src/renderer/features/clash-core/general-page-workflow");
+const { createGeneralPageOptions } = require("../../main/src/renderer/features/clash-core/general-page-options");
 const { normalizeCoreVersion, normalizeStructuredLog, parseCoreLogLine, normalizeConnectionsSnapshot } = require(
     path.join(root, "app/main/src/shared/features/clash-core/core-api-compat")
 );
@@ -49,6 +49,28 @@ assert.deepEqual(parseCoreLogLine("13:29:14 INF [TCP] example.com"), {
     fields: []
 });
 
+test("quoted log fields close only after an even run of backslashes", () => {
+    const prefix = 'time="today" level=info msg=';
+    for (const count of [0, 1, 2, 3, 1000, 1001]) {
+        const slashes = "\\".repeat(count);
+        const suffix = count % 2 ? '"tail"' : '"';
+        const parsed = parseCoreLogLine(prefix + '"' + slashes + suffix + ' key="a\\tb"');
+        assert.equal(parsed.message, "\\".repeat(Math.floor(count / 2)) + (count % 2 ? '"tail' : ""));
+        assert.deepEqual(parsed.fields, [{ key: "key", value: "a\\tb" }]);
+    }
+    for (const bad of [
+        '"unclosed\\"',
+        '"closed"trailing',
+        "ok bad key=value",
+        "ok bad\tkey=value",
+        "ok =x",
+        "ok " + "k".repeat(100000)
+    ]) {
+        assert.equal(parseCoreLogLine(prefix + bad), null);
+    }
+    assert.deepEqual(parseCoreLogLine(prefix + "ok\tkey=x=y").fields, [{ key: "key", value: "x=y" }]);
+});
+
 assert.deepEqual(
     normalizeConnectionsSnapshot({
         uploadTotal: 0,
@@ -76,7 +98,7 @@ for (const [core, data, display] of [
     ["mihomo", {}, "Unknown"]
 ]) {
     test(`General displays the semantic version response for ${core}: ${display}`, async () => {
-        const workflow = createGeneralPageWorkflow({
+        const workflow = createGeneralPageOptions({
             cache: { get: () => undefined },
             keys: {},
             connectedStatus: "connected"

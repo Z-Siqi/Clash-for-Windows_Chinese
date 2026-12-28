@@ -2,6 +2,7 @@
 "use strict";
 
 const { sleep: delay } = require("../../../shared/core/time/delay");
+const { applicationConsole } = require("../../core/native/application-console");
 
 const { execFileAsync } = require("../../../shared/core/process/commands");
 const { tapRouteState, TapAddressPolicy } = require("./tap-route-state");
@@ -38,7 +39,7 @@ class TunRuntime {
     constructor(dependencies) {
         this.#dependencies = {
             ...dependencies,
-            logger: dependencies.logger || console,
+            logger: dependencies.logger || applicationConsole,
             sleep: dependencies.sleep || delay,
             now: dependencies.now || (() => performance.now())
         };
@@ -141,8 +142,11 @@ class TunRuntime {
             const complete = (error, stdout, stderr) => {
                 if (/CFW_TAP_SETUP_TIMEOUT/.test(`${stdout || ""}\n${stderr || ""}`)) {
                     reject(
-                        new Error(
-                            "TAP adapter configuration is not complete after the setup deadline. Retry once Windows has finished initializing the adapter."
+                        Object.assign(
+                            new Error(
+                                "TAP adapter configuration is not complete after the setup deadline. Retry once Windows has finished initializing the adapter."
+                            ),
+                            { code: "CFW_TAP_TIMEOUT" }
                         )
                     );
                     return;
@@ -175,7 +179,10 @@ class TunRuntime {
         if (platform !== "win32") return false;
         // This installer and its kernel driver target Windows x64 only.
         if (arch !== "x64")
-            throw new Error("The packaged TAP driver is unavailable for this architecture; use native TUN Mode");
+            throw Object.assign(
+                new Error("The packaged TAP driver is unavailable for this architecture; use native TUN Mode"),
+                { code: "CFW_TAP_ARCH" }
+            );
         const folder = path.join(filesPath, "win", "common", "tun2socks");
         const tapArch = "amd64";
         const script = path.join(folder, `${install ? "add" : "remove"}_tap_device.bat`);
@@ -193,14 +200,23 @@ class TunRuntime {
         }
         const actual = await this.#queryTapState();
         if (actual.needsUpgrade)
-            throw Error("TAP driver update could not be confirmed. Check Windows for a pending restart.");
+            throw Object.assign(
+                Error("TAP driver update could not be confirmed. Check Windows for a pending restart."),
+                { code: "CFW_TAP_RESTART" }
+            );
         if (actual.configured) return true;
         if (actual.exists)
-            throw Error(
-                "TAP is installed, but its address, mask, gateway or DNS configuration is incomplete. Retry TAP setup; the driver does not need to be installed again."
+            throw Object.assign(
+                Error(
+                    "TAP is installed, but its address, mask, gateway or DNS configuration is incomplete. Retry TAP setup; the driver does not need to be installed again."
+                ),
+                { code: "CFW_TAP_INCOMPLETE" }
             );
         if (commandError) throw commandError;
-        if (succeeded) throw Error("The TAP installer exited, but the configured cfw-tap adapter was not found.");
+        if (succeeded)
+            throw Object.assign(Error("The TAP installer exited, but the configured cfw-tap adapter was not found."), {
+                code: "CFW_TAP_MISSING"
+            });
         return false;
     }
 

@@ -8,7 +8,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const yaml = require("../../main/node_modules/yaml");
-const { DEFAULT_MIXIN } = require("../../main/src/renderer/features/clash-core/general-page-workflow");
+const { DEFAULT_YAML_MIXIN: DEFAULT_MIXIN } = require("../../main/src/shared/core/config/mixin-defaults");
 const { prepareProfile } = require("../../main/src/renderer/features/profiles/prepare-profile");
 const { buildTunConfig } = require("../../main/src/renderer/features/tun/build-tun-config");
 

@@ -29,13 +29,13 @@ function createHomeRuntimeMethods(runtime) {
         spawnClash: forward((owner) => owner.core.spawn()),
         getClashStatus: forward((owner) => owner.core.status()),
         waitForCoreReady: forward((owner) => owner.core.ready()),
+        // Explicit preparation can require another apply. A subscription arriving at startup
+        // waits for the existing result in profile-methods instead of requesting a second apply.
         prepareStartupProfiles: forward((owner, /** @type {() => unknown} */ action) =>
             owner.coordination.prepare(owner.home, action)
         ),
         applyStartupProfile: forward((owner) => owner.coordination.apply(owner.home)),
-        profileUpdater: forward((owner) => owner.updates.update()),
         checkForUpdate: forward((owner) => owner.content.check()),
-        preDownloadAds: forward((owner) => owner.content.ads()),
         rebindShortcut: forward(
             (
                 owner,

@@ -48,6 +48,9 @@ test("i18n preserves migrated catalogs apart from reviewed additions and copy up
     };
     const chinese = require("../../main/src/shared/core/i18n/locales/zh-CN.json");
     const renamedChineseMessages = {
+        lightweightModeDescribeStart:
+            "关闭仪表板后打开以终止应用程序进程,\n            但保持 Clash Core 在后台运行。\n            届时，CFW 提供的大部分功能将不可用\n            ",
+        TUNmodeDescribe: "类似于虚拟网卡，启用后可代理所有应用。要启用此模式，请先安装服务模式",
         TAPinstallDescribe:
             "名为 “cfw-tap” 的适配器会将您的数据路由到Clash中.\n\n如果弹出安装框, 请继续单击 “下一步”,  直到安装完成",
         TAPdeviceManagement: "虚拟网卡设置管理",
@@ -63,12 +66,17 @@ test("i18n preserves migrated catalogs apart from reviewed additions and copy up
         editMixinContent: "编辑 Mixin 内容"
     };
     const clarifiedEnglishMessages = {
+        lightweightModeDescribeStart:
+            "Turn on to terminate app processes after closing the dashboard,\n            but keep Clash Core running in the background. Most of the。\n            features provided by CFW will be unavailable then.\n            ",
+        TUNmodeDescribe:
+            "To enable this mode, please install Service Mode first. After enabling, all applications can be proxied.",
         TAPinstallDescribe:
             "An adapter named “cfw-tap” will route your data into clash.\n\n If the installation box pops up, keep clicking “Next”, until the installation is complete.",
         mixinAllowsDescribe: "Mixin allows you to overwrite the original configuration file"
     };
     const additionalMessages = new Set([
         "settingsSaveFailed",
+        "settingsTemporaryWarning",
         "trayDashboard",
         "trayProxyMode",
         "trayMore",
@@ -118,7 +126,14 @@ test("i18n preserves migrated catalogs apart from reviewed additions and copy up
         "profileDirectoryRecoveryFailed",
         "settingsResetRestart",
         "mixedPortChangeFailed",
+        "mixedPortCheckUnknown",
+        "mixedPortCheckFailed",
         "mixedPortSaveFailed",
+        "mixedPortFilesUnconfirmed",
+        "mixedPortUnsaved",
+        "mixedPortUnconfirmed",
+        "mixedPortVerifyFailed",
+        "mixedPortTapFailed",
         "mixedPortRollbackFailed",
         "autoRedirectConfirm",
         "autoRedirectConfirmationPending",
@@ -170,6 +185,22 @@ test("i18n preserves migrated catalogs apart from reviewed additions and copy up
         "legacyTap",
         "legacyTapDescribe",
         "networkAppliedState",
+        "networkCoreTunOn",
+        "networkCoreTunOff",
+        "networkCoreTunUnknown",
+        "tunStillOn",
+        "tunSwitchOff",
+        "tunWifiPending",
+        "profileWifiTunPending",
+        "profileTunUnverified",
+        "tunUnknownOn",
+        "tunStillOff",
+        "tunEnabledByConfig",
+        "tunDisabledByMixin",
+        "networkTapTracked",
+        "networkTapUntracked",
+        "networkTunNotActive",
+        "networkTunStillActive",
         "networkEnabled",
         "networkDisabled",
         "networkTunOverridden",
@@ -206,6 +237,16 @@ test("i18n preserves migrated catalogs apart from reviewed additions and copy up
         "certificateErrorMessage",
         "certificateTrustMessage",
         "dashboardCrashed",
+        "dashboardIsolationFailed",
+        "checkSystemProxyOnExit",
+        "checkDnsOnExit",
+        "retryDashboard",
+        "openDashboard",
+        "confirmDashboard",
+        "dashboardPrivacy",
+        "dashboardPortUnavailable",
+        "dashboardLaunchFailed",
+        "homeDirectoryOpenFailed",
         "reloadDashboard",
         "exitApplication",
         "selectProviderFile",
@@ -245,6 +286,49 @@ test("i18n preserves migrated catalogs apart from reviewed additions and copy up
         "profileApplyError",
         "profileErrorLocation",
         "profileInvalidYaml",
+        "profilePreparationFailed",
+        "profileCoreUnknown",
+        "profileStartupTunUnknown",
+        "profileStartupTunOff",
+        "profileTunRetry",
+        "profileTunReview",
+        "profileTunOverride",
+        "profileProxyUnsaved",
+        "proxySelectionUnconfirmed",
+        "proxyReadFailed",
+        "profileRetrySave",
+        "profileReapplyStartup",
+        "profileNextStartup",
+        "profileModeUnsaved",
+        "profileModeUnassigned",
+        "profileFileChanged",
+        "profileReadFailed",
+        "profileSaveUnconfirmed",
+        "profileSelectionUnsaved",
+        "profileSelectionUnknown",
+        "profileStartupUnknown",
+        "profileNoStartup",
+        "profileEffectsFailed",
+        "profilePreviousAccepted",
+        "profileSettingsUnsaved",
+        "profileDownloadIncomplete",
+        "profileMetadataUnconfirmed",
+        "profileDownloadUnconfirmed",
+        "profileDownloadDeferred",
+        "profileTapRestoreFailed",
+        "profileCleanupWarning",
+        "profileTapStartFailed",
+        "profileTapStopFailed",
+        "tapSetupTimedOut",
+        "tapSetupArchitecture",
+        "tapSetupRestart",
+        "tapSetupIncomplete",
+        "tapSetupMissing",
+        "profileModeFailed",
+        "profileDnsFailed",
+        "profileGroupWarning",
+        "profileCheckChoices",
+        "profileDhcpWarning",
         "tapAdapter",
         "tapPermission",
         "tapPermissionDescribe",
@@ -281,6 +365,69 @@ test("i18n preserves migrated catalogs apart from reviewed additions and copy up
         }
         assert.deepEqual(Object.keys(catalog), Object.keys(chinese));
         const labels = createTranslator(locale);
+        assert.equal(labels.retryDashboard(), locale === "zh-CN" ? "重试" : "Retry");
+        assert.match(
+            labels.dashboardIsolationFailed(),
+            locale === "zh-CN" ? /安全检查.*停止加载.*重试.*退出/ : /security check.*stopped.*Retry or exit/
+        );
+        assert.match(
+            labels.checkSystemProxyOnExit(),
+            locale === "zh-CN"
+                ? /无法确认.*退出后请检查系统代理设置/
+                : /could not confirm.*After exiting, check your system proxy settings/
+        );
+        assert.match(
+            labels.checkDnsOnExit(),
+            locale === "zh-CN"
+                ? /无法确认.*退出后.*检查.*DNS/
+                : /could not confirm.*After exiting, check the DNS servers/
+        );
+        assert.match(
+            labels.mixedPortTapFailed(),
+            locale === "zh-CN" ? /端口已更改.*TAP.*重新应用/ : /port changed.*TAP.*reapply/
+        );
+        assert.match(
+            labels.lightweightModeDescribeStart(),
+            locale === "zh-CN" ? /PAC.*TAP.*DNS.*隐藏.*最小化.*退出/ : /PAC.*TAP.*DNS.*hides.*minimizes.*Quit/
+        );
+        assert.match(labels.networkAppliedState(), locale === "zh-CN" ? /已提交/ : /Submitted/);
+        assert.match(labels.tunSwitchOff(), locale === "zh-CN" ? /开关/ : /switch/);
+        assert.match(
+            labels.profileTunUnverified(),
+            locale === "zh-CN" ? /无法确认.*主页/ : /could not be confirmed.*General/
+        );
+        assert.match(labels.TUNmodeDescribe(), locale === "zh-CN" ? /权限.*路由/ : /permission.*routes/);
+        assert.match(labels.networkCoreTunOff(), locale === "zh-CN" ? /内核.*关闭/ : /off.*core/);
+        assert.match(labels.networkCoreTunOn(), locale === "zh-CN" ? /内核.*开启/ : /on.*core/);
+        assert.match(labels.networkCoreTunUnknown(), locale === "zh-CN" ? /未确认/ : /unconfirmed/);
+        assert.match(
+            labels.profileStartupTunUnknown(),
+            locale === "zh-CN" ? /启动配置.*主页.*关闭 TUN/ : /startup profile.*turning TUN off.*General/
+        );
+        assert.ok(labels.profileStartupTunUnknown().includes(labels.general()));
+        assert.ok(labels.tunUnknownOn().includes(labels.profiles()));
+        assert.ok(
+            labels
+                .profileStartupTunOff({ action: labels.profileReapplyStartup() })
+                .includes(labels.profileReapplyStartup())
+        );
+        assert.match(
+            labels.profileTunRetry(),
+            locale === "zh-CN" ? /开关未更改.*启动.*再/ : /switch has not changed.*starting.*again/
+        );
+        assert.match(labels.profileTunReview(), locale === "zh-CN" ? /配置覆写.*再次开启/ : /Mixin.*turn TUN on again/);
+        assert.ok(labels.profileTunReview().includes(labels.profiles()));
+        assert.match(
+            labels.profileTunOverride(),
+            locale === "zh-CN" ? /配置文件.*配置覆写.*TUN/ : /profile or Mixin.*TUN/
+        );
+        const reason = labels.profileCoreUnknown();
+        assert.equal(labels.profileApplyError({ reason, location: "" }), reason);
+        const location = labels.profileErrorLocation({ line: 5, column: 2 });
+        assert.equal(
+            labels.profileApplyError({ reason: labels.profileInvalidYaml(), location }),
+            labels.profileInvalidYaml() + location
+        );
         for (const [key, value] of Object.entries(catalog)) {
             assert.deepEqual(labels.t(key), value, `${locale}/${key}`);
             assert.deepEqual(labels[key](), value, `page adapter ${locale}/${key}`);

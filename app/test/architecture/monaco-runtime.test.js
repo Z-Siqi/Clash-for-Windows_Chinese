@@ -42,6 +42,8 @@ test("Monaco is a pinned build-time dependency loaded before the renderer", () =
     for (const process of [{ sandboxed: true }, { sandboxed: false }, {}]) {
         const context = {
             process,
+            document: { addEventListener() {} },
+            addEventListener() {},
             require(name) {
                 assert.equal(name, "electron");
                 return { ipcRenderer: {}, webFrame: { setIsolatedWorldInfo() {} } };
@@ -49,6 +51,7 @@ test("Monaco is a pinned build-time dependency loaded before the renderer", () =
         };
         require("node:vm").runInNewContext(preload, context);
         assert.equal(context.__CFW_HOST__.rendererSandboxed, process.sandboxed === true);
+        assert.equal(context.__CFW_HOST__.electron, undefined);
         assert.ok(Object.isFrozen(context.__CFW_HOST__));
     }
 

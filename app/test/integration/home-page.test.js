@@ -231,7 +231,7 @@ test("Home page: occupied mixed port dialog can select, verify, and persist a ra
     let selectedPort = 0;
     const page = homePage({
         net,
-        getPort,
+        getPort: () => getPort({ host: "127.0.0.1" }),
         showMessageBox: async (options) => {
             assert.equal(options.buttons.length, 3);
             return { response: 1 };
@@ -271,13 +271,15 @@ test("Home page: occupied mixed port dialog can select, verify, and persist a ra
 });
 
 test("Home page: occupied mixed port dialog accepts a checked manual port", async () => {
-    const manualPort = await getPort();
+    const manualPort = await getPort({ host: "127.0.0.1" });
     const writes = [],
         commits = [];
-    let selectedPort = 0;
+    let selectedPort = 0,
+        prompts = 0;
     const page = homePage({
         net,
-        showMessageBox: async () => ({ response: 0 }),
+        readMixedPort: async () => 7890,
+        showMessageBox: async () => ({ response: ++prompts === 1 ? 0 : 2 }),
         updateYaml: async (...args) => writes.push(args),
         sleep: async () => {},
         notify() {}
@@ -309,9 +311,101 @@ test("Home page: occupied mixed port dialog accepts a checked manual port", asyn
     await model.resolveMixedPortConflict();
 
     assert.equal(selectedPort, manualPort);
+    assert.equal(prompts, 1);
     assert.equal(model.settings.randomMixedPort, false);
-    assert.deepEqual(writes, [[path.join("profile", "config.yaml"), "mixed-port", manualPort]]);
+    assert.deepEqual(writes, [[path.join("profile", "config.yaml"), "mixed-port", manualPort, 7890]]);
     assert.equal(commits[0].data["mixed-port"], manualPort);
+});
+
+test("manual and random recovery distinguish an inconclusive check from a confirmed collision", async () => {
+    const { createTranslator } = require("../../main/src/shared/core/i18n/language");
+    const { LoopbackPorts } = require("../../main/src/main/features/network/register-port-ipc");
+    const { EventEmitter } = require("node:events");
+    for (const choice of [0, 1])
+        for (const locale of ["zh-CN", "en-US"])
+            for (const fault of ["unknown", "scope", "status", "io"]) {
+                const events = [],
+                    labels = createTranslator(locale);
+                const owner = { mainFrame: {} },
+                    binds = [];
+                const ports = new LoopbackPorts({
+                    getMainWindow: () => ({ webContents: owner }),
+                    clashApi: {
+                        getConfig: async () => {
+                            if (fault === "scope") throw Error("private scope failure");
+                            return {
+                                status: fault === "status" ? 500 : 200,
+                                data: { "allow-lan": fault === "unknown", "bind-address": "fixture.invalid" }
+                            };
+                        }
+                    },
+                    net: {
+                        isIP: require("node:net").isIP,
+                        createServer: () =>
+                            Object.assign(new EventEmitter(), {
+                                listen(options) {
+                                    binds.push([options.host, options.port]);
+                                    this.emit("error", Object.assign(Error("private IO failure"), { code: "EIO" }));
+                                },
+                                close(done) {
+                                    done();
+                                }
+                            })
+                    },
+                    dgram: { createSocket: () => assert.fail("no UDP probe after failed TCP") }
+                });
+                let choices = 0;
+                const page = homePage({
+                    getLanguage: () => labels,
+                    getPort: async () => 24001,
+                    checkMixedPort: async (port) => {
+                        events.push("probe");
+                        return ports.execute({ sender: owner, senderFrame: owner.mainFrame }, "mixed-available", port);
+                    },
+                    showMessageBox: async (options) => {
+                        if (options.type === "error") {
+                            events.push(options.message);
+                            return { response: 0 };
+                        }
+                        return { response: choices++ === 0 ? choice : 2 };
+                    },
+                    updateYaml: async () => events.push("write"),
+                    notify: () => events.push("notify")
+                });
+                const vm = {
+                    ...page.methods,
+                    clashMixedPort: 0,
+                    mixedPort: 7890,
+                    clashPath: "profile",
+                    confData: {},
+                    settings: { randomMixedPort: true },
+                    $input: async () => ({ port: "24001" }),
+                    clashApi: {
+                        getConfig: async () => ({ status: 200, data: { "mixed-port": 0 } }),
+                        patchConfig: async () => {
+                            events.push("patch");
+                            return { status: 400 };
+                        }
+                    },
+                    setConfData() {
+                        events.push("commit");
+                    }
+                };
+                await vm.resolveMixedPortConflict();
+                assert.equal(events.length, 2);
+                assert.equal(events[0], "probe");
+                assert.deepEqual(binds, fault === "io" ? [["127.0.0.1", 24001]] : []);
+                if (fault !== "unknown") {
+                    assert.match(events[1], locale === "zh-CN" ? /端口检测失败.*内核/ : /port check failed.*core/i);
+                    assert.doesNotMatch(events[1], /private|EIO|24001/);
+                } else
+                    assert.match(
+                        events[1],
+                        locale === "zh-CN" ? /无法确认.*权限.*绑定地址/ : /cannot verify.*permissions.*bind address/i
+                    );
+                assert.equal(vm.settings.randomMixedPort, true);
+                assert.equal(vm.clashMixedPort, 0);
+            }
 });
 
 test("Home recovery checks mixed protocol scope for manual and random choices without committing rejected candidates", async () => {
@@ -324,12 +418,14 @@ test("Home recovery checks mixed protocol scope for manual and random choices wi
         let actual = 0;
         const page = homePage({
             getPort: async () => candidates.shift(),
+            readMixedPort: async () => 7890,
             checkMixedPort: async (port) => {
                 checked.push(port);
                 return port !== 24001;
             },
             showMessageBox: async (options) => {
                 messages.push(options);
+                if (messages.length > 3) return { response: 2 };
                 return { response: manual ? 0 : 1 };
             },
             updateYaml: async (...args) => writes.push(args)
@@ -469,6 +565,245 @@ test("Home page: routing mode changes publish both the tray image and menu mode"
     });
     await modePage.watch.mode.handler.call(model, "global");
     assert.deepEqual(calls, ["icon", ["mode-changed", "global"]]);
+});
+
+test("profile-driven modes still update the tray and close connections without writing back into the old card", async () => {
+    const calls = [];
+    const page = homePage({ electron: { ipcRenderer: { send: (...args) => calls.push(args) } } });
+    const model = {
+        ...page.data(),
+        settings: { connMode: true },
+        profilesPath: "fixture",
+        profiles: {
+            index: 0,
+            files: [
+                { time: "a.yml", mode: "rule" },
+                { time: "b.yml", mode: "direct" }
+            ]
+        },
+        updateTrayIcon: () => calls.push("icon"),
+        clashApi: { closeConnections: async () => calls.push("close") },
+        setMode: async ({ mode }) => {
+            await page.watch.mode.handler.call(model, mode);
+            return true;
+        },
+        changeProfile: async () => calls.push("old-write"),
+        patchProfile: async ({ time, patch }) => calls.push([time, patch])
+    };
+    assert.equal(await page.methods.switchMode.call(model, "direct", false), true);
+    assert.deepEqual(calls, ["icon", ["mode-changed", "direct"], "close"]);
+    model.profiles.index = 1;
+    model.profileActivation = {
+        phase: "applied",
+        directory: "fixture",
+        runningTime: "b.yml",
+        coreRevision: model.coreRunRevision
+    };
+    assert.equal(await page.methods.switchMode.call(model, "global"), true);
+    assert.deepEqual(calls.slice(3), ["icon", ["mode-changed", "global"], "close", ["b.yml", { mode: "global" }]]);
+});
+
+test("a proxy snapshot cannot cross pending activation, directory change or A to B to A", async () => {
+    const {
+        saveProxyGroupSelection,
+        pendingProxySelectionTime
+    } = require("../../main/src/renderer/features/profiles/proxy-group-preferences");
+    for (const changed of ["pending", "folder", "generation", "core", "replacement", "headers", "rename", "none"]) {
+        const writes = [];
+        const page = homePage({ saveProxyGroupSelection });
+        const model = {
+            ...page.data(),
+            profilesPath: "original",
+            profileActivation: { phase: "applied", directory: "original", runningTime: "a.yml", coreRevision: 0 },
+            pfs: { index: 0, files: [{ time: "a.yml" }] },
+            clashApi: {
+                getProxies: async () => {
+                    if (changed === "folder") model.profilesPath = "other";
+                    if (changed === "replacement") model.pfs.files[0].url = "different";
+                    if (changed === "headers") model.pfs.files[0].headers = "different";
+                    if (changed === "rename") model.pfs.files[0] = { ...model.pfs.files[0], name: "new" };
+                    if (changed === "generation") model.profileApplyRevision += 2;
+                    if (changed === "core") model.coreRunRevision++;
+                    return { data: { proxies: { group: { type: "Selector", name: "group", now: "DIRECT" } } } };
+                }
+            },
+            changeProfile: async () => writes.push("old-write"),
+            patchProfile: async ({ time, patch }) => writes.push([time, patch])
+        };
+        if (changed === "pending") model.profileApplyCount = 1;
+        const running = page.methods.persistSelectedProxy.call(model);
+        const same = changed === "none" || changed === "rename";
+        assert.equal(pendingProxySelectionTime(model.clashApi), same ? "a.yml" : undefined);
+        await running;
+        assert.equal(pendingProxySelectionTime(model.clashApi), undefined);
+        assert.deepEqual(writes, same ? [["a.yml", { selected: [{ name: "group", now: "DIRECT" }] }]] : []);
+    }
+});
+
+test("manual mode cannot overtake an outstanding PATCH, write to a different card, or disappear during apply", async () => {
+    const page = homePage();
+    for (const scenario of ["pending", "different", "replaced", "reorder", "applying"]) {
+        const calls = [];
+        let reply;
+        const model = {
+            ...page.data(),
+            profilesPath: "fixture",
+            profiles: { index: 0, files: [{ time: "a.yml", url: "origin" }, { time: "b.yml" }] },
+            async setMode({ mode, current }) {
+                calls.push(mode);
+                if (mode === "global")
+                    await new Promise((resolve) => {
+                        reply = resolve;
+                    });
+                if (!current()) return false;
+                calls.push("commit");
+                return true;
+            }
+        };
+        if (scenario === "applying") {
+            model.profileApplyCount = 1;
+            assert.equal(await page.methods.switchMode.call(model, "direct"), false);
+            assert.deepEqual(calls, []);
+            continue;
+        }
+        const pending = page.methods.switchMode.call(model, "global");
+        if (scenario === "pending") assert.equal(await page.methods.switchMode.call(model, "direct"), false);
+        if (scenario === "different") model.profiles.index = 1;
+        if (scenario === "replaced") model.profiles.files[0] = { time: "a.yml", url: "changed" };
+        if (scenario === "reorder") {
+            model.profiles.files.reverse();
+            model.profiles.index = 1;
+        }
+        reply();
+        const valid = scenario === "pending" || scenario === "reorder";
+        assert.equal(await pending, valid);
+        assert.deepEqual(calls, valid ? ["global", "commit"] : ["global"]);
+        assert.equal(await page.methods.switchMode.call(model, "direct"), true);
+    }
+});
+
+test("a current proxy preference save failure is visible and omits repository diagnostics", async () => {
+    const { createTranslator } = require("../../main/src/shared/core/i18n/language");
+    const { saveProxyGroupSelection } = require("../../main/src/renderer/features/profiles/proxy-group-preferences");
+    for (const reason of ["refused", "threw", "retired", "saved"]) {
+        const alerts = [];
+        const labels = createTranslator(1);
+        const page = homePage({
+            saveProxyGroupSelection,
+            getLanguage: () => labels,
+            notify: (...args) => alerts.push(args)
+        });
+        const model = {
+            ...page.data(),
+            profilesPath: "fixture",
+            pfs: { index: 0, files: [{ time: "one.yml" }] },
+            profileActivation: { phase: "applied", directory: "fixture", runningTime: "one.yml", coreRevision: 0 },
+            clashApi: {
+                getProxies: async () => ({
+                    data: { proxies: { group: { type: "Selector", name: "group", now: "DIRECT" } } }
+                })
+            },
+            async patchProfile() {
+                if (reason === "threw") throw Error("private path");
+                if (reason === "retired") model.profileApplyRevision++;
+                return reason === "saved";
+            }
+        };
+        await page.methods.persistSelectedProxy.call(model);
+        if (reason === "refused" || reason === "threw") {
+            assert.equal(alerts.length, 1);
+            assert.equal(alerts[0][1], labels.profileProxyUnsaved());
+        } else assert.deepEqual(alerts, []);
+    }
+});
+
+test("retrying a confirmed routing mode repeats only a failed preference write when Vue sees no mode transition", async () => {
+    const { createTranslator } = require("../../main/src/shared/core/i18n/language");
+    for (const outcome of ["rejected", "refused"]) {
+        const page = homePage({ getLanguage: () => createTranslator(1), electron: { ipcRenderer: { send() {} } } });
+        const writes = [];
+        const requests = [];
+        const model = {
+            ...page.data(),
+            profilesPath: "fixture",
+            profileActivation: { phase: "applied", directory: "fixture", runningTime: "one.yaml", coreRevision: 0 },
+            profiles: { index: 0, files: [{ time: "one.yaml", mode: "rule" }] },
+            settings: {},
+            mode: "rule",
+            updateTrayIcon() {},
+            setMode: async ({ mode }) => {
+                requests.push(mode);
+                if (mode !== model.mode) {
+                    model.mode = mode;
+                    page.watch.mode.handler.call(model, mode).catch(() => {});
+                }
+                return true;
+            },
+            async patchProfile({ time, patch, current }) {
+                assert.ok(current());
+                writes.push([time, patch.mode]);
+                if (writes.length === 1) {
+                    if (outcome === "refused") return false;
+                    throw Error("private write failure");
+                }
+                model.profiles.files[0].mode = patch.mode;
+                return true;
+            }
+        };
+        await assert.rejects(page.methods.switchMode.call(model, "global"), /preference was not saved/);
+        assert.equal(model.mode, "global");
+        assert.equal(model.profiles.files[0].mode, "rule");
+        assert.equal(await page.methods.switchMode.call(model, "global"), true);
+        assert.equal(await page.methods.switchMode.call(model, "global"), true);
+        assert.equal(model.profiles.files[0].mode, "global");
+        assert.deepEqual(requests, ["global", "global", "global"]);
+        assert.deepEqual(writes, [
+            ["one.yaml", "global"],
+            ["one.yaml", "global"]
+        ]);
+    }
+});
+
+test("an unsaved or unconfirmed runtime identity never writes routing or proxy preferences into the saved card", async () => {
+    const { createTranslator } = require("../../main/src/shared/core/i18n/language");
+    const { saveProxyGroupSelection } = require("../../main/src/renderer/features/profiles/proxy-group-preferences");
+    for (const phase of ["partial", "unsaved", "unconfirmed", "unknown", "core", "directory"]) {
+        const page = homePage({
+            getLanguage: () => createTranslator(1),
+            saveProxyGroupSelection,
+            electron: { ipcRenderer: { send() {} } }
+        });
+        const writes = [],
+            requests = [];
+        const model = {
+            ...page.data(),
+            profilesPath: "fixture",
+            profiles: { index: 0, files: [{ time: "a.yaml", mode: "rule" }, { time: "b.yaml" }] },
+            get pfs() {
+                return this.profiles;
+            },
+            profileActivation: {
+                phase: ["core", "directory"].includes(phase) ? "applied" : phase,
+                runningTime: ["core", "directory"].includes(phase) ? "a.yaml" : "b.yaml",
+                directory: phase === "directory" ? "other" : "fixture",
+                coreRevision: phase === "core" ? 2 : 0
+            },
+            mode: "global",
+            settings: {},
+            clashApi: { getProxies: async () => ({ data: { proxies: {} } }) },
+            updateTrayIcon() {},
+            setMode: async ({ mode }) => {
+                requests.push(mode);
+                return true;
+            },
+            patchProfile: async (value) => writes.push(value.time)
+        };
+        await page.watch.mode.handler.call(model, "global");
+        await page.methods.persistSelectedProxy.call(model);
+        await assert.rejects(page.methods.switchMode.call(model, "global"), /Confirm the running and startup profiles/);
+        assert.deepEqual(requests, ["global"]);
+        assert.deepEqual(writes, []);
+    }
 });
 
 test("directory recovery Exit remains retryable after cancellation and retires with its Home", async () => {

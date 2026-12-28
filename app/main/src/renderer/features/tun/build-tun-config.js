@@ -14,23 +14,7 @@ const BASE_FAKE_IP_FILTERS = [
     "*.*.xboxlive.com"
 ];
 
-/**
- * @typedef {{
- *     ipv6?: boolean;
- *     nameServers?: string[];
- *     fallbackServers?: string[];
- *     defaultNameservers?: string[];
- *     fakeIPFilters?: string[];
- *     nameserverPolicy?: Record<string, unknown>;
- *     stackType?: number;
- *     interfaceName?: string;
- *     isAutoDetectInterface?: boolean;
- *     dnsHijacks?: string[];
- *     isAutoRedir?: boolean;
- *     isAutoRedirAutoRoute?: boolean;
- *     mihomoAutoRedirect?: boolean;
- * }} TunSettings
- */
+/** @typedef {import("../../core/storage/application-settings").TunSettings} TunSettings */
 class TunConfigBuilder {
     /** @param {TunSettings} settings @param {string} platform @param {unknown} coreType */
     constructor(settings, platform, coreType) {

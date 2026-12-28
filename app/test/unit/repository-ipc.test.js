@@ -11,6 +11,7 @@ const { registerRepositoryIpc } = require("../../main/src/main/entry/register-re
 const { createRepositoryClients } = require("../../main/src/renderer/core/native/repository-client");
 const { createCoreConfigClient } = require("../../main/src/renderer/core/native/core-config-client");
 const { createTranslator } = require("../../main/src/shared/core/i18n/language");
+if (!globalThis.crypto) globalThis.crypto = require("node:crypto").webcrypto;
 
 function harness(t, injectedFs = fs, coreConfig = false, overrides = {}) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "cfw-repo-ipc-"));
@@ -26,8 +27,8 @@ function harness(t, injectedFs = fs, coreConfig = false, overrides = {}) {
     const webContents = Object.assign(new EventEmitter(), {
         mainFrame,
         isDestroyed: () => false,
-        send(channel, value) {
-            rendererListeners.get(channel)?.({}, value);
+        send(channel, ...args) {
+            rendererListeners.get(channel)?.({}, ...args);
         }
     });
     let settingsHandler;
@@ -84,7 +85,18 @@ function harness(t, injectedFs = fs, coreConfig = false, overrides = {}) {
             }
         }
     });
-    return { root, home, indexHandler, settingsHandler, coreHandler, fileHandler, directoryHandler, event, clients };
+    return {
+        root,
+        home,
+        indexHandler,
+        settingsHandler,
+        coreHandler,
+        fileHandler,
+        directoryHandler,
+        event,
+        clients,
+        settings: repositoryIpc.settings
+    };
 }
 
 test("directory restart freezes old-page persistence until a full restart, without moving profiles", async (t) => {
@@ -218,6 +230,209 @@ test("profile file IPC reads only saved identities and rejects orphan cleanup", 
     assert.equal(fs.existsSync(path.join(folder, "2.yml")), true);
 });
 
+test("a profile review reuses only a stable version of the same authorized file", async (t) => {
+    let reads = 0;
+    let invalid;
+    let afterRead;
+    const { home, clients, fileHandler, event } = harness(
+        t,
+        {
+            ...fs,
+            promises: {
+                ...fs.promises,
+                async lstat(name, options) {
+                    const stat = await fs.promises.lstat(name, options);
+                    if (name === file && invalid) stat[invalid] = 0n;
+                    return stat;
+                },
+                async open(name, ...args) {
+                    const handle = await fs.promises.open(name, ...args);
+                    if (name !== file) return handle;
+                    if (invalid === "dev") {
+                        const stat = handle.stat.bind(handle);
+                        handle.stat = async (options) => Object.assign(await stat(options), { dev: 0n });
+                    }
+                    const read = handle.readFile.bind(handle);
+                    handle.readFile = async (...options) => {
+                        reads++;
+                        const result = await read(...options);
+                        afterRead?.();
+                        return result;
+                    };
+                    return handle;
+                }
+            }
+        },
+        false,
+        { platform: process.platform }
+    );
+    const folder = path.join(home, "profiles");
+    const time = "one.yml";
+    const file = path.join(folder, time);
+    const { profiles } = clients;
+    const review = (version) => profiles.reviewProfile(folder, time, version);
+    await profiles.initialize(folder);
+    await profiles.saveAsync(folder, { files: [{ time }], index: 0 });
+    const write = (source, mtime) => {
+        fs.writeFileSync(file, source);
+        fs.utimesSync(file, mtime, mtime);
+    };
+    write("a: 1", 1600000000);
+    const first = await review();
+    assert.equal(first.source, "a: 1");
+    assert.deepEqual(Object.keys(first).sort(), ["source", "version", "writeVersion"]);
+    assert.ok(/^[0-9a-f]{64}$/.test(first.version) && /^[0-9a-f]{64}$/.test(first.writeVersion));
+    assert.equal((await review(first.version)) === null, true);
+    assert.equal(reads, 1);
+    write("a: 2", 1600000000);
+    const changed = await review(first.version);
+    assert.equal(changed.source, "a: 2");
+    assert.equal(changed.writeVersion === first.writeVersion, true);
+    assert.equal(changed.version === first.version, false);
+    write("a: 2", 1600000001);
+    const saved = await review(changed.version);
+    assert.equal(saved.source, "a: 2");
+    assert.equal(saved.writeVersion === changed.writeVersion, false);
+    fs.renameSync(file, path.join(folder, "old.yml"));
+    write("a: 2", 1600000001);
+    const replaced = await review(saved.version);
+    assert.equal(replaced.source, "a: 2");
+    assert.equal(replaced.writeVersion === saved.writeVersion, false);
+    const request = { home, profilesPath: folder, time, review: replaced.version };
+    const invoke = (owner, operation, extra) => fileHandler(owner, operation, { ...request, ...extra });
+    assert.equal((await invoke({ ...event, senderFrame: {} }, "read-profile")).ok, false);
+    assert.equal((await invoke(event, "write-profile", { source: "{}" })).ok, false);
+    for (const value of [{ review: false }, { time: "old.yml" }, { time: "../one.yml" }, { profilesPath: home }])
+        assert.equal((await invoke(event, "read-profile", value)).ok, false);
+    for (invalid of ["dev", "ino", "birthtimeNs", "ctimeNs", "mtimeNs"])
+        await assert.rejects(() => review(replaced.version), /operation failed/);
+    invalid = undefined;
+    assert.equal(reads, 4);
+    afterRead = () => write("changed during read", 1600000002);
+    const interrupted = await review();
+    assert.deepEqual(Object.keys(interrupted), ["unavailable"]);
+    afterRead = undefined;
+    const next = await review(interrupted.unavailable);
+    assert.equal(next.source, "changed during read");
+    afterRead = () => {
+        throw Object.assign(Error("temporary read error"), { code: "EACCES" });
+    };
+    const denied = await review();
+    assert.deepEqual(Object.keys(denied), ["unavailable"]);
+    afterRead = undefined;
+    const attempts = reads;
+    fs.utimesSync(file, 1600000003, 1600000002);
+    assert.equal(await review(denied.unavailable), null);
+    assert.equal(reads, attempts);
+    write("saved later", 1600000004);
+    assert.equal((await review(denied.unavailable)).source, "saved later");
+    assert.equal(reads, attempts + 1);
+    afterRead = () => event.sender.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+    await assert.rejects(() => review(), /operation failed/);
+    afterRead = undefined;
+    assert.equal(await profiles.readProfile(folder, time), "saved later");
+    await profiles.saveAsync(folder, { files: [], index: -1 });
+    await assert.rejects(() => review(replaced.version), /operation failed/);
+});
+
+for (const platform of ["win32", "linux"])
+    test(`a profile review with no path volume on ${platform} requires a verified Windows handle`, async (t) => {
+        let opens = 0,
+            closes = 0,
+            reads = 0;
+        let fault,
+            volume = 27n;
+        const { home, clients, event } = harness(
+            t,
+            {
+                ...fs,
+                promises: {
+                    ...fs.promises,
+                    async lstat(name, options) {
+                        const stat = await fs.promises.lstat(name, options);
+                        if (name === file && options?.bigint) {
+                            stat.dev = 0n;
+                            if (fault === "link") stat.isSymbolicLink = () => true;
+                            if (fault === "hard-link") stat.nlink = 2n;
+                        }
+                        return stat;
+                    },
+                    async open(name, ...args) {
+                        if (name !== file) return fs.promises.open(name, ...args);
+                        if (fault === "denied") throw Object.assign(Error("denied"), { code: "EACCES" });
+                        const handle = await fs.promises.open(name, ...args);
+                        opens++;
+                        const openedOn = fault === "replaced" && opens > 1 ? volume + 1n : volume;
+                        return {
+                            async stat(options) {
+                                const stat = await handle.stat(options);
+                                stat.dev = fault === "missing" ? 0n : openedOn;
+                                if (fault === "nanosecond") stat.mtimeNs++;
+                                if (fault === "retired")
+                                    event.sender.emit("did-start-navigation", {
+                                        isMainFrame: true,
+                                        isSameDocument: false
+                                    });
+                                return stat;
+                            },
+                            readFile(...options) {
+                                reads++;
+                                if (fault === "moved during read") volume++;
+                                return handle.readFile(...options);
+                            },
+                            close() {
+                                closes++;
+                                return handle.close();
+                            }
+                        };
+                    }
+                }
+            },
+            false,
+            { platform }
+        );
+        const folder = path.join(home, "profiles");
+        const time = "one.yml";
+        const file = path.join(folder, time);
+        await clients.profiles.initialize(folder);
+        await clients.profiles.saveAsync(folder, { files: [{ time }], index: 0 });
+        fs.writeFileSync(file, "a: 1");
+        const review = (version) => clients.profiles.reviewProfile(folder, time, version);
+        if (platform !== "win32") {
+            await assert.rejects(() => review(), /operation failed/);
+            assert.equal(opens, 0);
+            return;
+        }
+        const first = await review();
+        assert.equal(first.source, "a: 1");
+        assert.equal(await review(first.version), null);
+        assert.equal(reads, 1);
+        assert.equal(opens, closes);
+        for (fault of ["link", "hard-link", "missing", "nanosecond", "denied", "replaced"]) {
+            opens = closes = 0;
+            await assert.rejects(() => review(first.version), /operation failed/);
+            assert.equal(opens, closes);
+            if (fault === "link" || fault === "hard-link") assert.equal(opens, 0);
+            assert.equal(reads, 1);
+        }
+        // The original handle stays valid, but the path now names the same
+        // file number with identical stamps on another volume.
+        fault = "moved during read";
+        const interrupted = await review();
+        assert.deepEqual(interrupted, { unavailable: first.writeVersion });
+        fault = undefined;
+        const moved = await review(interrupted.unavailable);
+        assert.equal(moved.source, first.source);
+        assert.notEqual(moved.writeVersion, first.writeVersion);
+        assert.notEqual(moved.version, first.version);
+        assert.deepEqual(await review(first.version), moved);
+        assert.equal(reads, 4);
+        fault = "retired";
+        await assert.rejects(() => review(moved.version), /operation failed/);
+        assert.equal(reads, 4);
+        assert.equal(opens, closes);
+    });
+
 test("recovered indexes retain every old orphan and safe diagnostics expose only stable codes", async (t) => {
     const logs = [];
     const { clients, home, fileHandler, event } = harness(t, fs, false, {
@@ -333,6 +548,630 @@ test("profile copies, Diff companions and watchers remain inside the configured 
         { readers: 0, writerHandles: 0, watchers: 0 },
         "stop acknowledges all reader, writer and native watcher handles before directory removal"
     );
+});
+
+test("only the active dashboard receives a committed editor replacement, never a retired document", async (t) => {
+    let change, closed;
+    const stopped = new Promise((resolve) => {
+        closed = resolve;
+    });
+    const { clients, event, home, fileHandler } = harness(t, {
+        promises: fs.promises,
+        watch(_folder, callback) {
+            change = callback;
+            return Object.assign(new EventEmitter(), {
+                close() {
+                    this.emit("close");
+                    closed();
+                }
+            });
+        }
+    });
+    const profilesPath = path.join(home, "profiles");
+    const time = "1.yml";
+    await clients.profiles.initialize(profilesPath);
+    await clients.profiles.saveAsync(profilesPath, { files: [{ time }], index: 0 });
+    fs.writeFileSync(path.join(profilesPath, time), "{}");
+    const calls = [];
+    let notify;
+    const received = new Promise((resolve) => {
+        notify = resolve;
+    });
+    const watch = clients.profiles.watch(profilesPath, (name, apply) => {
+        calls.push([name, apply?.()]);
+        notify();
+    });
+    await watch.ready;
+    for (const request of [
+        { ...event, sender: {} },
+        { ...event, senderFrame: {} }
+    ]) {
+        const result = await fileHandler(request, "write-profile", {
+            home,
+            profilesPath,
+            time,
+            editId: 1,
+            source: "rules: []"
+        });
+        assert.equal(result.ok, false);
+    }
+    await clients.profiles.writeProfile(profilesPath, time, "rules: []", "editor");
+    fs.writeFileSync(path.join(profilesPath, time), "proxies: []");
+    change("change", time);
+    await received;
+    assert.equal(clients.profiles.claimEdit(profilesPath, time), false);
+    assert.deepEqual(calls, [[time, true]]);
+    await clients.profiles.writeProfile(profilesPath, time, "rules: []", "editor");
+    fs.writeFileSync(path.join(profilesPath, time), "proxies: []");
+    event.sender.emit("did-start-navigation", {}, "file:///replacement", false, true);
+    await stopped;
+    change("change", time);
+    await watch.close();
+    assert.deepEqual(calls, [[time, true]]);
+});
+
+test("strict settings recovery distinguishes a readable older file from absent, blank, damaged and denied input", async (t) => {
+    let denied = false;
+    const io = {
+        ...fs,
+        promises: {
+            ...fs.promises,
+            async readFile(...args) {
+                if (denied) throw Object.assign(Error("fixture private preference"), { code: "EACCES" });
+                return fs.promises.readFile(...args);
+            }
+        }
+    };
+    const { clients, settingsHandler, event, home, root } = harness(t, io);
+    const file = path.join(home, "cfw-settings.yaml");
+    const read = () => clients.settings.loadAsync(home, undefined, true);
+    for (const entry of [undefined, "", "  \n# empty", "not:[valid\n", "[]", "other", "nested: ["]) {
+        if (entry !== undefined) fs.writeFileSync(file, entry);
+        await assert.rejects(read(), (e) => !e.message.includes(home) && !e.message.includes("nested"));
+        assert.equal((await clients.settings.loadAsync(home)).proxyCore, "mihomo");
+        assert.equal(fs.existsSync(file) ? fs.readFileSync(file, "utf8") : undefined, entry);
+    }
+    fs.writeFileSync(file, "theme: 1\nlegacyTapEnabled: true\n");
+    denied = true;
+    await assert.rejects(read(), (e) => !e.message.includes("private"));
+    assert.equal((await clients.settings.loadAsync(home)).theme, undefined);
+    denied = false;
+    const older = await read();
+    assert.equal(older.theme, 1);
+    assert.equal(older.randomMixedPort, undefined);
+    assert.deepEqual(older, await clients.settings.loadAsync(home));
+    for (const [frame, request] of [
+        [
+            { ...event, sender: {} },
+            { home, requireReadable: true }
+        ],
+        [
+            { ...event, senderFrame: {} },
+            { home, requireReadable: true }
+        ],
+        [event, { home: root, requireReadable: true }],
+        [event, { home, requireReadable: "yes" }]
+    ])
+        assert.equal((await settingsHandler(frame, "settings-load", request)).ok, false);
+});
+
+test("a first fixed-port write interrupted before publication can be retried without replacing a file", async (t) => {
+    const {
+        SettingsStateController
+    } = require("../../main/src/renderer/features/application-state/settings-state-controller");
+    for (const mode of [
+        "first",
+        "retry",
+        "ordinary",
+        "reload",
+        "created-by-other",
+        "rejected-link",
+        "cleanup",
+        "cleanup-ordinary",
+        "cleanup-retired",
+        "cleanup-dialog",
+        "cleanup-replaced",
+        "denied-read",
+        "deleted",
+        "changed-home",
+        "damaged",
+        "other-frame",
+        "earlier-navigation",
+        "loading-navigation",
+        "same-document",
+        "link-entry",
+        "navigation"
+    ])
+        await t.test(mode, async (t) => {
+            let deny = mode !== "first",
+                reads = 0,
+                writes = 0,
+                links = 0;
+            const cleanup = mode.startsWith("cleanup");
+            let unlinkAttempts = 0;
+            const io = {
+                ...fs,
+                promises: {
+                    ...fs.promises,
+                    async lstat(file, ...args) {
+                        if (mode === "link-entry" && writes && path.basename(file) === "cfw-settings.yaml")
+                            return { isSymbolicLink: () => true };
+                        return fs.promises.lstat(file, ...args);
+                    },
+                    async readFile(file, ...args) {
+                        if (path.basename(file) === "cfw-settings.yaml" && ++reads === 1) {
+                            if (mode === "denied-read") throw Object.assign(Error("private read"), { code: "EACCES" });
+                            if (mode === "loading-navigation")
+                                event.sender.emit("did-start-navigation", {}, "", false, true);
+                        }
+                        return fs.promises.readFile(file, ...args);
+                    },
+                    async open(file, ...args) {
+                        if (path.basename(file).startsWith(".cfw-settings.yaml.")) {
+                            writes++;
+                            if (deny) {
+                                deny = false;
+                                throw Object.assign(Error("private create"), { code: "EACCES" });
+                            }
+                            if (mode === "other-frame") event.sender.mainFrame = {};
+                            if (mode === "navigation") event.sender.emit("did-start-navigation", {}, "", false, true);
+                        }
+                        return fs.promises.open(file, ...args);
+                    },
+                    async link(from, to) {
+                        links++;
+                        if (mode === "created-by-other") fs.writeFileSync(to, "nested: { external: true }\n");
+                        if (mode === "rejected-link") throw Object.assign(Error("private volume"), { code: "ENOTSUP" });
+                        await fs.promises.link(from, to);
+                        if (mode === "cleanup-replaced") {
+                            fs.unlinkSync(from);
+                            fs.writeFileSync(from, "other", { flag: "wx" });
+                        }
+                    },
+                    async unlink(file) {
+                        if (cleanup && links && path.basename(file).startsWith(".cfw-settings.yaml.")) {
+                            unlinkAttempts++;
+                            if (mode === "cleanup-retired")
+                                event.sender.emit("did-start-navigation", {}, "", false, true);
+                            throw Object.assign(Error("private cleanup"), { code: "EACCES" });
+                        }
+                        return fs.promises.unlink(file);
+                    }
+                }
+            };
+            const logs = [],
+                warnings = [];
+            const labels = createTranslator(mode === "cleanup" ? 0 : 1);
+            const { clients, settingsHandler, event, home, root } = harness(t, io, false, {
+                getLanguage: () => labels,
+                dialog: {
+                    async showMessageBox(window, options) {
+                        warnings.push({ owner: window.webContents === event.sender, ...options });
+                        if (mode === "cleanup-dialog") throw Error("private warning");
+                        return { response: 0 };
+                    }
+                },
+                logger: { warn: (m) => logs.push(m) }
+            });
+            const file = path.join(home, "cfw-settings.yaml");
+            if (mode === "deleted") fs.writeFileSync(file, "theme: 0\n");
+            const listeners = event.sender.listenerCount("did-start-navigation");
+            const state = { clashPath: home, settings: {} };
+            const context = {
+                state,
+                commit(_name, { obj }) {
+                    state.settings = obj;
+                }
+            };
+            const owner = new SettingsStateController({ repository: clients.settings, clone: structuredClone });
+            const load = () => owner.run(context, "load");
+            const patch = (obj) => owner.run(context, "patch", { obj });
+            const fix = () => patch({ randomMixedPort: false });
+            await load();
+            t.after(() => {
+                const warn = cleanup && !["cleanup-replaced", "cleanup-retired"].includes(mode);
+                assert.equal(unlinkAttempts, Number(cleanup && mode !== "cleanup-replaced"));
+                assert.equal(warnings.length, Number(warn));
+                if (!warn) return;
+                assert.deepEqual(warnings[0], {
+                    owner: true,
+                    type: "warning",
+                    message: labels.settingsTemporaryWarning(),
+                    buttons: [labels.ok()]
+                });
+                assert.ok(!JSON.stringify(warnings).includes(root));
+                assert.doesNotMatch(JSON.stringify(warnings), /private|cfw-settings|\.tmp/);
+            });
+            if (mode === "first") {
+                assert.equal(await fix(), true);
+                assert.equal(links, 0);
+                assert.equal(event.sender.listenerCount("did-start-navigation"), listeners);
+                return;
+            }
+            if (mode === "deleted") fs.unlinkSync(file);
+            await assert.rejects(fix(), { code: "CFW_SETTINGS_PERSIST_FAILED" });
+            assert.equal(fs.existsSync(file), false);
+            assert.equal(writes, 1);
+            if (mode === "retry") {
+                const alternate = path.join(root, "data");
+                fs.mkdirSync(alternate);
+                const request = { home, settings: {}, createOnly: true };
+                for (const [sender, payload] of [
+                    [{ ...event, senderFrame: {} }, request],
+                    [{ ...event, sender: {} }, request],
+                    [event, { ...request, home: alternate }]
+                ])
+                    assert.equal((await settingsHandler(sender, "settings-save", payload)).ok, false);
+                assert.equal(fs.existsSync(path.join(alternate, "cfw-settings.yaml")), false);
+            }
+            if (mode === "earlier-navigation") event.sender.emit("did-start-navigation", {}, "", false, true);
+            if (mode === "same-document") {
+                event.sender.emit("did-start-navigation", {}, "", true, true);
+                event.sender.emit("did-start-navigation", {}, "", false, false);
+            }
+            if (mode === "reload") {
+                assert.equal(await load(), true);
+                assert.equal(fs.existsSync(file), false);
+                assert.equal(state.settings.randomMixedPort, undefined);
+            }
+            if (mode === "damaged") fs.writeFileSync(file, "broken: [");
+            if (mode === "changed-home") {
+                fs.renameSync(home, path.join(root, "original-home"));
+                fs.mkdirSync(home);
+            }
+            if (cleanup || ["retry", "ordinary", "reload", "same-document"].includes(mode)) {
+                const ordinary = mode === "ordinary" || mode === "cleanup-ordinary";
+                if (ordinary) assert.equal(await patch({ showDelay: true }), true);
+                assert.equal(await fix(), true);
+                assert.equal(links, 1);
+                assert.equal((await clients.settings.loadAsync(home)).randomMixedPort, false);
+                if (mode === "cleanup-retired") return;
+                assert.equal(await patch({ theme: 1 }), true);
+                await owner.flush();
+                const saved = await clients.settings.loadAsync(home, undefined, true);
+                assert.equal(saved.randomMixedPort, false);
+                assert.equal(saved.theme, 1);
+                if (ordinary) assert.equal(saved.showDelay, true);
+                assert.equal(links, 1);
+                assert.equal(event.sender.listenerCount("did-start-navigation"), listeners);
+                const leftovers = fs.readdirSync(home).filter((name) => name.endsWith(".tmp"));
+                assert.equal(leftovers.length, Number(cleanup));
+                if (mode === "cleanup-replaced")
+                    assert.equal(fs.readFileSync(path.join(home, leftovers[0]), "utf8"), "other");
+            } else {
+                await assert.rejects(fix(), { code: "CFW_SETTINGS_PERSIST_FAILED" });
+                assert.equal(state.settings.randomMixedPort, undefined);
+                assert.equal(links, ["created-by-other", "rejected-link"].includes(mode) ? 1 : 0);
+                if (mode === "created-by-other")
+                    assert.equal(fs.readFileSync(file, "utf8"), "nested: { external: true }\n");
+                else if (mode === "damaged") assert.equal(fs.readFileSync(file, "utf8"), "broken: [");
+                else assert.equal(fs.existsSync(file), false);
+                assert.equal(fs.readdirSync(home).filter((name) => name.endsWith(".tmp")).length, 0);
+            }
+            assert.ok(logs.every((entry) => !entry.includes(root) && !entry.includes("private")));
+            assert.equal(event.sender.listenerCount("did-start-navigation"), listeners);
+        });
+});
+
+test("only a refused publication of the original first preference file can be tried again", async (t) => {
+    const {
+        SettingsStateController
+    } = require("../../main/src/renderer/features/application-state/settings-state-controller");
+    for (const mode of [
+        "denied",
+        "busy",
+        "link-denied",
+        "lost",
+        "lost-removed",
+        "other-file",
+        "retired",
+        "changed-home",
+        "temp-before",
+        "temp-after",
+        "unknown"
+    ])
+        await t.test(mode, async (t) => {
+            let attempts = 0,
+                links = 0,
+                exchanged;
+            function exchange(file) {
+                fs.renameSync(file, file + ".owned");
+                fs.writeFileSync(file, "external", { flag: "wx" });
+                exchanged = file;
+            }
+            const denied = () => Object.assign(Error("private publication"), { code: "EACCES" });
+            const io = {
+                ...fs,
+                promises: {
+                    ...fs.promises,
+                    async lstat(file, ...args) {
+                        if (mode === "temp-before" && !exchanged && path.basename(file).startsWith(".cfw-settings."))
+                            exchange(file);
+                        return fs.promises.lstat(file, ...args);
+                    },
+                    async rename(from, to) {
+                        if (++attempts > 1) return fs.promises.rename(from, to);
+                        if (mode === "lost" || mode === "lost-removed") {
+                            await fs.promises.rename(from, to);
+                            if (mode === "lost-removed") fs.unlinkSync(to);
+                        }
+                        if (mode === "retired") event.sender.emit("did-start-navigation", {}, "", false, true);
+                        if (mode === "other-file") fs.writeFileSync(to, "broken: [", { flag: "wx" });
+                        if (mode === "temp-after") exchange(from);
+                        if (mode === "busy") throw Object.assign(Error("busy"), { code: "EBUSY" });
+                        if (mode === "unknown") throw Object.assign(Error("unknown"), { code: "EIO" });
+                        throw denied();
+                    },
+                    async link(from, to) {
+                        links++;
+                        if (mode === "link-denied" && links === 1) throw denied();
+                        return fs.promises.link(from, to);
+                    }
+                }
+            };
+            const { home, root, clients, event } = harness(t, io);
+            const listeners = event.sender.listenerCount("did-start-navigation");
+            const file = path.join(home, "cfw-settings.yaml");
+            const state = { clashPath: home, settings: {} };
+            const ctx = { state, commit: (_name, { obj }) => (state.settings = obj) };
+            const owner = new SettingsStateController({ repository: clients.settings, clone: structuredClone });
+            const fix = () => owner.run(ctx, "patch", { obj: { randomMixedPort: false } });
+            const failed = { code: "CFW_SETTINGS_PERSIST_FAILED" };
+            await owner.run(ctx, "load");
+            if (mode === "lost") {
+                assert.equal(await fix(), true);
+                assert.equal((await clients.settings.loadAsync(home, undefined, true)).randomMixedPort, false);
+                fs.unlinkSync(file);
+                await assert.rejects(fix(), failed);
+                assert.equal(links, 0);
+            } else {
+                await assert.rejects(fix(), failed);
+                assert.equal(state.settings.randomMixedPort, undefined);
+                if (mode === "changed-home") {
+                    fs.renameSync(home, path.join(root, "old"));
+                    fs.mkdirSync(home);
+                }
+                if (mode === "link-denied") await assert.rejects(fix(), failed);
+                if (["denied", "busy", "link-denied"].includes(mode)) {
+                    assert.equal(fs.existsSync(file), false);
+                    assert.equal(await fix(), true);
+                    assert.equal(links, mode === "link-denied" ? 2 : 1);
+                    assert.equal(attempts, 1);
+                    assert.equal(await owner.run(ctx, "patch", { obj: { theme: 1 } }), true);
+                    const saved = await clients.settings.loadAsync(home, undefined, true);
+                    assert.equal(saved.theme, 1);
+                    assert.equal(saved.randomMixedPort, false);
+                } else {
+                    await assert.rejects(fix(), failed);
+                    assert.equal(links, 0);
+                    if (mode === "other-file") assert.equal(fs.readFileSync(file, "utf8"), "broken: [");
+                    else assert.equal(fs.existsSync(file), false);
+                    if (exchanged) assert.equal(fs.readFileSync(exchanged, "utf8"), "external");
+                }
+            }
+            assert.equal(event.sender.listenerCount("did-start-navigation"), listeners);
+        });
+});
+
+test("an edit based on missing preferences cannot replace a newly observed settings file", async (t) => {
+    const {
+        SettingsStateController
+    } = require("../../main/src/renderer/features/application-state/settings-state-controller");
+    const incoming = "proxyCore: clash\nnested: { external: true }\nrandomMixedPort: true\n";
+    for (const mode of [
+        "arrived",
+        "during-read",
+        "in-flight",
+        "background-read",
+        "parallel-reads",
+        "parallel-load",
+        "broken",
+        "reload-broken",
+        "removed",
+        "port",
+        "existing",
+        "no-hardlinks",
+        "new-home"
+    ])
+        await t.test(mode, async (t) => {
+            let renames = 0,
+                links = 0,
+                opened = 0,
+                checks = 0,
+                release;
+            const simultaneous = new Promise((resolve) => {
+                release = resolve;
+            });
+            const io = {
+                ...fs,
+                promises: {
+                    ...fs.promises,
+                    async lstat(name, ...args) {
+                        if (name === file) {
+                            checks++;
+                            if (mode === "during-read" && checks === 1)
+                                fs.writeFileSync(file, incoming, { flag: "wx" });
+                            if (mode === "parallel-load" && checks <= 2) {
+                                if (checks === 2) release();
+                                await simultaneous;
+                            }
+                        }
+                        return fs.promises.lstat(name, ...args);
+                    },
+                    async open(name, ...args) {
+                        if (path.basename(name).startsWith(".cfw-settings.") && ++opened === 1 && mode === "in-flight")
+                            fs.writeFileSync(file, incoming, { flag: "wx" });
+                        return fs.promises.open(name, ...args);
+                    },
+                    async link() {
+                        links++;
+                        throw Object.assign(Error("unsupported volume"), { code: "ENOTSUP" });
+                    },
+                    async rename(from, to) {
+                        renames++;
+                        return fs.promises.rename(from, to);
+                    }
+                }
+            };
+            const { root, home, settings, clients, event } = harness(t, io);
+            const file = path.join(home, "cfw-settings.yaml");
+            const other = mode.endsWith("broken") ? "broken: [" : incoming;
+            if (mode === "existing") fs.writeFileSync(file, incoming);
+            const state = { clashPath: home, settings: {} };
+            const ctx = { state, commit: (_name, { obj }) => (state.settings = obj) };
+            const owner = new SettingsStateController({ repository: clients.settings, clone: structuredClone });
+            const load = () => owner.run(ctx, "load");
+            const patch = (obj = { showDelay: true }) => owner.run(ctx, "patch", { obj });
+            const listeners = event.sender.listenerCount("did-start-navigation");
+            if (mode === "parallel-load") await Promise.all([settings.loadAsync(home), load()]);
+            else await load();
+            const failed = { code: "CFW_SETTINGS_PERSIST_FAILED" };
+            if (!["no-hardlinks", "existing"].includes(mode)) {
+                if (mode === "new-home") {
+                    fs.renameSync(home, path.join(root, "old-home"));
+                    fs.mkdirSync(home);
+                } else if (mode !== "in-flight" && mode !== "during-read")
+                    fs.writeFileSync(file, other, { flag: "wx" });
+                if (mode === "background-read") assert.equal((await settings.loadAsync(home)).proxyCore, "clash");
+                if (mode === "parallel-reads") {
+                    const pair = await Promise.all([settings.loadAsync(home), settings.loadAsync(home)]);
+                    assert.ok(pair.every((value) => value.proxyCore === "clash"));
+                }
+                if (mode === "reload-broken") await assert.rejects(load(), failed);
+                await assert.rejects(mode === "port" ? patch({ randomMixedPort: false }) : patch(), failed);
+                assert.equal(renames, 0);
+                assert.equal(links, 0);
+                assert.equal(state.settings.proxyCore, "mihomo");
+                assert.equal(
+                    fs.readdirSync(home).some((f) => f.endsWith(".tmp")),
+                    false
+                );
+                if (mode === "removed") fs.unlinkSync(file);
+                if (mode !== "port") {
+                    // Helpers read the same repository. A background read cannot
+                    // confirm which preferences the dashboard is actually editing.
+                    await settings.loadAsync(home);
+                    await assert.rejects(patch(), failed);
+                    if (mode === "removed" || mode === "new-home") {
+                        await assert.rejects(load(), failed);
+                        assert.equal(fs.existsSync(file), false);
+                        return;
+                    }
+                    assert.equal(fs.readFileSync(file, "utf8"), other);
+                    if (mode.endsWith("broken")) {
+                        await assert.rejects(load(), failed);
+                        await assert.rejects(patch(), failed);
+                        assert.equal(fs.readFileSync(file, "utf8"), other);
+                        fs.writeFileSync(file, incoming);
+                    }
+                    assert.equal(await load(), true);
+                    assert.equal(state.settings.proxyCore, "clash");
+                }
+            }
+            assert.equal(await patch(mode === "port" ? { randomMixedPort: false } : undefined), true);
+            assert.equal(links, 0);
+            assert.equal(renames, 1);
+            assert.equal(event.sender.listenerCount("did-start-navigation"), listeners);
+            const saved = yaml.parse(fs.readFileSync(file, "utf8"));
+            if (mode !== "no-hardlinks") {
+                assert.equal(saved.proxyCore, "clash");
+                assert.equal(saved.nested.external, true);
+            }
+            if (mode === "port") {
+                assert.equal(saved.randomMixedPort, false);
+                assert.equal(state.settings.proxyCore, "mihomo");
+            } else assert.equal(saved.showDelay, true);
+        });
+});
+
+test("a new dashboard can start the core after a full reload before the first settings edit", async (t) => {
+    const {
+        SettingsStateController
+    } = require("../../main/src/renderer/features/application-state/settings-state-controller");
+    const { HomeStartupController } = require("../../main/src/renderer/features/home/startup-controller");
+    const { HomeStartupEnvironment } = require("../../main/src/renderer/features/home/startup-environment");
+    for (const mode of ["missing", "existing", "arrived"])
+        await t.test(mode, async (t) => {
+            const { root, home, clients, settingsHandler, event } = harness(t);
+            const file = path.join(home, "cfw-settings.yaml");
+            const older = "proxyCore: clash\nnested: { prior: true }\n";
+            if (mode === "existing") fs.writeFileSync(file, older);
+            const starts = [];
+            async function start(repository) {
+                const settings = new SettingsStateController({ repository, clone: structuredClone });
+                const state = { clashPath: home, settings: {}, devMode: true };
+                const context = { state, commit: (_, { obj }) => (state.settings = obj) };
+                const env = new HomeStartupEnvironment({
+                    ipc: {
+                        invoke: async (_channel, op) => (op === "getPath" ? root : { portableDataExists: false }),
+                        send() {}
+                    },
+                    state: { read: () => state, paths: (_, dir) => assert.equal(dir, home), profiles() {}, local() {} },
+                    configuration: {
+                        initialize: async () => {},
+                        loadConfiguration: async () => {},
+                        loadSettings: () => settings.run(context, "load")
+                    },
+                    services: { serviceStatus: async () => "local" },
+                    platform: { join: path.join, isMac: () => false, isWindows: () => false, lightweight: () => false }
+                });
+                const startup = new HomeStartupController({
+                    state: { stopping: () => false, initializing: () => false },
+                    desktop: { bind() {} },
+                    environment: {
+                        prepareDesktop: async () => true,
+                        prepareConfiguration: () => env.prepareConfiguration()
+                    },
+                    core: {
+                        poll() {},
+                        publishController: async () => {},
+                        start: async () => {
+                            starts.push(state.settings.proxyCore);
+                            startup.dispose();
+                        }
+                    }
+                });
+                await startup.run();
+                return () => settings.run(context, "patch", { obj: { theme: 1 } });
+            }
+            const oldEdit = await start(clients.settings);
+            event.sender.emit("did-start-navigation", {}, "", false, true);
+            event.sender.mainFrame = {};
+            if (mode === "arrived") fs.writeFileSync(file, older, { flag: "wx" });
+            const fresh = createRepositoryClients({
+                getHome: () => home,
+                ipcRenderer: {
+                    invoke: (_channel, op, payload) =>
+                        settingsHandler({ sender: event.sender, senderFrame: event.sender.mainFrame }, op, payload)
+                }
+            });
+            const edit = await start(fresh.settings);
+            assert.deepEqual(starts, [
+                mode === "existing" ? "clash" : "mihomo",
+                mode === "missing" ? "mihomo" : "clash"
+            ]);
+            await assert.rejects(oldEdit(), { code: "CFW_SETTINGS_PERSIST_FAILED" });
+            await assert.rejects(fresh.settings.saveAsync(home, { theme: 0 }, true));
+            assert.equal(fs.existsSync(file), mode !== "missing");
+            assert.equal(await edit(), true);
+            const saved = yaml.parse(fs.readFileSync(file, "utf8"));
+            assert.equal(saved.theme, 1);
+            if (mode !== "missing") assert.equal(saved.nested.prior, true);
+        });
+});
+
+test("a creation condition cannot create a preference file without a verified interrupted startup", async (t) => {
+    const { clients, settingsHandler, event, home, root } = harness(t);
+    const alternate = path.join(root, "data");
+    fs.mkdirSync(alternate);
+    const request = { home, settings: { theme: 1 }, createOnly: true };
+    const save = (payload) => settingsHandler(event, "settings-save", payload);
+    for (const item of [request, { ...request, createOnly: "yes" }, { ...request, home: root }])
+        assert.equal((await save(item)).ok, false);
+    await clients.settings.loadAsync(home);
+    for (const item of [request, { ...request, home: alternate }]) assert.equal((await save(item)).ok, false);
+    for (const directory of [alternate, home])
+        assert.equal(fs.existsSync(path.join(directory, "cfw-settings.yaml")), false);
 });
 
 test("repository IPC persists settings and profile lists without exposing filesystem operations", async (t) => {
@@ -588,6 +1427,8 @@ test("settings, profiles, diff content, core configuration and directory prepara
 test("a reloaded dashboard reads after an already admitted profile write and its newer save remains last", async (t) => {
     let complete,
         entered,
+        concurrentLookups = 0,
+        publishing = false,
         hold = true;
     const gate = new Promise((resolve) => {
             complete = resolve;
@@ -599,11 +1440,17 @@ test("a reloaded dashboard reads after an already admitted profile write and its
         ...fs,
         promises: {
             ...fs.promises,
+            realpath(file) {
+                if (publishing && path.basename(String(file)) === "1.yml") concurrentLookups++;
+                return fs.promises.realpath(file);
+            },
             async rename(from, to) {
                 if (hold && path.basename(to) === "1.yml") {
                     hold = false;
+                    publishing = true;
                     entered();
                     await gate;
+                    publishing = false;
                 }
                 return fs.promises.rename(from, to);
             }
@@ -630,7 +1477,107 @@ test("a reloaded dashboard reads after an already admitted profile write and its
     assert.equal(await reading, "accepted old document");
     await saving;
     assert.equal(fs.readFileSync(path.join(folder, "1.yml"), "utf8"), "new document");
+    assert.equal(concurrentLookups, 0, "on Windows a realpath lookup can deny replacement of the open target");
 });
+
+for (const redirected of [false, true]) {
+    test(`a queued profile read rechecks its path after a denied write, redirect=${redirected}`, async (t) => {
+        let complete,
+            entered,
+            attempts = 0,
+            denied = false;
+        const gate = new Promise((resolve) => {
+            complete = resolve;
+        });
+        const started = new Promise((resolve) => {
+            entered = resolve;
+        });
+        const host = harness(t, {
+            ...fs,
+            promises: {
+                ...fs.promises,
+                realpath(file) {
+                    if (denied && redirected && path.basename(String(file)) === "1.yml")
+                        return Promise.resolve(path.join(host.root, "redirected.yml"));
+                    return fs.promises.realpath(file);
+                },
+                async rename(from, to) {
+                    if (path.basename(to) !== "1.yml") return fs.promises.rename(from, to);
+                    attempts++;
+                    entered();
+                    await gate;
+                    denied = true;
+                    throw Object.assign(Error("denied"), { code: "EPERM" });
+                }
+            }
+        });
+        const folder = path.join(host.home, "profiles");
+        const { profiles } = host.clients;
+        await profiles.initialize(folder);
+        await profiles.saveAsync(folder, { files: [{ time: "1.yml" }, { time: "2.yml" }], index: 0 });
+        fs.writeFileSync(path.join(folder, "1.yml"), "initial");
+        fs.writeFileSync(path.join(folder, "2.yml"), "independent");
+        const write = assert.rejects(profiles.writeProfile(folder, "1.yml", "new"), /Profile file operation failed/);
+        await started;
+        const read = profiles.readProfile(folder, "1.yml");
+        assert.equal(await profiles.readProfile(folder, "2.yml"), "independent");
+        complete();
+        await write;
+        assert.equal(attempts, 1, "an actual denial is not retried");
+        if (redirected) await assert.rejects(read, /Profile file operation failed/);
+        else assert.equal(await read, "initial");
+        assert.equal(fs.readFileSync(path.join(folder, "1.yml"), "utf8"), "initial");
+    });
+}
+for (const change of ["removed", "directory", "document"]) {
+    test(`a queued read cannot use a profile whose authorization changed: ${change}`, async (t) => {
+        let release,
+            entered,
+            reads = 0;
+        const gate = new Promise((resolve) => {
+            release = resolve;
+        });
+        const started = new Promise((resolve) => {
+            entered = resolve;
+        });
+        const host = harness(t, {
+            ...fs,
+            promises: {
+                ...fs.promises,
+                readFile(file, ...args) {
+                    if (path.basename(String(file)) === "1.yml") reads++;
+                    return fs.promises.readFile(file, ...args);
+                },
+                async rename(from, to) {
+                    if (path.basename(to) === "1.yml") {
+                        entered();
+                        await gate;
+                    }
+                    return fs.promises.rename(from, to);
+                }
+            }
+        });
+        const folder = path.join(host.home, "profiles");
+        const { profiles } = host.clients;
+        await profiles.initialize(folder);
+        await profiles.saveAsync(folder, { files: [{ time: "1.yml" }, { time: "2.yml" }], index: 0 });
+        fs.writeFileSync(path.join(folder, "1.yml"), "initial");
+        fs.writeFileSync(path.join(folder, "2.yml"), "independent");
+        const write = profiles.writeProfile(folder, "1.yml", "accepted");
+        await started;
+        const read = profiles.readProfile(folder, "1.yml");
+        assert.equal(await profiles.readProfile(folder, "2.yml"), "independent");
+        if (change === "removed") await profiles.saveAsync(folder, { files: [{ time: "2.yml" }], index: 0 });
+        if (change === "directory")
+            await host.clients.settings.saveAsync(host.home, { profilePath: path.join(host.root, "new") });
+        if (change === "document") host.event.sender.emit("did-start-navigation", {}, "file:///dashboard", false, true);
+        release();
+        await write;
+        await assert.rejects(read, /Profile file operation failed/);
+        assert.equal(reads, 0);
+        assert.equal(fs.readFileSync(path.join(folder, "1.yml"), "utf8"), "accepted");
+    });
+}
 test("profile content admission cannot reorder a read ahead of an earlier write's asynchronous path authorization", async (t) => {
     let complete,
         entered,

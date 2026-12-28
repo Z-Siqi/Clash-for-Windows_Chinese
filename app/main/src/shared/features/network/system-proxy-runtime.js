@@ -18,6 +18,8 @@ const { execFileAsync } = require("../../core/process/commands");
  */
 /** @typedef {{enabled:boolean,settings?:Record<string,unknown>,mixedPort:number|null|undefined,innerServerPort:number|null|undefined}} ProxyRequest */
 class SystemProxyRuntime {
+    /** @type {string[]|undefined} */
+    #applied;
     /** @param {ProxyDependencies} dependencies */
     constructor({
         platform,
@@ -100,12 +102,43 @@ class SystemProxyRuntime {
                         windowsHide: true
                     }
                 );
+                this.#applied = enabled && (args[0] === "global" || args[0] === "pac") ? args : undefined;
                 return true;
             }
         } catch (error) {
             this.reportFailure(error);
         }
         return false;
+    }
+    // The Windows helper keeps inactive fields when changing modes. Only the
+    // active address and bypass list, or the exact PAC URL, prove ownership.
+    async stopIfOwned() {
+        const applied = this.#applied;
+        this.#applied = undefined;
+        if (this.platform !== "win32" || !applied) return false;
+        const cwd = this.path.join(this.filesPath, "win", "common");
+        const file = this.path.join(cwd, "sysproxy.exe");
+        const read = async () => {
+            const output = await execFileAsync(this.childProcess, file, ["query"], { cwd, encoding: "utf16le" });
+            const fields = output.split("\r\n");
+            return fields.length === 4 && fields.every((value) => value && !/[\r\n\0\uFFFD]/.test(value))
+                ? fields
+                : undefined;
+        };
+        try {
+            const fields = await read();
+            if (!fields) return false;
+            if (fields[0] === "1") return true;
+            const owned =
+                applied[0] === "global"
+                    ? fields[0] === "3" && fields[1] === applied[1] && fields[2] === (applied[2] || "(null)")
+                    : fields[0] === "5" && fields[3] === applied[1];
+            if (!owned) return false;
+            await execFileAsync(this.childProcess, file, ["set", "1"], { cwd });
+            return (await read())?.[0] === "1";
+        } catch {
+            return false;
+        }
     }
     /** @param {unknown} error */
     reportFailure(error) {

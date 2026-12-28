@@ -31,12 +31,12 @@ const { createCoreStatusPoller } = require("./core-status-poller");
  * @property {() => Promise<unknown>} finishStartup
  * @property {() => Promise<unknown>} startUserProcesses
  * @property {() => Promise<unknown>} checkForUpdate
- * @property {() => Promise<unknown>} preDownloadAds
- * @property {() => Promise<unknown>} profileUpdater
  */
 /**
  * @typedef {object} HomeStartupAdapterDependencies
- * @property {import("./subscriptions").HomeSubscriptions} events
+ * @property {() => Promise<unknown>} preloadAds
+ * @property {() => Promise<unknown>} updateSubscriptions
+ * @property {import("./event-subscriptions").HomeEventSubscriptions} events
  * @property {import("./startup-environment").HomeStartupEnvironment} environment
  * @property {import("./desktop-session").HomeDesktopSession} desktop
  * @property {{CONNECTED: string | number | symbol, DISCONNECTED: string | number | symbol}} connectionStatus
@@ -47,7 +47,21 @@ const { createCoreStatusPoller } = require("./core-status-poller");
  */
 
 /** @param {HomeStartupHost} home @param {HomeStartupAdapterDependencies} dependencies */
-function createHomeStartup(home, { events, environment, desktop, connectionStatus, cache, keys, notify, getLanguage }) {
+function createHomeStartup(
+    home,
+    {
+        events,
+        environment,
+        desktop,
+        connectionStatus,
+        cache,
+        keys,
+        notify,
+        getLanguage,
+        preloadAds,
+        updateSubscriptions
+    }
+) {
     return new HomeStartupController({
         state: { stopping: () => home.stopping, initializing: () => home.isInitializing },
         environment,
@@ -84,9 +98,9 @@ function createHomeStartup(home, { events, environment, desktop, connectionStatu
                 const checkUpdates = () => (home.settings.checkForUpdates ? home.checkForUpdate() : undefined);
                 events.dispatch(checkUpdates);
                 events.interval(checkUpdates, 21600000);
-                events.dispatch(() => home.preDownloadAds());
-                events.interval(() => home.profileUpdater(), 60000);
-                events.dispatch(() => home.profileUpdater());
+                events.dispatch(preloadAds);
+                events.interval(updateSubscriptions, 60000);
+                events.dispatch(updateSubscriptions);
             }
         }
     });

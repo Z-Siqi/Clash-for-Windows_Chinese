@@ -49,9 +49,9 @@ class ProfileStateTransitions {
         files[index] = profile;
         state.profiles = { ...state.profiles, files };
     }
-    /** @param {ProfileState} state @param {{time?: string, patch?: Record<string, unknown>,expectedUrl?: string}} payload */
-    patch(state, { time, patch, expectedUrl }) {
-        if (!time || !patch) return;
+    /** @param {ProfileState} state @param {{time?: string, patch?: Record<string, unknown>,expectedUrl?: string,matchesSource?:()=>boolean}} payload */
+    patch(state, { time, patch, expectedUrl, matchesSource }) {
+        if (!time || !patch || matchesSource?.() === false) return;
         const index = state.profiles.files.findIndex((profile) => profile.time === time);
         if (index < 0 || (expectedUrl !== undefined && state.profiles.files[index].url !== expectedUrl)) return;
         const files = state.profiles.files.slice();

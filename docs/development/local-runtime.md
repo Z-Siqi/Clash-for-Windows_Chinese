@@ -4,23 +4,48 @@ The ordinary application starts from `app/main/package.json`, whose `main` is
 `src/main/index.js`. It uses the authored process modules and built browser
 assets directly; a packaging step is not required.
 
-## Ordinary maintainer launch
+## Prepare the runtime
 
-Use Node 18 or newer. Install and build from the repository root.
+Use Node 18 or newer for the repository tests. Use Node 22.12 or newer when
+working with the pinned Electron package or packaging tools. Run `npm ci`
+from the repository root. It verifies the app dependencies and builds Monaco
+and the renderer. See [dependency preparation](native-dependencies.md) for
+cache locations and offline inputs.
+
+The GUI needs a desktop session and an unpacked, unmodified Electron runtime.
+The root npm package provides checksums. Its presence alone does not establish
+that a runnable distribution is available. Check the version and the ZIP name
+for the host OS and CPU from the repository root.
 
 ```sh
-npm ci
-npm run mihomo:prepare
+node -p "require('./app/main/src/shared/core/release/release-config.json').electronVersion"
+node -p "Object.keys(require('./node_modules/electron/checksums.json')).filter(k => k.endsWith('-' + process.platform + '-' + process.arch + '.zip') && k.startsWith('electron-v'))"
 ```
 
-Wait for `npm ci` to finish before starting a test or build. It restores and
-verifies the app dependencies and builds Monaco and the renderer. The following
-Mihomo preparation command assembles the host native resources. The first install can take several minutes. For offline setup
-and cache locations, see [dependency preparation](native-dependencies.md).
+Use the matching [Electron release](https://github.com/electron/electron/releases)
+archive. Compare its ZIP hash to the entry in `node_modules/electron/checksums.json`
+before extracting to a separate directory. For example, on Windows x64 with
+the current pin, run the following from the repository root and stop if
+the hashes differ.
 
-Use an unmodified stock Electron runtime matching `electronVersion` in
-`app/main/src/shared/core/release/release-config.json` (currently 44.13.2), for the
-host CPU architecture. Choose the native asset directory for that same host:
+```powershell
+$archive = "C:\path\to\electron-v44.13.2-win32-x64.zip"
+$expected = node -p "require('./node_modules/electron/checksums.json')['electron-v44.13.2-win32-x64.zip']"
+if ((Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash -ne $expected) { throw "Electron checksum mismatch" }
+```
+
+Keep the distribution intact, including `resources/default_app.asar`
+(`Contents/Resources/default_app.asar` on macOS). For an automated check
+with temporary data, start with the [controlled source smoke](#controlled-source-smoke).
+
+## Ordinary maintainer launch
+
+**This uses the normal CFW profile and native capabilities.** Use a disposable
+VM for work that could change the proxy, firewall, service, adapters,
+autostart or protocol registrations. Never test with production credentials.
+
+Run `npm run mihomo:prepare` at the repository root after `npm ci`. It assembles
+the host native resources. Choose the directory matching the same host and CPU.
 
 | Host | x64 directory | arm64 directory |
 | --- | --- | --- |
@@ -32,8 +57,8 @@ Change the working directory to the chosen directory, then launch stock Electron
 with `../../../main` as its application argument. For example, on Windows PowerShell:
 
 ```powershell
-cd app/build/native/win-x64
-& "C:\path\to\stock\electron.exe" ../../../main
+Push-Location app/build/native/win-x64
+try { & "C:\path\to\stock\electron.exe" ../../../main } finally { Pop-Location }
 ```
 
 On Linux, use `"/path/to/stock/electron" ../../../main`; on macOS use
@@ -42,12 +67,6 @@ supplies normal platform `static/files`; the manifest supplies the authored entr
 and runtime path resolution finds the built HTML, styles, fonts and workers.
 Run `npm run build:renderer` and restart Electron after changing a Vue component or
 its CSS. Source launches load their assets from the generated renderer directory.
-
-This ordinary source launch behaves as the actual application, including its
-normal CFW profile and native capabilities. To exercise real proxy, firewall,
-service, driver, autostart or protocol-registration changes without changing your
-workstation, use a disposable VM. That recommendation applies to native-effect
-testing, not to product installation requirements.
 
 ## Controlled source smoke
 
@@ -64,6 +83,19 @@ the stock-runtime fixture to load the ordinary source manifest entry. It runs th
 fixed page/Settings/Mixin/worker/isolation checks, exits and removes its profile,
 logs and generated assets. It is an automated check, not an interactive product
 or a sandbox for arbitrary user scripts.
+
+The smoke checks isolation on the first dashboard document and again after
+reload. A failed check on either document stops the run. In ordinary use,
+if the app cannot confirm isolation, a native dialog offers **Retry** or
+**Exit**. Retry loads the fixed local dashboard and repeats all checks.
+If the security check keeps failing, verify the pinned Electron build and
+the dashboard preload before trying again. Keep sandboxing and CSP enabled.
+
+Exit retires the dashboard before waiting for native writes. The main
+process can turn off its matching Windows proxy or restore a confirmed
+macOS DNS change using this session's settings. If a native warning asks
+you to check your proxy or DNS, inspect the corresponding system settings
+before using the network again. A failed page cannot run normal quit actions.
 
 The fixture fakes native command execution, proxy/DNS/firewall/service changes,
 autostart, protocol registration, global shortcuts, notifications, power-save

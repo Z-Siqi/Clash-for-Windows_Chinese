@@ -29,9 +29,10 @@ const applicationFiles = new Set([
     "renderer-utilities.test.js"
 ]);
 const files = groups.flatMap((name) => {
-    const directory = path.join(root, "app", "test", name);
+    // The child runs at root. Repeating the checkout path for every file can exceed the Windows command line limit.
+    const directory = path.join("app", "test", name);
     return fs
-        .readdirSync(directory)
+        .readdirSync(path.join(root, directory))
         .filter((file) => file.endsWith(".test.js") && (group !== "application" || applicationFiles.has(file)))
         .sort()
         .map((file) => path.join(directory, file));

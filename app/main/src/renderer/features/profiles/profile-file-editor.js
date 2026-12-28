@@ -54,13 +54,31 @@ class ProfileFileEditor {
             await this.#repository.openProfile(folder, profile.time);
             return;
         }
+        let source;
         try {
-            const source = await this.#repository.readProfile(folder, profile.time);
+            source = await this.#repository.readProfile(folder, profile.time);
+        } catch {
             if (!operation.current()) return;
-            const { code = "" } = await view.$code({ code: source, fontSize: view.settings.editorFontSize });
-            if (operation.current()) await this.#repository.writeProfile(folder, profile.time, code);
-        } catch (_cancelled) {
-            // Dismissal or failed IO retains the saved text and active selection.
+            const labels = this.#feedback.labels();
+            await this.#feedback.dialog({ message: labels.profileReadFailed(), buttons: [labels.ok()] });
+            return;
+        }
+        if (!operation.current()) return;
+        let edit;
+        try {
+            edit = await view.$code({ code: source, fontSize: view.settings.editorFontSize });
+        } catch {
+            return; // The editor rejects when dismissed.
+        }
+        if (!edit || !operation.current()) return;
+        try {
+            const { code = "" } = edit;
+            await this.#repository.writeProfile(folder, profile.time, code);
+        } catch {
+            if (!operation.current()) return;
+            // The file may already have been replaced when the reply was lost.
+            const labels = this.#feedback.labels();
+            await this.#feedback.dialog({ message: labels.profileSaveUnconfirmed(), buttons: [labels.ok()] });
         }
     }
     /** @param {ProfileEditorView} view @param {ProfileEntry} profile */
@@ -107,7 +125,7 @@ class ProfileFileEditor {
             defaultId: 0
         });
         if (response.response === 0 && operation.current())
-            view.refreshProfile(profile, { ignoreSelectAfterUpdated: true });
+            view.updateSubscription(profile, { ignoreSelectAfterUpdated: true });
     }
 }
 

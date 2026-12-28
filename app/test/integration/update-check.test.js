@@ -10,7 +10,7 @@ const {
     assetName,
     legacyWindowsAssetName
 } = require("../../main/src/shared/core/release/release-info");
-const { createGeneralPageWorkflow } = require("../../main/src/renderer/features/clash-core/general-page-workflow");
+const { createGeneralPageOptions } = require("../../main/src/renderer/features/clash-core/general-page-options");
 const { createTranslator } = require("../../main/src/shared/core/i18n/language");
 
 for (const legacy of [false, true]) {
@@ -64,7 +64,7 @@ test("manual update checks report HTTP and transport failures without claiming t
             const oldInfo = { url: "previous-result" },
                 state = { newVersionInfo: oldInfo };
             const alerts = [];
-            const workflow = createGeneralPageWorkflow({
+            const workflow = createGeneralPageOptions({
                 cache: { get() {} },
                 keys: {},
                 getLanguage: () => labels,
@@ -97,7 +97,7 @@ test("General's supported update choices open or copy the selected release page"
         });
         const state = { portableMode: false };
         state.checkForUpdate = () => page.methods.checkForUpdate.call(state);
-        const workflow = createGeneralPageWorkflow({
+        const workflow = createGeneralPageOptions({
             cache: { get() {} },
             keys: {},
             getLanguage: () => labels,

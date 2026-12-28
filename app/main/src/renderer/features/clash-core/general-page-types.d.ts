@@ -14,6 +14,11 @@ export interface GeneralLabels {
     copyCommandsOnly(): string;
     copyProxySettingCommands(): string;
     copyURL(): string;
+    openDashboard(): string;
+    confirmDashboard(options: { url: string }): string;
+    dashboardPrivacy(options: { address: string }): string;
+    dashboardPortUnavailable(): string;
+    dashboardLaunchFailed(): string;
     custom(): string;
     defaultGateway(): string;
     deviceTAP(): string;
@@ -21,6 +26,8 @@ export interface GeneralLabels {
     downloadDbErrGeoIP(): string;
     failTo(): string;
     hadBeenReleased(): string;
+    homeDirectory(): string;
+    homeDirectoryOpenFailed(): string;
     inputFieldAlternative(): string;
     install(): string;
     installMethod(): string;
@@ -32,9 +39,24 @@ export interface GeneralLabels {
     makeSureYouHave(): string;
     maxMindLicenseKey(): string;
     mixedPortChangeFailed(): string;
+    mixedPortCheckFailed(): string;
+    mixedPortCheckUnknown(): string;
     mixedPortRollbackFailed(): string;
     mixedPortSaveFailed(): string;
+    mixedPortFilesUnconfirmed(): string;
+    mixedPortVerifyFailed(): string;
     networkAppliedState(): string;
+    networkCoreTunOn(): string;
+    networkCoreTunOff(): string;
+    networkCoreTunUnknown(): string;
+    tunStillOff(): string;
+    tunStillOn(): string;
+    tunUnknownOn(): string;
+    tunDisabledByMixin(): string;
+    tunWifiPending(): string;
+    tunEnabledByConfig(): string;
+    networkTapTracked(): string;
+    networkTapUntracked(): string;
     networkApplying(): string;
     networkConfiguration(): string;
     networkDisabled(): string;
@@ -44,6 +66,12 @@ export interface GeneralLabels {
     newPort(): string;
     notInstallTapDevice(): string;
     notRemoveTapDevice(): string;
+    tapSetupTimedOut(): string;
+    tapSetupArchitecture(): string;
+    tapSetupRestart(): string;
+    tapSetupIncomplete(): string;
+    tapSetupMissing(): string;
+    tapStatusUnknown(): string;
     note(): string;
     now(): string;
     nowVersionUpToDate(): string;
@@ -111,6 +139,8 @@ export interface GeneralView {
         editorFontSize?: number;
     };
     homeState: {
+        coreRunRevision?: number;
+        profileActivation?: import("../../../shared/core/network/profile-refresh-state").ProfileActivation | null;
         tapActive?: boolean;
         proxyBusy: boolean;
         proxyOperation?: string;
@@ -131,8 +161,17 @@ export interface GeneralView {
         requestProfileToggle(kind: string, value: unknown): Promise<unknown>;
         requestSystemProxy(value: boolean): Promise<boolean>;
         runProxyOperation(kind: string, action: () => Promise<unknown>): Promise<unknown>;
-        setupTapDevice(install: boolean): Promise<boolean | void>;
-        refreshTapAfterSetup(expected?: boolean): Promise<{ success: boolean; message?: string }>;
+        rebindActiveTap(port: number): Promise<void>;
+        setupTapDevice(
+            install: boolean
+        ): Promise<
+            | { result: boolean | { tapStopped: true; setupFailed: string }; canRefresh: () => boolean }
+            | { superseded: true }
+        >;
+        refreshTapAfterSetup(
+            expected?: boolean,
+            current?: () => boolean
+        ): Promise<{ success: boolean; message?: string; superseded?: boolean }>;
         retryServiceManagement(): Promise<boolean>;
         setServiceOperation(value: string): void;
         setSSIDOptions(): unknown;
@@ -159,7 +198,7 @@ export interface GeneralView {
     refreshServiceStatus(): Promise<unknown>;
     refreshTapStatus(): Promise<unknown>;
     setupComponent(): unknown;
-    handlePortClick(): unknown;
+    copyProxyCommands(): unknown;
     updateGeoipDB(): unknown;
     reloadElectron(): Promise<unknown>;
     autoLaunchLoading: boolean;
@@ -192,10 +231,18 @@ export interface GeneralView {
     secret: string;
     port: number;
     networkStateKnown: boolean;
+    networkProfile: GeneralView["currentProfilePayload"] | null;
+    tunReportTarget: object | null;
+    reportedTun: boolean | null;
+    tunReportWarning: string;
+    tunReportLabel: string;
+    tunLoading: boolean;
+    tunNotice: string;
     networkWarnings: string[];
     currentProfilePayload: { tun?: { enable?: boolean } };
 }
 export interface GeneralDependencies {
+    openHome(directory: string): Promise<unknown>;
     sessionFor(view: GeneralView): import("./general-page-session").GeneralPageSession;
     getLanguage(): GeneralLabels;
     platform: { isWindows(): boolean; isMacOS(): boolean; isLinux(): boolean };
@@ -212,6 +259,7 @@ export interface GeneralDependencies {
     yaml: { stringify(value: unknown): string };
     terminal: { open(selection: number, admin: boolean, port: number): Promise<unknown>; loopback(): unknown };
     coreConfigRepository: {
+        load(home: string): Promise<Record<string, unknown>>;
         reset(home: string): Promise<unknown>;
         updateGeoip(
             home: string,
@@ -247,7 +295,7 @@ export interface GeneralDependencies {
 type ConfigDeps = import("./general-config-controller").GeneralConfigDependencies;
 type StatusDeps = import("./general-status-controller").GeneralStatusDependencies;
 type InternalOwners = "sessionFor" | "statusFor" | "serviceFor" | "configFor";
-export type WorkflowInputs = Omit<GeneralDependencies, InternalOwners | "getLanguage"> &
+export type GeneralOptionsInputs = Omit<GeneralDependencies, InternalOwners | "getLanguage"> &
     Pick<ConfigDeps, "path" | "checkMixedPort" | "firewall" | "schedule"> &
     Omit<StatusDeps, "reportFailure" | "getTapInstalled"> & {
         getLanguage(): import("../../../shared/core/i18n/language").TranslationClient;
@@ -257,25 +305,18 @@ export type WorkflowInputs = Omit<GeneralDependencies, InternalOwners | "getLang
         utilities: { updateYaml: ConfigDeps["updateYaml"] };
         repeat?: typeof setInterval;
     };
-export interface PageInputs {
+export type PageInputs = GeneralOptionsInputs & {
     defineComponent: import("../../core/ui/component-contract").PageFactory;
     Vuex: typeof import("vuex");
-    getLanguage: WorkflowInputs["getLanguage"];
     version: string;
-    workflow: ReturnType<typeof import("./general-page-workflow").createGeneralPageWorkflow>;
     components: Record<string, import("vue").Component>;
-    shell: { openExternal(url: string): unknown };
-    openHome(path: string): unknown;
     readCoreLog(lines: number): Promise<string>;
-    yaml: typeof import("yaml");
-    platform: Pick<GeneralDependencies["platform"], "isMacOS" | "isWindows">;
     utilities: {
         buildTunConfig: (settings: Record<string, unknown>, core: unknown) => unknown;
-        showMessageBox: GeneralDependencies["utilities"]["showMessageBox"];
     };
     scheduler: { add(task: () => Promise<void>, delay: number): string; stop(id: string): unknown };
     getNetworkAddresses(): Promise<NodeJS.Dict<import("node:os").NetworkInterfaceInfo[]>>;
-}
+};
 
 export interface Adapter {
     name: string;

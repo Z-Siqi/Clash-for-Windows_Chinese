@@ -3,12 +3,13 @@
 const { DashboardDocumentLifetime } = require("../../core/native/dashboard-document-lifetime");
 /** @typedef {import('../../../shared/features/profiles/profiles-repository').ProfileList} ProfileList */
 /** @typedef {import('../../core/native/authorized-ipc').MainIpcEvent & {sender:import('../../core/native/dashboard-document-lifetime').DocumentOwner & {mainFrame:unknown}}} RepositoryEvent */
-/** @typedef {{home:string,profilesPath:string,time:string,profiles:ProfileList,createDefault?:boolean}} RepositoryRequest */
+/** @typedef {import('../../../shared/features/profiles/profiles-repository').PreviousSelection} PreviousSelection */
+/** @typedef {{home:string,profilesPath:string,time:string,profiles:ProfileList,previous?:PreviousSelection,createDefault?:boolean}} RepositoryRequest */
 /**
  * @typedef {{getMainWindow:()=>{webContents:RepositoryEvent['sender']}|null|undefined,
  * fs:Pick<typeof import('node:fs'),'promises'>,directories:import('../../core/storage/repository-directories').RepositoryDirectories,
  * profiles:{loadAsync:(folder:string)=>Promise<ProfileList>,saveAsync:(folder:string,
- * profiles:ProfileList)=>Promise<unknown>,removeAsync:(folder:string,time:string)=>Promise<ProfileList>,
+ * profiles:ProfileList,previous?:PreviousSelection)=>Promise<unknown>,removeAsync:(folder:string,time:string)=>Promise<ProfileList>,
  * initialize:(folder:string,createDefault?:(()=>Promise<string>))=>Promise<ProfileList>},
  * onMutationAccepted:()=>void}} ProfilesServiceDependencies
  */
@@ -41,7 +42,7 @@ class ProfilesRepositoryService {
         const folder = await directories.profiles(home, request.profilesPath);
         if (getMainWindow()?.webContents !== owner || owner.mainFrame !== frame || document.generation !== generation)
             throw Error("Profile repository document was replaced");
-        if (operation === "save") return profiles.saveAsync(folder, request.profiles);
+        if (operation === "save") return profiles.saveAsync(folder, request.profiles, request.previous);
         if (operation === "remove") return profiles.removeAsync(folder, request.time);
         if (operation === "load") return profiles.loadAsync(folder);
         return profiles.initialize(

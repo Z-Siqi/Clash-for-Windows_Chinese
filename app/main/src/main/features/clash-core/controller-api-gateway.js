@@ -1,5 +1,6 @@
 // @ts-check
 "use strict";
+const { registerQuitCleanup } = require("../../core/native/quit-cleanup");
 const { DashboardDocumentLifetime } = require("../../core/native/dashboard-document-lifetime");
 const { CLASH_API_OPERATIONS } = require("../../../shared/core/network/clash-api-contract");
 /** @typedef {keyof typeof CLASH_API_OPERATIONS} ControllerOperation */
@@ -135,7 +136,7 @@ class ControllerApiGateway {
     /** @param {ControllerGatewayDependencies} dependencies */
     constructor(dependencies) {
         this.#dependencies = dependencies;
-        dependencies.app?.once("will-quit", () => this.close());
+        if (dependencies.app) registerQuitCleanup(dependencies.app, () => this.close());
     }
     /** @param {ControllerEvent} event */
     #authorized(event) {

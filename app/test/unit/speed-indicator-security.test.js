@@ -6,6 +6,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const { registerSpeedIndicator } = require("../../main/src/main/features/tray/register-speed-indicator");
+const { createAuthorizedIpcMain } = require("../../main/src/main/core/native/authorized-ipc");
+const { registerWindowControlIpc } = require("../../main/src/main/features/window/register-window-control-ipc");
+const { createShowMainWindow } = require("../../main/src/main/features/window/show-main-window");
 
 test("speed indicator window uses an isolated channel-specific preload", async () => {
     let listener;
@@ -13,7 +16,7 @@ test("speed indicator window uses an isolated channel-specific preload", async (
     class BrowserWindow {
         constructor(options) {
             this.options = options;
-            this.webContents = { send() {} };
+            this.webContents = { mainFrame: {}, send() {} };
             createdWindow = this;
         }
         loadFile(file) {
@@ -25,7 +28,7 @@ test("speed indicator window uses an isolated channel-specific preload", async (
     }
 
     const preloadPath = "C:\\electron\\entry\\preload\\speed-indicator.js";
-    registerSpeedIndicator({
+    const indicator = registerSpeedIndicator({
         ipcMain: {
             on(_channel, callback) {
                 listener = callback;
@@ -63,10 +66,40 @@ test("speed indicator window uses an isolated channel-specific preload", async (
     assert.doesNotMatch(writtenHtml, /<script|onclick=/);
     assert.match(writtenHtml, /Content-Security-Policy/);
     assert.match(writtenHtml, /id="click-target"/);
+    assert.match(writtenHtml, /-webkit-app-region:\s*drag/);
+    assert.match(writtenHtml, /left:\s*50%;\s*-webkit-app-region:\s*no-drag/);
 
     const preload = fs.readFileSync(path.join(__dirname, "../../main/src/preload/speed-indicator.js"), "utf8");
     const callbacks = new Map();
     const sent = [];
+    const handlers = new Map(),
+        listeners = new Map(),
+        effects = [];
+    let minimized = false,
+        visible = false;
+    const main = {
+        webContents: { mainFrame: {} },
+        isVisible: () => visible,
+        isFocused: () => visible,
+        isMinimized: () => minimized,
+        show: () => effects.push("show"),
+        restore: () => effects.push("restore")
+    };
+    const getMainWindow = () => main;
+    const ipcMain = createAuthorizedIpcMain({
+        ipcMain: { handle: (name, fn) => handlers.set(name, fn), on: (name, fn) => listeners.set(name, fn) },
+        getMainWindow,
+        getIndicatorWindow: () => indicator.getWindow()
+    });
+    ipcMain.on("enhanced-tray-click", () => effects.push("tray"));
+    registerWindowControlIpc({
+        ipcMain,
+        app: { quit: () => effects.push("quit") },
+        getMainWindow,
+        showMainWindow: createShowMainWindow({ getMainWindow, platform: "win32" })
+    });
+    const sender = createdWindow.webContents;
+    const event = { sender, senderFrame: sender.mainFrame };
     class HTMLImageElement {}
     const image = new HTMLImageElement();
     const body = { style: {} };
@@ -82,14 +115,20 @@ test("speed indicator window uses an isolated channel-specific preload", async (
                     },
                     send(...args) {
                         sent.push(args);
+                        listeners.get(args[0])(event, ...args.slice(1));
+                    },
+                    async invoke(...args) {
+                        sent.push(args);
+                        return handlers.get(args[0])(event, ...args.slice(1));
                     }
                 }
             };
         },
         document: {
             body,
-            addEventListener(event, callback) {
+            addEventListener(event, callback, options) {
                 assert.equal(event, "DOMContentLoaded");
+                assert.equal(options.once, true);
                 callback();
             },
             getElementById(id) {
@@ -98,6 +137,7 @@ test("speed indicator window uses an isolated channel-specific preload", async (
                 return {
                     addEventListener(event, callback) {
                         assert.equal(event, "click");
+                        assert.equal(click, undefined);
                         click = callback;
                     }
                 };
@@ -114,7 +154,31 @@ test("speed indicator window uses an isolated channel-specific preload", async (
     assert.equal(image.src, "data:image/png;base64,safe");
     update({}, "data:image/png;base64,next");
     assert.equal(body.style.backgroundColor, "");
-    click();
-    assert.deepEqual(sent, [["enhanced-tray-click"]]);
+    await click();
+    assert.deepEqual(effects, ["show"]);
+    assert.deepEqual(sent, [["window-control", "show"]]);
+    minimized = true;
+    await click();
+    visible = true;
+    minimized = false;
+    await click();
+    assert.deepEqual(effects, ["show", "restore", "show"]);
+    const control = handlers.get("window-control");
+    for (const args of [[], ["hide"], ["show-or-hide"], ["show", "extra"]])
+        assert.throws(() => control(event, ...args), /Unauthorized/);
+    for (const invalid of [
+        { sender, senderFrame: {} },
+        { sender: { mainFrame: sender.mainFrame }, senderFrame: sender.mainFrame }
+    ])
+        assert.throws(() => control(invalid, "show"), /Unauthorized/);
+    await indicator.dispose();
+    assert.throws(() => control(event, "show"), /Unauthorized/);
+    await click();
+    assert.equal(sent.length, 4);
+    assert.deepEqual(effects, ["show", "restore", "show"]);
+    const owner = { sender: main.webContents, senderFrame: main.webContents.mainFrame };
+    control(owner, "show-or-hide");
+    listeners.get("enhanced-tray-click")(owner);
+    assert.deepEqual(effects, ["show", "restore", "show", "quit", "tray"]);
     assert.deepEqual(Object.keys(context).sort(), ["HTMLImageElement", "document", "require"]);
 });

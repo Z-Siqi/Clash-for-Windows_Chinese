@@ -1,10 +1,14 @@
 // @ts-check
 "use strict";
+const { profileSourceDigest } = require("../../../shared/core/storage/profile-source-digest");
 
 /** @typedef {{isDestroyed: () => boolean}} WatchSender */
 /** @typedef {{close: () => void, once: (event: "close", listener: () => void) => unknown, on: (event: "error", listener: () => void) => unknown}} NativeWatcher */
-/** @typedef {{watcher: NativeWatcher, active: boolean, closed: Promise<void>, reads: Set<Promise<void>>}} WatchSession */
-/** @typedef {{files: {watch: (folder: string, changed: (event: string, filename: unknown) => void) => NativeWatcher}, snapshots: {load: (folder: string) => Promise<{files: {time: string}[]}>}, notifications: {notify: (sender: WatchSender, filename: string) => void}}} ProfileWatcherDependencies */
+/** @typedef {import("node:fs").BigIntStats} Stamp */
+/** @typedef {{stat:Stamp,digest:string,kind:"download"|number,receipt?:{committed:boolean}}} PublishedFile */
+/** @typedef {[]|[PublishedFile["kind"]]|["replaced-edit",number]} FileOrigin */
+/** @typedef {{folder:string,writes:Map<string,PublishedFile>,watcher: NativeWatcher, active: boolean, closed: Promise<void>, reads: Set<Promise<void>>}} WatchSession */
+/** @typedef {{files: {watch: (folder: string, changed: (event: string, filename: unknown) => void) => NativeWatcher,stat:(folder:string,name:string)=>Promise<Stamp>}, snapshots: {load: (folder: string) => Promise<{files: {time: string}[]}>,read:(folder:string,name:string)=>Promise<string>}, notifications: {notify: (sender: WatchSender, filename: string,...origin:FileOrigin) => void}}} ProfileWatcherDependencies */
 
 // A stop acknowledgement covers native handle closure and snapshots already
 // started by watch events. Windows cannot remove the directory while either is
@@ -21,6 +25,63 @@ class ProfileFileWatchers {
     /** @param {ProfileWatcherDependencies} dependencies */
     constructor(dependencies) {
         this.#dependencies = dependencies;
+    }
+    /** @param {WatchSender} sender */
+    capture(sender) {
+        const session = this.#sessions.get(sender);
+        if (!session?.active) return;
+        // A new page watching the same directory did not start this operation.
+        return (
+            /** @type {string} */ folder,
+            /** @type {string} */ filename,
+            /** @type {PublishedFile} */ published
+        ) => {
+            if (
+                session.active &&
+                this.#sessions.get(sender) === session &&
+                session.folder === folder &&
+                !sender.isDestroyed()
+            )
+                session.writes.set(filename, published);
+        };
+    }
+    /** @param {WatchSession} session @param {string} filename @param {()=>boolean} live @returns {Promise<FileOrigin>} */
+    async #origin(session, filename, live) {
+        const published = session.writes.get(filename);
+        if (!published) return [];
+        const { stat, digest, kind } = published;
+        const committed = published.receipt?.committed;
+        const { files, snapshots } = this.#dependencies;
+        const matches = async () => {
+            const actual = await files.stat(session.folder, filename);
+            return (
+                actual.isFile() &&
+                !actual.isSymbolicLink() &&
+                actual.dev === stat.dev &&
+                actual.ino === stat.ino &&
+                actual.mtimeNs === stat.mtimeNs &&
+                actual.size === stat.size
+            );
+        };
+        try {
+            if (
+                (await matches()) &&
+                (await profileSourceDigest(await snapshots.read(session.folder, filename))) === digest &&
+                (await matches()) &&
+                session.writes.get(filename) === published
+            )
+                return [kind];
+            if (committed && typeof kind === "number" && live() && session.writes.get(filename) === published) {
+                // The old edit is no longer at this path. The replacement
+                // still needs a normal reload, even if that edit already ran.
+                session.writes.delete(filename);
+                return ["replaced-edit", kind];
+            }
+        } catch {
+            // An unrecognized edit must still take the normal watcher path.
+        }
+        if (live() && session.writes.get(filename) === published) session.writes.delete(filename);
+        return [];
     }
     /** @param {WatchSender} sender @param {() => Promise<void>} action */
     #queue(sender, action) {
@@ -54,6 +115,10 @@ class ProfileFileWatchers {
             const completion = new Promise((resolve) => {
                 closed = resolve;
             });
+            // Native lookups may finish in reverse order. Only the latest
+            // event for this filename can publish or invalidate its origin.
+            /** @type {Map<string,object>} */
+            const latest = new Map();
             const watcher = this.#dependencies.files.watch(folder, (_event, filename) => {
                 if (
                     !session.active ||
@@ -63,24 +128,34 @@ class ProfileFileWatchers {
                     filename === "list.yml"
                 )
                     return;
+                const event = {};
+                latest.set(filename, event);
                 const task = Promise.resolve()
                     .then(() => this.#dependencies.snapshots.load(folder))
-                    .then((current) => {
-                        if (
+                    .then(async (current) => {
+                        const live = () =>
+                            latest.get(filename) === event &&
                             session.active &&
                             this.#sessions.get(sender) === session &&
-                            !sender.isDestroyed() &&
-                            current.files.some((profile) => profile.time === filename)
-                        )
-                            this.#dependencies.notifications.notify(sender, filename);
+                            !sender.isDestroyed();
+                        if (!live()) return;
+                        const names = new Set(current.files.map((profile) => profile.time));
+                        for (const name of session.writes.keys()) if (!names.has(name)) session.writes.delete(name);
+                        if (!names.has(filename)) return;
+                        const origin = await this.#origin(session, filename, live);
+                        if (live()) this.#dependencies.notifications.notify(sender, filename, ...origin);
                     })
                     .catch(() => {
                         // A file changing during its snapshot retries on the next event.
                     });
                 reads.add(task);
-                task.then(() => reads.delete(task));
+                task.then(() => {
+                    reads.delete(task);
+                    if (latest.get(filename) === event) latest.delete(filename);
+                });
             });
-            const session = { watcher, active: true, closed: completion, reads };
+            /** @type {WatchSession} */
+            const session = { folder, writes: new Map(), watcher, active: true, closed: completion, reads };
             this.#sessions.set(sender, session);
             watcher.once("close", () => {
                 session.active = false;
@@ -99,6 +174,7 @@ class ProfileFileWatchers {
         const session = this.#sessions.get(sender);
         if (!session) return;
         session.active = false;
+        session.writes.clear();
         session.watcher.close();
         await Promise.all([session.closed, ...session.reads]);
         if (this.#sessions.get(sender) === session) this.#sessions.delete(sender);

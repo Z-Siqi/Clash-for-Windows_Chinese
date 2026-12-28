@@ -3,6 +3,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { createTrayState } = require("../../main/src/main/features/tray/tray-state");
+const { TrayContextMenuBuilder } = require("../../main/src/main/features/tray/build-context-menu");
 const {
     createTrayProxyProgress,
     proxyMenuEntries
@@ -61,6 +62,52 @@ function fixture(sendError = false) {
     });
     return { state, calls, timers, menu, progress, node };
 }
+
+test("a tray group selection cannot persist its late acknowledgement after a profile operation", async () => {
+    const { state, progress, calls } = fixture();
+    const replies = [];
+    const builder = new TrayContextMenuBuilder({
+        state,
+        path: require("node:path"),
+        staticRoot: "static",
+        nativeImage: { createFromPath: () => ({ resize() {} }) },
+        actions: { sendRenderer: (...args) => calls.push(args) },
+        clashApi: { selectProxy: () => new Promise((resolve) => replies.push(resolve)) }
+    });
+    const first = builder.selectProxy("group", "old");
+    progress.update({ busy: true });
+    progress.update({ busy: false });
+    replies.shift()({ status: 204 });
+    await first;
+    assert.deepEqual(calls, []);
+    const next = builder.selectProxy("group", "old");
+    replies.shift()({ status: 204 });
+    await next;
+    assert.deepEqual(calls, [
+        ["persist-selected-proxy", "group", "old"],
+        ["break-connections", "group"]
+    ]);
+    calls.length = 0;
+    const earlier = builder.selectProxy("group", "old");
+    const later = builder.selectProxy("group", "new");
+    assert.equal(replies.length, 1);
+    replies.shift()({ status: 204 });
+    await earlier;
+    replies.shift()({ status: 204 });
+    await later;
+    assert.deepEqual(calls, [
+        ["persist-selected-proxy", "group", "old"],
+        ["break-connections", "group"],
+        ["persist-selected-proxy", "group", "new"],
+        ["break-connections", "group"]
+    ]);
+    calls.length = 0;
+    const rejected = builder.selectProxy("group", "other");
+    replies.shift()({ status: 400 });
+    await rejected;
+    assert.deepEqual(calls, []);
+    progress.dispose();
+});
 
 test("tray reserves before IPC, rejects burst/stale clicks and ignores an old idle snapshot", () => {
     const h = fixture();

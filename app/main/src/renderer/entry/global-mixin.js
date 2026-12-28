@@ -4,7 +4,7 @@
 const { IPC_CHANNELS } = require("../../shared/core/ipc/contracts");
 
 const { createSettingsProxy } = require("../features/settings/settings-proxy");
-const { isProxySetting } = require("../features/settings/proxy-operation-guards");
+const { canWriteSetting } = require("../features/settings/proxy-operation-guards");
 
 /** @param {import("./mount-application").MountDependencies} options */
 function createGlobalMixin({
@@ -39,24 +39,8 @@ function createGlobalMixin({
                     patchSettings: (obj) => this.patchSettings({ obj }),
                     cloneDeep,
                     onError: () => this.reportSettingsSaveFailure(),
-                    canWrite: (key) => {
-                        const operation = this.$store?.state.app.proxyOperationState;
-                        // Only the operation owner may write the preference being applied.
-                        return (
-                            !operation?.busy ||
-                            typeof key !== "string" ||
-                            !isProxySetting(key) ||
-                            (this.$options.name === "landing-page" &&
-                                operation.operation === "mixin" &&
-                                ["mixinType", "mixinText", "mixinCode"].includes(key)) ||
-                            (this.$options.name === "landing-page" &&
-                                operation.operation === "tap" &&
-                                key === "legacyTapMode") ||
-                            (this.$options.name === "landing-page" &&
-                                operation.operation === "tapMulticast" &&
-                                key === "tapAllowMulticast")
-                        );
-                    }
+                    canWrite: (key) =>
+                        canWriteSetting(key, this.$store?.state.app.proxyOperationState, this.$options?.name)
                 });
             }
         },

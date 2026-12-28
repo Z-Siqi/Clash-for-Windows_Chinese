@@ -303,6 +303,35 @@ test("Settings render decomposition delegates each category to its canonical sec
     }
 });
 
+test("each visible Settings section has one renderer and its own labels in both bundled locales", () => {
+    const catalog = require(path.join(settingsFeatureRoot, "section-catalog"));
+    const registry = require(path.join(settingsFeatureRoot, "section-registry"));
+    const locales = [
+        require("../../main/src/shared/core/i18n/locales/zh-CN.json"),
+        require("../../main/src/shared/core/i18n/locales/en-US.json")
+    ];
+    for (const platform of ["linux", "darwin", "win32"]) {
+        const view = { isWindows: platform === "win32", isMacOS: platform === "darwin" };
+        const metadata = catalog.visibleSettingsSections(view);
+        const sections = registry.visibleSettingsSections(view);
+        assert.deepEqual(
+            sections.map((item) => item.label),
+            metadata.map((item) => item.label)
+        );
+        assert.equal(new Set(sections.map((item) => item.label)).size, sections.length);
+        assert.equal(new Set(sections.map((item) => item.render)).size, sections.length);
+        for (const { label, render } of sections) {
+            assert.equal(typeof render, "function");
+            for (const locale of locales) {
+                // A missing translation can otherwise pass through the fallback language.
+                assert.ok(Object.hasOwn(locale, label), label);
+                assert.equal(typeof locale[label], "string", label);
+                assert.ok(locale[label].trim(), label);
+            }
+        }
+    }
+});
+
 test("Settings sections preserve exact category order, scoped styles, and slot filtering across platforms and locales", () => {
     for (const locale of [0, 1]) {
         for (const platform of ["win32", "darwin", "linux"]) {

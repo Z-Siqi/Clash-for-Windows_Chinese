@@ -26,12 +26,14 @@ class TrayState {
         /** @type {"clash"|"mihomo"} */
         this.coreType = DEFAULT_CORE_TYPE;
         this.proxyBusy = false;
+        this.selectionRevision = 0;
         this.proxyOperation = "";
         /** @type {unknown} */
         this.proxyTarget = null;
     }
     /** @param {unknown} status */
     setReady(status) {
+        if (this.isReady && status === 1) this.selectionRevision++;
         this.isReady = status !== 1;
     }
     /** @param {unknown} mode */
@@ -47,7 +49,9 @@ class TrayState {
     }
     /** @param {unknown} type */
     setCoreType(type) {
-        this.coreType = normalizeCoreType(type);
+        const next = normalizeCoreType(type);
+        if (this.coreType !== next) this.selectionRevision++;
+        this.coreType = next;
         if (!supportsScriptMode(this.coreType) && this.menuMode === "script") this.menuMode = "rule";
     }
     /** @param {unknown} style */

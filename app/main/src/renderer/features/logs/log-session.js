@@ -11,6 +11,7 @@
  *     mode: string;
  *     client: LogClient | null;
  *     isActive?: boolean;
+ *     isWindowShow?: boolean;
  *     isPaused?: boolean;
  *     clashStatus?: symbol;
  *     logLevel: number;
@@ -50,6 +51,7 @@ class LogSession {
         const dependencies = this.#dependencies;
         if (
             view.isActive === false ||
+            view.isWindowShow === false ||
             view.isPaused ||
             (view.clashStatus && view.clashStatus !== dependencies.connectedStatus)
         )

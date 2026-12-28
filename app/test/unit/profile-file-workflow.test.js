@@ -2,7 +2,9 @@
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { createServerPageWorkflow } = require("../../main/src/renderer/features/profiles/server-page-workflow");
+const { createProfilesPageOptions } = require("../../main/src/renderer/features/profiles/profiles-page-options");
+const { ProfilesRepositoryClient } = require("../../main/src/renderer/core/native/repository-client");
+const { createTranslator } = require("../../main/src/shared/core/i18n/language");
 
 function deferred() {
     let resolve;
@@ -12,11 +14,15 @@ function deferred() {
     return { promise, resolve };
 }
 
-function fixture(profileFiles = {}) {
-    const labels = new Proxy({}, { get: (_target, key) => () => String(key) });
-    const workflow = createServerPageWorkflow({
-        labels,
+function fixture(profileFiles = {}, locale = 1) {
+    const labels = createTranslator(locale);
+    const dialogs = [];
+    const workflow = createProfilesPageOptions({
         getLanguage: () => labels,
+        showMessageBox: async (options) => {
+            dialogs.push(options);
+            return { response: 0 };
+        },
         profileFiles,
         moment: () => ({}),
         scheduler: {
@@ -34,8 +40,52 @@ function fixture(profileFiles = {}) {
         pfs: { index: -1, files: [] },
         $code: async ({ code }) => ({ code: `${code} edited` })
     };
-    return { workflow, page };
+    return { workflow, page, dialogs, labels };
 }
+
+test("text editor reports failed reads and unconfirmed saves once, without exposing the file", async (t) => {
+    for (const locale of [0, 1])
+        for (const mode of ["read", "write", "lost", "depart", "dismiss", "saved"])
+            await t.test(`${locale} / ${mode}`, async () => {
+                const calls = [];
+                let disk = "private text";
+                const files = new ProfilesRepositoryClient({
+                    getHome: () => "private folder",
+                    ipcRenderer: {
+                        async invoke(_channel, operation, request) {
+                            calls.push(operation);
+                            if (operation === "read-profile" && mode !== "read") return { ok: true, value: disk };
+                            if (operation === "write-profile" && ["saved", "lost"].includes(mode)) {
+                                disk = request.source;
+                                if (mode === "lost") throw Error("private reply");
+                                return { ok: true };
+                            }
+                            if (mode === "depart") page.profilesPath = "another";
+                            return { ok: false, error: "private io" };
+                        }
+                    }
+                });
+                const { page, dialogs, labels } = fixture(files, locale);
+                if (mode === "dismiss")
+                    page.$code = async () => {
+                        throw Error("private cancel");
+                    };
+                await page.openProfile({ time: "private.yaml" });
+                assert.deepEqual(
+                    calls,
+                    ["read", "dismiss"].includes(mode) ? ["read-profile"] : ["read-profile", "write-profile"]
+                );
+                assert.equal(disk, ["lost", "saved"].includes(mode) ? "private text edited" : "private text");
+                if (["depart", "dismiss", "saved"].includes(mode)) return assert.deepEqual(dialogs, []);
+                assert.equal(dialogs.length, 1);
+                assert.deepEqual(dialogs[0], {
+                    type: "warning",
+                    message: mode === "read" ? labels.profileReadFailed() : labels.profileSaveUnconfirmed(),
+                    buttons: [labels.ok()]
+                });
+                assert.doesNotMatch(JSON.stringify(dialogs), /private/);
+            });
+});
 
 test("a profile read cannot open an editor or write into a newly selected directory", async () => {
     const reading = deferred();

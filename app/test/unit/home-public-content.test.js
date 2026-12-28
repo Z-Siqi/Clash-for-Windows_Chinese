@@ -3,7 +3,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { HomePublicContentController } = require("../../main/src/renderer/features/home/public-content-controller");
-const { MacDnsClient } = require("../../main/src/renderer/features/home/mac-dns-client");
+const { dnsFixture } = require("../fixtures/mac-dns");
 
 function fixture() {
     const state = { silentUpgrade: false, portable: false, adsEnabled: true };
@@ -58,16 +58,13 @@ test("public content cannot publish after teardown or after ads are disabled", a
 
 test("macOS DNS adapter accepts only parsed IP addresses and preserves reset arguments", async () => {
     const calls = [];
-    const client = new MacDnsClient({
-        runMacCommand: async (args) => {
-            calls.push(args);
-            return { success: true, output: "dns=127.0.0.1,invalid,::1;" };
-        },
-        net: require("node:net")
-    });
-    assert.deepEqual(await client.get(), ["127.0.0.1", "::1"]);
-    assert.equal(await client.set([]), true);
-    assert.equal(await client.set(["127.0.0.1"]), true);
+    const { client, helpers } = dnsFixture(async (args) => {
+        calls.push(args);
+        return { success: true, output: "dns=127.0.0.1,invalid,::1;" };
+    }).connect();
+    assert.deepEqual(await helpers.getDns(), ["127.0.0.1", "::1"]);
+    assert.equal((await client.dns.reset()).success, true);
+    assert.equal((await client.dns.set(["127.0.0.1"])).success, true);
     assert.deepEqual(calls, [
         ["-dns", "query"],
         ["-dns", "reset"],

@@ -3,6 +3,7 @@
 
 const { IPC_CHANNELS } = require("../../../shared/core/ipc/contracts");
 const { sendToRenderer } = require("../../core/native/ipc-sender");
+const { applicationConsole } = require("../../core/native/application-console");
 const { DashboardDocumentLifetime } = require("../../core/native/dashboard-document-lifetime");
 const { createTranslator } = require("../../../shared/core/i18n/language");
 /** @typedef {{preventDefault:()=>void}} CertificateEvent */
@@ -233,7 +234,7 @@ class ApplicationLifecycle {
         this.close();
         if (this.#dependencies.onStartupError) this.#dependencies.onStartupError(error);
         else {
-            console.error("Application window startup failed", error);
+            applicationConsole.error("Application window startup failed", error);
             this.#dependencies.app.quit();
         }
     }

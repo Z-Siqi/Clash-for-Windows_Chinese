@@ -62,3 +62,20 @@ export interface ApplicationSettings {
     unsafeURLsText?: string;
     useModeIcons?: boolean;
 }
+
+// The TUN dialog stores these fields separately from application preferences.
+export interface TunSettings {
+    ipv6?: boolean;
+    nameServers?: string[];
+    fallbackServers?: string[];
+    defaultNameservers?: string[];
+    fakeIPFilters?: string[];
+    nameserverPolicy?: Record<string, unknown>;
+    stackType?: number;
+    interfaceName?: string;
+    isAutoDetectInterface?: boolean;
+    dnsHijacks?: string[];
+    isAutoRedir?: boolean;
+    isAutoRedirAutoRoute?: boolean;
+    mihomoAutoRedirect?: boolean;
+}

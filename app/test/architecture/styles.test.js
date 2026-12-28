@@ -117,3 +117,22 @@ test("CSS serialization preserves strings, whitespace toggles, escapes, duplicat
         assert.throws(() => parseCssStylesheet(malformed), /unclosed/);
     }
 });
+
+test("quoted selectors and declarations close only after an even run of backslashes", () => {
+    for (const quote of ["'", '"']) {
+        for (const count of [0, 1, 2, 3, 1000, 1001]) {
+            const value = quote + "a" + "\\".repeat(count) + quote + (count % 2 ? ";{}" + quote : "");
+            const selector = ".tag[title=" + value + "]";
+            const [rule] = parseCssStylesheet(selector + "{content:" + value + ";display:block}");
+            assert.deepEqual(rule.selectors, [selector]);
+            assert.equal(rule.declarations[0].value, value);
+            assert.equal(rule.declarations[1].property, "display");
+        }
+        for (const start of [".tag[title=", ".tag{content:"]) {
+            assert.throws(
+                () => parseCssStylesheet("\n" + start + quote + "a\\" + quote, "probe.css"),
+                /probe\.css:2: unclosed string literal/
+            );
+        }
+    }
+});

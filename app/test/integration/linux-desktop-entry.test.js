@@ -8,10 +8,33 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { writeLinuxDesktopInstaller } = require("../../../scripts/build/package-application");
 
+test("only Linux targets emit desktop scripts, with their own desktop ID and unchanged launcher policy", (t) => {
+    const output = fs.mkdtempSync(path.join(os.tmpdir(), "cfw-desktop-output-"));
+    t.after(() => fs.rmSync(output, { recursive: true, force: true }));
+    const desktopId = "org.example.cfwfixture";
+    for (const platform of ["win32", "darwin"]) {
+        assert.equal(writeLinuxDesktopInstaller(output, { platform, desktopId }), null);
+        assert.deepEqual(fs.readdirSync(output), []);
+    }
+    assert.equal(
+        writeLinuxDesktopInstaller(output, { platform: "linux", desktopId }),
+        path.join(output, "install-desktop-entry.sh")
+    );
+    const scripts = ["install-desktop-entry.sh", "launch-cfw.sh", "uninstall-desktop-entry.sh"];
+    assert.deepEqual(fs.readdirSync(output).sort(), scripts);
+    for (const name of scripts) {
+        const template = fs.readFileSync(path.resolve(__dirname, "../../linux", name), "utf8").replace(/\r\n/g, "\n");
+        const generated = fs.readFileSync(path.join(output, name), "utf8");
+        assert.equal(generated, template.replaceAll("@CFW_DESKTOP_ID@", desktopId));
+        assert.doesNotMatch(generated, /@CFW_DESKTOP_ID@/);
+        if (name !== "launch-cfw.sh") assert.ok(generated.includes(desktopId));
+    }
+});
+
 test("Linux portable launcher installs and removes only its own desktop integration", (t) => {
-    const windows = process.platform === "win32";
-    if (windows && spawnSync("wsl.exe", ["-d", "Ubuntu", "--exec", "true"], { windowsHide: true }).status !== 0) {
-        t.skip("POSIX shell integration needs Linux/macOS or Ubuntu WSL on Windows");
+    // Starting a developer's WSL distribution is outside the test fixture.
+    if (process.platform === "win32") {
+        t.skip("Requires a native POSIX shell. Run npm run test:linux-desktop on an isolated Linux host.");
         return;
     }
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "cfw-desktop-test-"));
@@ -32,42 +55,28 @@ test("Linux portable launcher installs and removes only its own desktop integrat
         { mode: 0o755 }
     );
     fs.writeFileSync(path.join(tools, "id"), '#!/bin/sh\necho "${CFW_TEST_UID:-1000}"\n', { mode: 0o755 });
+    for (const name of ["sudo", "chown"])
+        fs.writeFileSync(path.join(tools, name), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
     for (const name of ["update-desktop-database", "gtk-update-icon-cache"]) {
         fs.writeFileSync(path.join(tools, name), '#!/bin/sh\nprintf "%s\\n" "$0 $*" >> "$HOME/cache-calls"\n', {
             mode: 0o755
         });
     }
     writeLinuxDesktopInstaller(app, { platform: "linux", desktopId: "com.lbyczf.clashwin", productName: "cfw" });
-    const posix = (file) => {
-        if (!windows) return file;
-        const result = spawnSync("wsl.exe", ["-d", "Ubuntu", "--exec", "wslpath", "-u", file], {
-            encoding: "utf8",
-            windowsHide: true
-        });
-        assert.equal(result.status, 0, result.stderr);
-        return result.stdout.trim();
-    };
     const quote = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
     const driver = path.join(root, "driver.sh");
     fs.writeFileSync(
         driver,
         `#!/bin/sh
 set -eu
-export HOME=${quote(posix(home))}
+export HOME=${quote(home)}
 export XDG_DATA_HOME="$HOME/data"
-export PATH=${quote(posix(tools))}:"$PATH"
-chmod 755 ${quote(posix(tools))}/*
+export PATH=${quote(tools)}:"$PATH"
+chmod 755 ${quote(tools)}/*
 exec sh "$1"
 `
     );
-    const driverPath = posix(driver),
-        appPath = posix(app);
-    const run = (name) => {
-        const args = windows
-            ? ["-d", "Ubuntu", "--exec", "sh", driverPath, `${appPath}/${name}`]
-            : [driverPath, `${appPath}/${name}`];
-        return spawnSync(windows ? "wsl.exe" : "sh", args, { encoding: "utf8", windowsHide: true });
-    };
+    const run = (name) => spawnSync("sh", [driver, path.join(app, name)], { encoding: "utf8" });
     const installed = run("install-desktop-entry.sh");
     assert.equal(installed.status, 0, installed.stderr);
     const desktop = path.join(home, "data/applications/com.lbyczf.clashwin.desktop");

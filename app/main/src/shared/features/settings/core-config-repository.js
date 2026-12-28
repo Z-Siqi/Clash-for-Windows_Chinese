@@ -103,9 +103,9 @@ class CoreConfigRepository {
         }
         await this.fs.promises.mkdir(this.path.join(clashPath, "logs"), { recursive: true });
     }
-    /** @param {string} clashPath @param {string} key @param {unknown} value */
-    updateValueAsync(clashPath, key, value) {
-        return this.yamlFile.updateAsync(this.path.join(clashPath, "config.yaml"), key, value);
+    /** @param {string} clashPath @param {string} key @param {unknown} value @param {import("../../core/storage/yaml-file").YamlEditCondition} [condition] */
+    updateValueAsync(clashPath, key, value, condition) {
+        return this.yamlFile.updateAsync(this.path.join(clashPath, "config.yaml"), key, value, condition);
     }
     /** @param {string} clashPath */
     async metadataAsync(clashPath) {

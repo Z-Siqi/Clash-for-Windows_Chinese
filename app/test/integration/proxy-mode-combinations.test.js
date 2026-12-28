@@ -6,7 +6,7 @@ const path = require("node:path");
 const yaml = require("../../main/node_modules/yaml");
 const { refreshProfile } = require("../../main/src/renderer/entry/refresh-profile");
 const { createRendererCapabilities } = require("../../main/src/renderer/entry/capabilities");
-const { DEFAULT_MIXIN } = require("../../main/src/renderer/features/clash-core/general-page-workflow");
+const { DEFAULT_YAML_MIXIN: DEFAULT_MIXIN } = require("../../main/src/shared/core/config/mixin-defaults");
 const { networkModeDiagnostics } = require("../../main/src/renderer/features/profiles/network-mode-diagnostics");
 const { buildTunConfig } = require("../../main/src/renderer/features/tun/build-tun-config");
 

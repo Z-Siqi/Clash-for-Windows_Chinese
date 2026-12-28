@@ -9,7 +9,12 @@ const {
     MAX_VISIBLE
 } = require("../../main/src/shared/features/connections/connection-model");
 const { normalizeConnectionsSnapshot } = require("../../main/src/shared/features/clash-core/core-api-compat");
-const { largeConnections } = require("../fixtures/large-connections");
+const { largeConnections, largeConnectionsPayload } = require("../fixtures/large-connections");
+
+test("the raw worker fixture matches all 100,000 original connection records byte for byte", () => {
+    const reference = JSON.stringify({ connections: largeConnections(), uploadTotal: 123 });
+    assert.ok(largeConnectionsPayload() === reference, "worker payload changed");
+});
 
 test("100,000 connections: linear previous-ID lookup, bounded viewport, full search and detail", (t) => {
     const model = createConnectionModel({ normalizeSnapshot: normalizeConnectionsSnapshot });
@@ -64,6 +69,30 @@ test("sorting, reversal, counter resets and stable filtered-close batches", () =
     assert.equal(model.view({ detailId: "connection-34" }).detail, null);
     assert.deepEqual(windowRange(0), { start: 0, end: 0, height: 0, offset: 0 });
     assert.ok(windowRange(100000, 0, 1000000).end <= MAX_VISIBLE);
+});
+
+test("ordinary connection searches can stop at a matching field without flattening later metadata", () => {
+    const model = createConnectionModel();
+    let reads = 0;
+    const [connection] = largeConnections(1);
+    connection.metadata.extra = {
+        get nested() {
+            reads++;
+            return ["Alpha", "Beta", null, false, 741852];
+        }
+    };
+    model.ingest({ connections: [connection] });
+    assert.equal(model.view({ search: "CONNECTION-0" }).count, 1);
+    assert.equal(reads, 0);
+    for (const search of ["ALPHA", "false", "741852", "host.0.test", "Alpha\\s+Beta", "Alpha\nBeta"]) {
+        assert.equal(model.view({ search }).count, 1, search);
+    }
+    assert.ok(reads > 0);
+    for (const search of ["^Alpha", "Beta$", "Alpha.Beta", "nested", "network=udp"]) {
+        assert.equal(model.view({ search }).count, 0, search);
+    }
+    assert.equal(model.view({ search: "network=tcp" }).count, 1);
+    assert.equal(model.view({ search: "[" }).count, 1);
 });
 
 test("sort messages accept only supported numeric choices without invoking inherited methods", () => {

@@ -192,6 +192,20 @@ function canonicalizeSelector(selector) {
     return result.trim();
 }
 
+// CSS strings are preserved verbatim. A quote is escaped precisely when
+// the run of backslashes immediately before it has odd length.
+function quotedStringEnd(source, start) {
+    const quote = source[start];
+    let end = source.indexOf(quote, start + 1);
+    while (end !== -1) {
+        let first = end;
+        while (source[first - 1] === "\\") first--;
+        if ((end - first) % 2 === 0) return end + 1;
+        end = source.indexOf(quote, end + 1);
+    }
+    return -1;
+}
+
 function parseDeclarations(rawBody, originLabel) {
     const declarations = [];
     let index = 0;
@@ -224,27 +238,12 @@ function parseDeclarations(rawBody, originLabel) {
                 continue;
             }
             if (char === '"' || char === "'") {
-                const quote = char;
-                chunk += char;
-                index++;
-                let closed = false;
-                while (index < length) {
-                    const inner = rawBody[index];
-                    chunk += inner;
-                    index++;
-                    if (inner === "\\" && index < length) {
-                        chunk += rawBody[index];
-                        index++;
-                        continue;
-                    }
-                    if (inner === quote) {
-                        closed = true;
-                        break;
-                    }
-                }
-                if (!closed) {
+                const end = quotedStringEnd(rawBody, index);
+                if (end === -1) {
                     throw new Error(`${originLabel}: unclosed string literal inside declaration`);
                 }
+                chunk += rawBody.slice(index, end);
+                index = end;
                 continue;
             }
             if (char === "\\") {
@@ -338,27 +337,12 @@ function parseCssStylesheet(source, originLabel = "stylesheet.css") {
                 continue;
             }
             if (char === '"' || char === "'") {
-                const quote = char;
-                prelude += char;
-                index++;
-                let closed = false;
-                while (index < length) {
-                    const inner = source[index];
-                    prelude += inner;
-                    index++;
-                    if (inner === "\\" && index < length) {
-                        prelude += source[index];
-                        index++;
-                        continue;
-                    }
-                    if (inner === quote) {
-                        closed = true;
-                        break;
-                    }
-                }
-                if (!closed) {
+                const end = quotedStringEnd(source, index);
+                if (end === -1) {
                     throw new Error(`${originLabel}:${lineNumberAt(source, startOffset)}: unclosed string literal`);
                 }
+                prelude += source.slice(index, end);
+                index = end;
                 continue;
             }
             if (char === "\\") {
@@ -402,27 +386,12 @@ function parseCssStylesheet(source, originLabel = "stylesheet.css") {
                 continue;
             }
             if (char === '"' || char === "'") {
-                const quote = char;
-                body += char;
-                index++;
-                let closed = false;
-                while (index < length) {
-                    const inner = source[index];
-                    body += inner;
-                    index++;
-                    if (inner === "\\" && index < length) {
-                        body += source[index];
-                        index++;
-                        continue;
-                    }
-                    if (inner === quote) {
-                        closed = true;
-                        break;
-                    }
-                }
-                if (!closed) {
+                const end = quotedStringEnd(source, index);
+                if (end === -1) {
                     throw new Error(`${originLabel}:${lineNumberAt(source, openOffset)}: unclosed string literal`);
                 }
+                body += source.slice(index, end);
+                index = end;
                 continue;
             }
             if (char === "\\") {

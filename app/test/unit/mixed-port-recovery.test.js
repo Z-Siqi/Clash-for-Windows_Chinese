@@ -3,7 +3,9 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const net = require("node:net");
+const { EventEmitter } = require("node:events");
 const getPort = require("../../main/node_modules/get-port");
+const { wildcardRestriction } = require("../fixtures/wildcard-restriction");
 const {
     isTcpPortAvailable,
     findAvailableTcpPort,
@@ -17,9 +19,46 @@ test("TCP port checks reject an occupied port and random selection is rechecked"
     await new Promise((resolve, reject) => server.listen(0, "127.0.0.1", resolve).once("error", reject));
     t.after(() => server.close());
     assert.equal(await isTcpPortAvailable({ net, port: server.address().port, host: "127.0.0.1" }), false);
+    const host = "127.0.0.1";
+    const checked = [];
+    const available = await findAvailableTcpPort({
+        getPort: () => getPort({ host }),
+        checkPort: (port) => {
+            checked.push(port);
+            return isTcpPortAvailable({ net, port, host });
+        }
+    });
+    assert.ok(Number.isInteger(available) && available > 0);
+    assert.equal(checked.at(-1), available);
+    assert.equal(await isTcpPortAvailable({ net, port: available, host }), true);
+});
+
+test("the default TCP candidate search and recheck use real OS sockets in an isolated guest", async (t) => {
+    const restriction = wildcardRestriction();
+    if (restriction) return t.skip(restriction);
     const available = await findAvailableTcpPort({ getPort, net });
     assert.ok(Number.isInteger(available) && available > 0);
     assert.equal(await isTcpPortAvailable({ net, port: available }), true);
+});
+
+test("a local EADDRINUSE in the default TCP probe excludes that port before a fresh candidate", async () => {
+    const candidates = [24001, 24001, 24002];
+    const attempts = [];
+    const fakeNet = {
+        createServer() {
+            const socket = new EventEmitter();
+            socket.listen = ({ port }) => {
+                attempts.push(port);
+                if (port === 24001) socket.emit("error", { code: "EADDRINUSE" });
+                else socket.emit("listening");
+            };
+            socket.close = (callback) => callback();
+            return socket;
+        }
+    };
+    const selected = await findAvailableTcpPort({ net: fakeNet, getPort: () => candidates.shift() });
+    assert.equal(selected, 24002);
+    assert.deepEqual(attempts, [24001, 24002]);
 });
 
 test("mixed port application is accepted only after the core reports the requested listener", async () => {
@@ -72,6 +111,7 @@ test("mixed port conflict requires consecutive connected-core confirmations", as
 
 test("random recovery excludes a candidate rejected by the core and retries", async () => {
     const candidates = [24001, 24002];
+    const checked = [];
     let index = 0;
     const patched = [];
     const clashApi = {
@@ -93,7 +133,8 @@ test("random recovery excludes a candidate rejected by the core and retries", as
                     return this;
                 },
                 removeAllListeners() {},
-                listen() {
+                listen(options) {
+                    checked.push(options);
                     handlers.listening();
                 },
                 close(callback) {
@@ -110,6 +151,10 @@ test("random recovery excludes a candidate rejected by the core and retries", as
         attempts: 2
     });
     assert.equal(port, 24002);
+    assert.deepEqual(
+        checked,
+        candidates.map((port) => ({ port, host: undefined, exclusive: true }))
+    );
     assert.deepEqual(patched, [24001, 24002]);
 });
 

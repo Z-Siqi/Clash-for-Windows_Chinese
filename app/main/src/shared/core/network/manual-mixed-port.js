@@ -1,7 +1,7 @@
 // @ts-check
 "use strict";
 
-const { parsePort } = require("./tcp-port");
+const { parsePort, storedMixedPort } = require("./tcp-port");
 const { applyAndVerifyMixedPort } = require("./mixed-port-recovery");
 
 class ManualMixedPort {
@@ -19,30 +19,73 @@ class ManualMixedPort {
         return Object.assign(new Error(reason), { reason, actualPort });
     }
 
-    /** @param {{clashApi:import("./mixed-port-recovery").PortApi,port:number,checkAvailable:(port:number)=>boolean|Promise<boolean>,persist:(port:number)=>Promise<unknown>,sleep:(ms:number)=>Promise<unknown>}} options */
+    /** @param {{port:number,write:(value:number,expected:number|"missing")=>Promise<unknown>,read:()=>Promise<unknown>,fix:()=>Promise<unknown>}} options */
+    async saveManualMixedPort({ port, write, read, fix }) {
+        if (typeof port !== "number" || parsePort(port) === null) throw this.#failure("unavailable");
+        const readPort = async () => storedMixedPort(await read().catch(() => null));
+        // A manual edit can begin after another program edited config.yaml.
+        // The previous listener and the port to restore on disk are independent.
+        const previous = await readPort();
+        if (previous === null) throw this.#failure("unconfirmed");
+        try {
+            await write(port, previous);
+        } catch {
+            // A rejected reply does not say whether the file was replaced.
+            const saved = await readPort();
+            if (saved !== port) throw this.#failure(saved !== null && saved === previous ? "persist" : "unconfirmed");
+        }
+        try {
+            if ((await fix()) === false) throw this.#failure("unconfirmed");
+        } catch (error) {
+            if (error && typeof error === "object" && "reason" in error && error.reason === "unconfirmed") throw error;
+            // Restore only a known old value while our own port is still on
+            // disk. A newer value may belong to an external editor.
+            const current = await readPort();
+            if (typeof previous !== "number" || parsePort(previous) === null) throw this.#failure("unconfirmed");
+            if (current !== previous) {
+                if (current !== port) throw this.#failure("unconfirmed");
+                try {
+                    await write(previous, port);
+                } catch {
+                    if ((await readPort()) !== previous) throw this.#failure("unconfirmed");
+                }
+            }
+            throw this.#failure("persist");
+        }
+    }
+
+    /** @param {{clashApi:import("./mixed-port-recovery").PortApi,port:number,checkAvailable:(port:number)=>boolean|null|Promise<boolean|null>,persist:(port:number)=>Promise<unknown>,sleep:(ms:number)=>Promise<unknown>}} options */
     async setManualMixedPort({ clashApi, port, checkAvailable, persist, sleep }) {
-        if (parsePort(port) === null) throw this.#failure("unavailable");
-        const previous = await this.#readPort(clashApi);
+        if (typeof port !== "number" || parsePort(port) === null) throw this.#failure("unavailable");
+        const previous = await this.#readPort(clashApi).catch(() => {
+            throw this.#failure("check");
+        });
         // Choosing the actual current port still makes a random startup port fixed.
         // Do not probe or rebind our own listener, even if the page display is stale.
-        if (port === previous) {
+        if (port !== previous) {
+            let available;
             try {
-                await persist(port);
+                available = await checkAvailable(port);
             } catch {
-                throw this.#failure("persist", previous);
+                throw this.#failure("check", previous);
             }
-            return port;
+            if (available !== true) throw this.#failure(available === false ? "unavailable" : "unknown", previous);
         }
-        if ((await checkAvailable(port)) === false) throw this.#failure("unavailable", previous);
         let reason = "apply";
         try {
-            if (!(await applyAndVerifyMixedPort({ clashApi, port, sleep }))) throw this.#failure(reason);
+            if (port !== previous && !(await applyAndVerifyMixedPort({ clashApi, port, sleep })))
+                throw this.#failure(reason);
             reason = "persist";
             await persist(port);
             return port;
-        } catch (_error) {
+        } catch (error) {
             // A transport error may arrive after the core changed listeners.
             let actual = await this.#readPort(clashApi).catch(() => undefined);
+            if (reason === "persist") {
+                if (actual !== previous && actual !== port) throw this.#failure("verify", actual ?? -1);
+                if (error && typeof error === "object" && "reason" in error && error.reason === "unconfirmed")
+                    reason = "unconfirmed";
+            }
             if (actual !== previous) {
                 try {
                     const response = await clashApi.patchConfig({ "mixed-port": previous });
@@ -58,4 +101,8 @@ class ManualMixedPort {
 
 const policy = new ManualMixedPort();
 
-module.exports = { ManualMixedPort, setManualMixedPort: policy.setManualMixedPort.bind(policy) };
+module.exports = {
+    ManualMixedPort,
+    setManualMixedPort: policy.setManualMixedPort.bind(policy),
+    saveManualMixedPort: policy.saveManualMixedPort.bind(policy)
+};

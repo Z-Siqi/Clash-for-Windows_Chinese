@@ -28,6 +28,7 @@ function harness(overrides = {}) {
             name,
             (value) => {
                 calls.push([name, value]);
+                if (name === "setDns" || name === "switchMode") return true;
             }
         ])
     );
@@ -74,7 +75,12 @@ test("profile applies overrides, restores all groups then mode and stops TAP", a
         { name: "ok", now: "DIRECT" }
     ];
     h.input.profiles.files[0].mode = "rule";
-    assert.deepEqual(await h.apply(h.input), { success: true, message: null });
+    assert.deepEqual(await h.apply(h.input), {
+        success: true,
+        coreState: "accepted",
+        message: null,
+        warnings: [createTranslator(1).profileGroupWarning()]
+    });
     assert.deepEqual(
         h.calls.map((call) => call[0]),
         ["put", "setPayload", "setProvidersVisible", "select", "select", "switchMode", "resetDns", "stopTap"]
@@ -83,6 +89,231 @@ test("profile applies overrides, restores all groups then mode and stops TAP", a
     assert.equal(h.calls[0][1].ipv6, false);
     assert.equal(h.calls[0][2].timeout, 60000);
     assert.equal(h.calls[1][1].ipv6, undefined);
+});
+
+test("a saved group absent from both the applied profile and the live Core is skipped without rewriting preferences", async () => {
+    const h = harness();
+    const groups = Array.from({ length: 13 }, (_, i) => ({ name: `group-${i}`, type: "select" }));
+    const names = ["GLOBAL", ...groups.map(({ name }) => name)];
+    const saved = [...names, "missing"].map((name) => ({ name, now: "DIRECT" }));
+    const profile = h.input.profiles.files[0];
+    profile.selected = structuredClone(saved);
+    profile.mode = "rule";
+    h.deps.readProfileSource = async () => yaml.stringify({ "proxy-groups": groups });
+    h.deps.clashApi.getProxies = async () => {
+        h.calls.push(["get"]);
+        const proxies = Object.fromEntries(names.map((name) => [name, { name, type: "Selector" }]));
+        proxies.DIRECT = { name: "DIRECT", type: "Direct" };
+        return { status: 200, data: { proxies } };
+    };
+    const result = await h.apply(h.input);
+    assert.equal(result.success, true);
+    assert.equal(result.warnings, undefined);
+    assert.deepEqual(
+        h.calls
+            .filter(([op]) => ["put", "get", "select", "switchMode"].includes(op))
+            .map(([op, name]) => (op === "select" ? name : op)),
+        ["put", "get", ...names, "switchMode"]
+    );
+    assert.deepEqual(profile.selected, saved);
+
+    groups.push({ name: "missing", type: "select" });
+    h.calls.length = 0;
+    assert.deepEqual((await h.apply(h.input)).warnings, [createTranslator(1).profileGroupWarning()]);
+    assert.equal(
+        h.calls.some(([op]) => op === "get"),
+        false
+    );
+    assert.equal(h.calls.filter(([op]) => op === "select").length, 15);
+});
+
+function changedGroup({ group = {}, live = {}, global = {}, config = {}, status = 200, saved = "Primary" } = {}) {
+    const h = harness();
+    const choice = { name: saved, now: "Old" };
+    h.input.profiles.files[0].selected = [choice, { name: "Other", now: "New" }];
+    h.deps.readProfileSource = async () =>
+        yaml.stringify({
+            proxies: [{ name: "New" }],
+            "proxy-groups": [
+                { name: "Primary", type: "select", proxies: ["New"], ...group },
+                { name: "Other", type: "select", proxies: ["New"] }
+            ],
+            ...config
+        });
+    h.deps.clashApi.getProxies = async () => {
+        h.calls.push(["get"]);
+        const selector = { type: "Selector", all: ["New"], now: "New" };
+        return {
+            status,
+            data: {
+                proxies: {
+                    GLOBAL: { name: "GLOBAL", ...selector, ...global },
+                    Primary: { name: "Primary", ...selector, ...live },
+                    Other: { name: "Other", ...selector },
+                    New: { name: "New", type: "Direct" },
+                    ...(saved === "Primary" && { Old: { name: "Old", type: "Direct" } })
+                }
+            }
+        };
+    };
+    h.deps.clashApi.selectProxy = async (name, now) => {
+        h.calls.push(["select", name, now]);
+        return { status: name === "Other" ? 204 : 400 };
+    };
+    return h;
+}
+
+test("only a confirmed obsolete choice is skipped without selecting a replacement or changing saved preferences", async () => {
+    for (const setup of [
+        {},
+        { saved: "GLOBAL" },
+        { saved: "GLOBAL", config: { "proxy-providers": {} } },
+        { group: { type: "url-test" }, live: { type: "URLTest" } }
+    ]) {
+        const h = changedGroup(setup);
+        const saved = structuredClone(h.input.profiles.files[0].selected);
+        const result = await h.apply(h.input);
+        assert.equal(result.success, true);
+        assert.equal(result.warnings, undefined);
+        assert.deepEqual(
+            h.calls.filter(([op]) => op === "get" || op === "select"),
+            [["get"], ["select", "Other", "New"]]
+        );
+        assert.deepEqual(h.input.profiles.files[0].selected, saved);
+    }
+});
+
+test("providers, incomplete snapshots and a still selectable choice retain the real refusal", async () => {
+    for (const setup of [
+        { group: { use: ["feed"] } },
+        { group: { use: {} } },
+        { group: { "include-all": true } },
+        { group: { "include-all-proxies": true } },
+        { group: { "include-all-providers": true } },
+        { saved: "GLOBAL", config: { "proxy-providers": { feed: {} } } },
+        { saved: "GLOBAL", global: { all: ["Old", "New"] } },
+        { group: { proxies: ["New", "Old"] } },
+        { group: { type: "url-test" } },
+        { live: { all: ["New", "Old"] } },
+        { live: { all: [] } },
+        { live: { all: ["Other"], now: "Other" } },
+        { live: { now: "" } },
+        { live: { name: "Different" } },
+        { status: 503 }
+    ]) {
+        const h = changedGroup(setup);
+        const result = await h.apply(h.input);
+        assert.deepEqual(result.warnings, [createTranslator(1).profileGroupWarning()], JSON.stringify(setup));
+        assert.deepEqual(
+            h.calls.filter(([op]) => op === "select"),
+            [
+                ["select", setup.saved || "Primary", "Old"],
+                ["select", "Other", "New"]
+            ]
+        );
+    }
+});
+
+test("incomplete evidence, live groups and other failed choices still report their restoration failures", async () => {
+    const GLOBAL = { name: "GLOBAL", type: "Selector" };
+    const active = { name: "active", type: "Selector" };
+    const complete = { GLOBAL, active };
+    for (const [reason, proxies] of [
+        ["offline", null],
+        ["error status", complete],
+        ["empty", {}],
+        ["incomplete", { GLOBAL }],
+        ["malformed", { GLOBAL, active: {} }],
+        ["still in Core", { ...complete, missing: { name: "missing", type: "Selector" } }],
+        ["other failure", complete]
+    ]) {
+        const h = harness();
+        h.deps.readProfileSource = async () => "proxy-groups: [{ name: active, type: select }]";
+        h.input.profiles.files[0].selected = [
+            { name: "missing", now: "DIRECT" },
+            { name: "active", now: "removed" }
+        ];
+        h.deps.clashApi.getProxies = async () => {
+            if (reason === "offline") throw Error("offline");
+            return { status: reason === "error status" ? 500 : 200, data: { proxies } };
+        };
+        const calls = [];
+        h.deps.clashApi.selectProxy = async (name) => {
+            calls.push(name);
+            return { status: name === "missing" ? 404 : reason === "other failure" ? 400 : 204 };
+        };
+        const result = await h.apply(h.input);
+        assert.deepEqual(result.warnings, [createTranslator(1).profileGroupWarning()], reason);
+        assert.deepEqual(calls, reason === "other failure" ? ["active"] : ["missing", "active"], reason);
+    }
+});
+
+test("a group replaced by a plain node requires the same recognized type on disk and in the live table", async () => {
+    for (const [configured, actual, skip] of [
+        ["socks5", "Socks5", true],
+        ["http", "Http", true],
+        ["anytls", "AnyTLS", true],
+        ["hysteria2", "Hysteria2", true],
+        ["wireguard", "WireGuard", true],
+        ["tuic", "Tuic", true],
+        ["gost-relay", "GostRelay", true],
+        ["ss", "Shadowsocks", true],
+        ["anytls", "AnyTls", false],
+        ["gostrelay", "GostRelay", false],
+        ["wireguard", "URLTest", false],
+        ["socks5", "Http", false],
+        ["socks5", "Selector", false],
+        ["unknown", "Unknown", false],
+        ["select", "Selector", false]
+    ]) {
+        const h = harness();
+        h.input.profiles.files[0].selected = [{ name: "former-group", now: "old" }];
+        h.deps.readProfileSource = async () =>
+            yaml.stringify({ proxies: [{ name: "former-group", type: configured }] });
+        h.deps.clashApi.getProxies = async () => ({
+            status: 200,
+            data: {
+                proxies: {
+                    GLOBAL: { name: "GLOBAL", type: "Selector" },
+                    "former-group": { name: "former-group", type: actual }
+                }
+            }
+        });
+        let writes = 0;
+        h.deps.clashApi.selectProxy = async () => {
+            writes++;
+            return { status: 400 };
+        };
+        const result = await h.apply(h.input);
+        assert.equal(writes, skip ? 0 : 1);
+        assert.deepEqual(result.warnings, skip ? undefined : [createTranslator(1).profileGroupWarning()]);
+    }
+});
+
+test("a failed or retired configuration cannot use a new group's snapshot to send choices", async () => {
+    const h = harness();
+    h.deps.readProfileSource = async () => "proxy-groups: [{ name: active, type: select }]";
+    h.input.profiles.files[0].selected = [
+        { name: "missing", now: "DIRECT" },
+        { name: "active", now: "DIRECT" }
+    ];
+    let reads = 0;
+    h.input.isCurrent = () => !reads;
+    h.deps.clashApi.getProxies = async () => {
+        reads++;
+        throw Error("retired during lookup");
+    };
+    const put = h.deps.clashApi.putConfig;
+    h.deps.clashApi.putConfig = async () => ({ status: 400 });
+    assert.equal((await h.apply(h.input)).coreState, "rejected");
+    assert.equal(reads, 0);
+    h.deps.clashApi.putConfig = put;
+    assert.equal((await h.apply(h.input)).superseded, true);
+    assert.equal(reads, 1);
+    assert.equal(
+        h.calls.some(([op]) => op === "select"),
+        false
+    );
 });
 
 test("TUN creation and teardown share the bounded full-configuration deadline", async () => {
@@ -124,6 +355,7 @@ test("unknown TAP installation status cannot silently disable an eligible TAP po
 
 test("TUN then async code mixin, secured HTTP providers and file aliases", async () => {
     const h = harness({
+        platform: "darwin",
         compileMixin: () => ({
             async parse({ content, url, name }) {
                 assert.equal(content.tun.enable, true);
@@ -182,12 +414,87 @@ test("legacy DNS normalization preserves original objects and unrelated custom f
 
 test("rejected config cannot trigger DNS, TAP, menus or selection side effects", async () => {
     const h = harness({ clashApi: { putConfig: async () => ({ status: 400, data: { message: "invalid config" } }) } });
-    assert.deepEqual(await h.apply(h.input), { success: false, message: "invalid config" });
+    assert.deepEqual(await h.apply(h.input), {
+        success: false,
+        coreState: "rejected",
+        status: 400,
+        message: createTranslator(1).profileSwitchStatus({ status: 400 })
+    });
+    assert.deepEqual(h.calls, []);
+});
+
+test("a missing or invalid reply leaves the submitted state unknown without publishing payload or diagnostics", async () => {
+    for (const reply of [
+        null,
+        {},
+        { status: "204" },
+        { status: 0 },
+        { status: 999 },
+        { status: 204.5 },
+        Error("private failure")
+    ]) {
+        let writes = 0;
+        const h = harness({
+            clashApi: {
+                putConfig: async () => {
+                    writes++;
+                    if (reply instanceof Error) throw reply;
+                    return reply;
+                }
+            }
+        });
+        const result = await h.apply(h.input);
+        assert.equal(result.success, false);
+        assert.equal(result.coreState, "unknown");
+        assert.ok(result.message.includes(createTranslator(1).profileCoreUnknown()));
+        assert.doesNotMatch(result.message, /private failure/);
+        assert.equal(writes, 1);
+        assert.deepEqual(h.calls, []);
+    }
+});
+
+test("the empty YAML map reaches Core but whitespace, comments, scalars and lists never reach it", async () => {
+    for (const source of ["", "   \n", "# comment\n", "null", "~", "5", "false", "plain", "[]", "- rule"]) {
+        const h = harness({ readProfileSource: async () => source });
+        const result = await h.apply(h.input);
+        assert.equal(result.success, false);
+        assert.equal(result.coreState, "not-submitted");
+        assert.ok(result.message.includes(createTranslator(1).profileNotMapping()));
+        assert.deepEqual(h.calls, []);
+    }
+    const valid = harness({ readProfileSource: async () => "{}" });
+    assert.equal((await valid.apply(valid.input)).success, true);
+    assert.equal(valid.calls.filter(([name]) => name === "put").length, 1);
+});
+
+test("an obsolete 204 acknowledges the original request without publishing into the new session", async () => {
+    let current = true;
+    const h = harness({
+        clashApi: {
+            putConfig: async () => {
+                current = false;
+                return { status: 204 };
+            }
+        }
+    });
+    h.input.isCurrent = () => current;
+    const result = await h.apply(h.input);
+    assert.equal(result.success, false);
+    assert.equal(result.superseded, true);
+    assert.equal(result.coreState, "accepted");
     assert.deepEqual(h.calls, []);
 });
 
 test("read, parse, mixin and transport failures return errors without applying side effects", async () => {
-    for (const overrides of [
+    const labels = createTranslator(1);
+    const expected = [
+        labels.profilePreparationFailed(),
+        labels.profileInvalidYaml(),
+        labels.profileNotMapping(),
+        labels.mixinNotMapping(),
+        labels.profileCoreUnknown()
+    ];
+    for (const [index, overrides] of [
         {
             readProfileSource: async () => {
                 throw Error("missing file");
@@ -203,13 +510,14 @@ test("read, parse, mixin and transport failures return errors without applying s
                 }
             }
         }
-    ]) {
+    ].entries()) {
         const h = harness(overrides);
         h.input.mixinEnabled = true;
         h.input.settings = { mixinType: 1, mixinCode: "code" };
         const result = await h.apply(h.input);
         assert.equal(result.success, false);
-        assert.match(result.message, /^Error:/);
+        assert.ok(result.message.startsWith(expected[index]), String(index));
+        assert.doesNotMatch(result.message, /^Error:|missing file|offline/);
         assert.deepEqual(h.calls, []);
     }
 });
@@ -223,6 +531,7 @@ test("invalid profile values, Mixin results and owned apply errors follow the cu
         for (source of ["invalid configuration", "null", "", "[]", "42"]) {
             assert.deepEqual(await h.apply(h.input), {
                 success: false,
+                coreState: "not-submitted",
                 message: labels.profileApplyError({ reason: labels.profileNotMapping(), location: "" })
             });
             assert.deepEqual(h.calls, []);
@@ -250,7 +559,7 @@ test("invalid profile values, Mixin results and owned apply errors follow the cu
     }
 });
 
-test("YAML errors add localized context and position while preserving parser and core diagnostics", async () => {
+test("YAML errors preserve position, and private parser and core diagnostics stay out of the UI", async () => {
     for (const language of [0, 1]) {
         const labels = createTranslator(language);
         const parse = harness({ getLanguage: () => labels, readProfileSource: async () => "rules: [\n" });
@@ -263,7 +572,9 @@ test("YAML errors add localized context and position while preserving parser and
         })();
         const result = await parse.apply(parse.input);
         assert.ok(result.message.includes(labels.profileInvalidYaml()));
-        assert.ok(result.message.includes(error.message));
+        assert.equal(result.coreState, "not-submitted");
+        assert.equal(result.message.includes(error.message), false);
+        assert.doesNotMatch(result.message, /rules: \[/);
         assert.ok(
             result.message.includes(
                 labels.profileErrorLocation({ line: error.linePos[0].line, column: error.linePos[0].col })
@@ -275,7 +586,12 @@ test("YAML errors add localized context and position while preserving parser and
             getLanguage: () => labels,
             clashApi: { putConfig: async () => ({ status: 400, data: { message: raw } }) }
         });
-        assert.deepEqual(await core.apply(core.input), { success: false, message: raw });
+        assert.deepEqual(await core.apply(core.input), {
+            success: false,
+            coreState: "rejected",
+            status: 400,
+            message: labels.profileSwitchStatus({ status: 400 })
+        });
         assert.deepEqual(core.calls, []);
     }
 });
@@ -283,7 +599,7 @@ test("YAML errors add localized context and position while preserving parser and
 test("no selection stops old TAP; missing selected entry is reported", async () => {
     const h = harness();
     h.input.profiles.index = -1;
-    assert.deepEqual(await h.apply(h.input), { success: false, message: null });
+    assert.deepEqual(await h.apply(h.input), { success: false, coreState: "not-submitted", message: null });
     assert.deepEqual(h.calls, [["stopTap", undefined]]);
     h.input.profiles.index = 9;
     assert.match((await h.apply(h.input)).message, /does not exist/);
@@ -358,17 +674,152 @@ test("an authorized profile still loads offline when TAP is absent and there is 
     assert.equal(h.calls[0][1]["interface-name"], undefined);
 });
 
-test("async DNS failure is caught before reporting DNS ownership", async () => {
-    const h = harness();
+test("macOS DNS set and reset failures preserve any previous ownership and keep accepted Core distinct", async () => {
+    for (const operation of ["setDns", "resetDns"]) {
+        for (const failure of [false, Error("private DNS failure")]) {
+            const h = harness({ platform: "darwin" });
+            if (operation === "setDns") h.input.tunConfig = { tun: { enable: true, "dns-hijack": ["any:53"] } };
+            h.deps.effects[operation] = async () => {
+                if (failure instanceof Error) throw failure;
+                return failure;
+            };
+            const result = await h.apply(h.input);
+            assert.equal(result.success, false);
+            assert.equal(result.coreState, "accepted");
+            assert.equal(result.coreApplied, true);
+            assert.deepEqual(result.failedEffects, ["dns"]);
+            assert.ok(result.message.includes(createTranslator(1).profileDnsFailed()));
+            assert.doesNotMatch(result.message, /private DNS/);
+            assert.ok(!h.calls.some(([name]) => name === "setDnsChanged"));
+            assert.equal(h.calls.at(-1)[0], "stopTap");
+        }
+    }
+    const h = harness({ platform: "darwin" });
     h.input.tunConfig = { tun: { enable: true, "dns-hijack": ["any:53"] } };
-    h.deps.effects.setDns = async () => {
-        throw new Error("DNS rejected");
-    };
     assert.equal((await h.apply(h.input)).success, true);
     assert.deepEqual(
-        h.calls.find((call) => call[0] === "setDnsChanged"),
-        ["setDnsChanged", false]
+        h.calls.find(([name]) => name === "setDnsChanged"),
+        ["setDnsChanged", true]
     );
+});
+
+test("macOS DNS ownership is never claimed on Linux or Windows and DHCP dispatch is best effort", async () => {
+    for (const platform of ["linux", "win32"]) {
+        for (const dispatch of [true, false, Error("private DHCP")]) {
+            const h = harness({ platform });
+            h.input.tunConfig = { tun: { enable: true, stack: "system", "dns-hijack": ["any:53"] } };
+            let requests = 0;
+            h.deps.effects.renewDhcp = async () => {
+                requests++;
+                if (dispatch instanceof Error) throw dispatch;
+                return dispatch;
+            };
+            const result = await h.apply(h.input);
+            assert.equal(result.success, true);
+            assert.equal(requests, platform === "win32" ? 1 : 0);
+            assert.ok(!h.calls.some(([name]) => name === "setDns" || name === "setDnsChanged"));
+            const warnings =
+                platform === "win32" && dispatch !== true ? [createTranslator(1).profileDhcpWarning()] : [];
+            assert.deepEqual(result.warnings || [], warnings);
+        }
+    }
+});
+
+test("saved groups are optional, but a failed mode PATCH cannot become a completed apply", async () => {
+    for (const mode of [true, false, Error("private mode failure")]) {
+        const h = harness();
+        const groups = [];
+        h.input.profiles.files[0].mode = "rule";
+        h.input.profiles.files[0].selected = ["missing", "rejected", "good"].map((name) => ({ name, now: "DIRECT" }));
+        h.deps.clashApi.selectProxy = (name) => {
+            groups.push(name);
+            if (name === "rejected") throw Error("private group");
+            return { status: name === "good" ? 204 : 404 };
+        };
+        h.deps.effects.switchMode = async () => {
+            if (mode instanceof Error) throw mode;
+            return mode;
+        };
+        const result = await h.apply(h.input);
+        assert.deepEqual(groups, ["missing", "rejected", "good"]);
+        assert.equal(result.success, mode === true);
+        assert.equal(result.coreState, "accepted");
+        assert.deepEqual(result.warnings, [createTranslator(1).profileGroupWarning()]);
+        assert.equal(h.calls.at(-1)[0], "stopTap");
+        if (mode !== true) {
+            assert.deepEqual(result.failedEffects, ["mode"]);
+            assert.ok(result.message.includes(createTranslator(1).profileModeFailed()));
+            assert.doesNotMatch(result.message, /private/);
+        }
+    }
+});
+
+test("a non-success group reply alone is a warning and a late mode cannot complete the request", async () => {
+    const h = harness();
+    h.input.profiles.files[0].selected = [{ name: "group", now: "DIRECT" }];
+    h.deps.clashApi.selectProxy = async () => ({ status: 400 });
+    const applied = await h.apply(h.input);
+    assert.equal(applied.success, true);
+    assert.deepEqual(applied.warnings, [createTranslator(1).profileGroupWarning()]);
+    let current = true;
+    h.input.isCurrent = () => current;
+    h.input.profiles.files[0].mode = "global";
+    h.deps.effects.switchMode = async () => {
+        current = false;
+        return true;
+    };
+    h.calls.length = 0;
+    const retired = await h.apply(h.input);
+    assert.equal(retired.success, false);
+    assert.equal(retired.superseded, true);
+    assert.equal(retired.coreState, "accepted");
+    assert.ok(!h.calls.some(([name]) => name === "stopTap" || name === "resetDns"));
+});
+
+test("a late DNS reply cannot change a newer session's ownership flag", async () => {
+    for (const operation of ["setDns", "resetDns"]) {
+        const h = harness({ platform: "darwin" });
+        let current = true;
+        h.input.isCurrent = () => current;
+        if (operation === "setDns") h.input.tunConfig = { tun: { enable: true, "dns-hijack": ["any:53"] } };
+        h.deps.effects[operation] = async () => {
+            current = false;
+            return true;
+        };
+        const result = await h.apply(h.input);
+        assert.equal(result.superseded, true);
+        assert.equal(result.coreState, "accepted");
+        assert.ok(!h.calls.some(([name]) => name === "setDnsChanged" || name === "stopTap"));
+    }
+});
+
+test("a refused TAP start or stop cannot report a completed apply", async () => {
+    for (const operation of ["startTap", "stopTap"]) {
+        for (const response of [false, Error("private adapter diagnostic"), null]) {
+            const h = harness({
+                platform: "win32",
+                readProfileSource: async () => "interface-name: Ethernet\ndns: {enable: true, listen: ':53'}"
+            });
+            h.input.settings.legacyTapMode = "enabled";
+            h.deps.effects.hasTap = async () => operation === "startTap";
+            h.deps.effects[operation] = async () => {
+                if (response instanceof Error) throw response;
+                return response;
+            };
+            const result = await h.apply(h.input);
+            assert.equal(result.coreState, "accepted");
+            if (operation === "stopTap" && response === null) {
+                assert.equal(result.success, true);
+                continue;
+            }
+            assert.equal(result.success, false);
+            assert.equal(result.coreApplied, true);
+            assert.equal(!!result.tapFailed, operation === "startTap");
+            assert.deepEqual(result.failedEffects, [operation === "startTap" ? "tap-start" : "tap-stop"]);
+            assert.match(result.message, operation === "startTap" ? /TAP could not start/ : /TAP could not stop/);
+            assert.doesNotMatch(result.message, /private adapter/);
+        }
+    }
 });
 
 test("missing General configuration does not prevent applying a valid profile", async () => {
@@ -510,7 +961,9 @@ test("renderer refreshes retire obsolete async mixins and recover after the late
         results.map((value) => value.superseded === true),
         [true, true, false]
     );
-    assert.match(results[2].message, /mixin failed/);
+    assert.equal(results[2].coreState, "not-submitted");
+    assert.ok(results[2].message.includes(createTranslator(1).profilePreparationFailed()));
+    assert.doesNotMatch(results[2].message, /mixin failed/);
     assert.deepEqual(payloads, []);
     assert.equal(await reading, 0);
     assert.equal((await refreshProfile(model, dependencies)).success, true);

@@ -52,7 +52,9 @@ require("node:test").test(
     "firewall status failures expose a stable diagnostic without native command output",
     async (t) => {
         const failures = [];
-        t.mock.method(console, "error", (...args) => failures.push(args));
+        const { applicationConsole } = require("../../main/src/main/core/native/application-console");
+        t.mock.method(console, "error", () => assert.fail("Unexpected direct console write"));
+        t.mock.method(applicationConsole, "error", (...args) => failures.push(args));
         const runtime = createFirewallRuntime({
             isWindows: () => true,
             getBinaryPath: () => "/packaged/core",

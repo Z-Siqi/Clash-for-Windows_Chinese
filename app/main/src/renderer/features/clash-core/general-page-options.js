@@ -1,13 +1,14 @@
 // @ts-check
 "use strict";
 
-const { GeneralNetworkActions } = require("./general-network-actions");
-const { GeneralServiceActions } = require("./general-service-actions");
-const { GeneralConfigurationActions } = require("./general-configuration-actions");
-const { GeneralNavigationActions } = require("./general-navigation-actions");
-const { GeneralMaintenanceActions } = require("./general-maintenance-actions");
+const { createGeneralNetworkMethods } = require("./general-network-actions");
+const { createGeneralServiceMethods } = require("./general-service-actions");
+const { createGeneralConfigurationMethods } = require("./general-configuration-actions");
+const { createGeneralNavigationMethods } = require("./general-navigation-actions");
+const { createGeneralMaintenanceMethods } = require("./general-maintenance-actions");
 const { GeneralPageSession } = require("./general-page-session");
 const { IPC_CHANNELS } = require("../../../shared/core/ipc/contracts");
+const { parsePort } = require("../../../shared/core/network/tcp-port");
 
 const { GeneralStatusController } = require("./general-status-controller");
 const { GeneralServiceController } = require("./general-service-controller");
@@ -15,35 +16,12 @@ const { supportsScriptMode } = require("../../../shared/core/clash-core/core-cap
 const { resolveTapMode } = require("../../../shared/core/network/legacy-tap-policy");
 const { GeneralConfigController } = require("./general-config-controller");
 
-const {
-    DEFAULT_YAML_MIXIN: DEFAULT_MIXIN,
-    DEFAULT_CODE_MIXIN: DEFAULT_MIXIN_CODE
-} = require("../../../shared/core/config/mixin-defaults");
-
-// Vue binds these explicitly named adapters to the current component instance.
 /** @typedef {import("./general-page-types").GeneralView} GeneralView */
-/**
- * @template {object} T
- * @param {(view:GeneralView)=>T} ownerFor
- * @param {(keyof T)[]} names
- */
-function adaptNamedMethods(ownerFor, names) {
-    return Object.fromEntries(
-        names.map((name) => [
-            name,
-            /** @this {GeneralView} @param {unknown[]} args */ function (...args) {
-                const owner = ownerFor(this);
-                const method = owner[name];
-                if (typeof method !== "function") throw TypeError("Unknown general action");
-                return Reflect.apply(method, owner, args);
-            }
-        ])
-    );
-}
 
-/** @param {import("./general-page-types").WorkflowInputs} options */
-function createGeneralPageWorkflow({
+/** @param {import("./general-page-types").GeneralOptionsInputs} options */
+function createGeneralPageOptions({
     getLanguage,
+    openHome,
     path,
     moment,
     yaml,
@@ -109,7 +87,8 @@ function createGeneralPageWorkflow({
         if (!owner) {
             owner = new GeneralConfigController(view, {
                 path,
-                updateYaml: (file, key, value) => utilities.updateYaml(file, key, value),
+                updateYaml: (...args) => utilities.updateYaml(...args),
+                readMixedPort: async (home) => (await coreConfigRepository.load(home))["mixed-port"],
                 checkMixedPort,
                 schedule,
                 firewall,
@@ -152,10 +131,15 @@ function createGeneralPageWorkflow({
         isFetchingFirewallRule: false,
         isResetDNSSettingsVisible: false,
         isTapManagementVisible: false,
-        tapInstalled: null
+        tapInstalled: null,
+        reportedTun: null
     });
 
     const watch = {
+        /** @this {GeneralView} */
+        tunReportTarget() {
+            return statusFor(this).refreshTunStatus();
+        },
         /** @this {GeneralView} */
         status() {
             this.setupSwitches();
@@ -163,6 +147,13 @@ function createGeneralPageWorkflow({
         /** @this {GeneralView} @param {number} value */
         mixedPort(value) {
             if (value) this.port = value;
+        },
+        /** @this {GeneralView} @param {number|undefined} value */
+        "homeState.recoveringMixedPort"(value) {
+            // A live listener can differ from config.yaml after a failed save.
+            // Updating the saved configuration would also reset the system proxy.
+            const active = value === 0 || value === -1 ? value : parsePort(value);
+            if (active !== null) this.port = active;
         },
         /** @this {GeneralView} @param {unknown} value */
         isWindowShow(value) {
@@ -268,11 +259,64 @@ function createGeneralPageWorkflow({
         },
         /** @this {GeneralView} */
         networkStateKnown() {
-            return this.clashStatus === connectedStatus && Object.keys(this.currentProfilePayload || {}).length > 0;
+            const status = this.homeState.profileActivation;
+            return (
+                this.clashStatus === connectedStatus &&
+                !!status?.runningTime &&
+                !["unknown", "applying", "partial"].includes(status.phase) &&
+                Object.keys(this.currentProfilePayload || {}).length > 0
+            );
+        },
+        /** @this {GeneralView} */
+        networkProfile() {
+            return this.networkStateKnown ? this.currentProfilePayload : null;
+        },
+        /** @this {GeneralView} */
+        tunReportTarget() {
+            if (this.networkProfile) return this.networkProfile;
+            // A temporary Wi-Fi preference can turn the switch off while the
+            // core still reports TUN on. That read cannot verify a profile.
+            const status = this.homeState.profileActivation;
+            return !this.isTunEnable &&
+                this.clashStatus === connectedStatus &&
+                status?.phase === "unknown" &&
+                status.coreRevision === this.homeState.coreRunRevision
+                ? status
+                : null;
+        },
+        /** @this {GeneralView} */
+        tunReportLabel() {
+            const labels = getLanguage();
+            if (this.reportedTun == null) return labels.networkCoreTunUnknown();
+            return this.reportedTun ? labels.networkCoreTunOn() : labels.networkCoreTunOff();
+        },
+        /** @this {GeneralView} */
+        tunReportWarning() {
+            if (!this.tunReportTarget || this.reportedTun == null) return "";
+            if (this.reportedTun === !!this.networkProfile?.tun?.enable) return "";
+            return this.reportedTun ? "networkTunStillActive" : "networkTunNotActive";
+        },
+        /** @this {GeneralView} */
+        tunNotice() {
+            const labels = getLanguage();
+            if (!this.networkProfile) return this.tunReportWarning ? labels.tunUnknownOn() : "";
+            if (this.tunReportWarning) return this.reportedTun ? labels.tunStillOn() : labels.tunStillOff();
+            if (!this.tunLoading && this.isTunEnable !== !!this.networkProfile.tun?.enable) {
+                if (this.homeState.profileActivation?.wifiTunPending) return labels.tunWifiPending();
+                return this.isTunEnable ? labels.tunDisabledByMixin() : labels.tunEnabledByConfig();
+            }
+            return "";
         },
         /** @this {GeneralView} */
         networkWarnings() {
-            return this.networkStateKnown ? getNetworkDiagnostics(this) : [];
+            if (!this.networkStateKnown) return [];
+            const warnings = getNetworkDiagnostics(this).map((key) =>
+                this.homeState.profileActivation?.wifiTunPending &&
+                ["networkTunOverridden", "networkTunFromProfile"].includes(key)
+                    ? "profileWifiTunPending"
+                    : key
+            );
+            return this.tunReportWarning ? [this.tunReportWarning, ...warnings] : warnings;
         },
         /** @this {GeneralView} */
         systemProxyBusy() {
@@ -296,101 +340,34 @@ function createGeneralPageWorkflow({
         }
     };
 
-    /** @typedef {import("./general-page-types").GeneralDependencies & import("./general-page-types").WorkflowInputs} GeneralDependencies */
-    /** @type {GeneralDependencies} */ const dependencies = {
-        getLanguage,
-        path,
-        moment,
-        yaml,
-        terminal,
-        coreConfigRepository,
-        electron,
-        cache,
-        keys,
-        getNetworkInterfaces,
-        getTapInstalled,
-        getNetworkDiagnostics,
-        platform,
-        connectedStatus,
-        service,
-        firewall,
-        utilities,
-        checkMixedPort,
-        schedule,
-        repeat,
-        statusFor,
-        serviceFor,
-        configFor,
-        sessionFor
+    const methods = {
+        ...createGeneralNetworkMethods({
+            cache,
+            configFor,
+            getLanguage,
+            keys,
+            platform,
+            sessionFor,
+            statusFor,
+            utilities
+        }),
+        ...createGeneralServiceMethods({ getLanguage, platform, serviceFor, sessionFor, statusFor }),
+        ...createGeneralConfigurationMethods({ configFor, getLanguage, sessionFor, statusFor }),
+        ...createGeneralNavigationMethods({
+            cache,
+            electron,
+            getLanguage,
+            getNetworkInterfaces,
+            openHome,
+            keys,
+            platform,
+            sessionFor,
+            terminal,
+            utilities,
+            yaml
+        }),
+        ...createGeneralMaintenanceMethods({ cache, coreConfigRepository, getLanguage, keys, platform, sessionFor })
     };
-    /** @template {object} T @param {new (view:GeneralView,deps:GeneralDependencies)=>T} Type @returns {(view:GeneralView)=>T} */
-    function ownerFor(Type) {
-        /** @type {WeakMap<GeneralView,T>} */ const owners = new WeakMap();
-        return (view) => {
-            let owner = owners.get(view);
-            if (!owner) {
-                owner = new Type(view, dependencies);
-                owners.set(view, owner);
-            }
-            return owner;
-        };
-    }
-    const methods = Object.assign(
-        {},
-        adaptNamedMethods(ownerFor(GeneralNetworkActions), [
-            "handleTapModeChange",
-            "handleTapMulticastChange",
-            "refreshTapStatus",
-            "refreshFirewallStatus",
-            "handleAddFirewallRules",
-            "handleMixinSwitchClick",
-            "handleTunSwitchClick",
-            "handleSystemProxySwitchClick",
-            "installTapDevice",
-            "handleTapManagementAction"
-        ]),
-        adaptNamedMethods(ownerFor(GeneralServiceActions), [
-            "serviceStatusMessage",
-            "refreshServiceStatus",
-            "installService",
-            "applyServiceChange"
-        ]),
-        adaptNamedMethods(ownerFor(GeneralConfigurationActions), [
-            "handleEditMixin",
-            "handleEditSSIDStrategyText",
-            "handleAllowLANChange",
-            "handleIPV6Change",
-            "handleEditLogLevel",
-            "handleAutoLaunchSwitchClick",
-            "handleEditMixedPort",
-            "handleEditBindAddress",
-            "setupSwitches",
-            "setupComponent",
-            "invalidateCoreVersion",
-            "fetchCoreVersion"
-        ]),
-        adaptNamedMethods(ownerFor(GeneralNavigationActions), [
-            "handleTitleClick",
-            "handleShowDNSQueryDialog",
-            "handleShowScriptTestDialog",
-            "handlePreviewCurrentPayload",
-            "openCmdWithProxy",
-            "handleCopyControllerURL",
-            "spawnLoopback",
-            "openGithubRelease",
-            "handleHomeDirectoryOpen",
-            "handlePortClick"
-        ]),
-        adaptNamedMethods(ownerFor(GeneralMaintenanceActions), [
-            "handleGeoipDatabaseUpdate",
-            "autoFix",
-            "updateGeoipDB"
-        ])
-    );
-
-    async function mounted() {
-        /* Route entry owns asynchronous setup; no additional mounted work is required. */
-    }
 
     /** @param {unknown} _to @param {unknown} _from @param {(enter:(vm:GeneralView)=>Promise<void>)=>void} next */
     function beforeRouteEnter(_to, _from, next) {
@@ -424,7 +401,7 @@ function createGeneralPageWorkflow({
         statusOwners.get(this)?.retire();
     }
 
-    return { data, watch, computed, methods, mounted, beforeRouteEnter, beforeRouteLeave, beforeUnmount };
+    return { data, watch, computed, methods, beforeRouteEnter, beforeRouteLeave, beforeUnmount };
 }
 
-module.exports = { DEFAULT_MIXIN, DEFAULT_MIXIN_CODE, createGeneralPageWorkflow };
+module.exports = { createGeneralPageOptions };

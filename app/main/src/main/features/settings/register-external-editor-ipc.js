@@ -1,5 +1,6 @@
 // @ts-check
 "use strict";
+const { registerQuitCleanup } = require("../../core/native/quit-cleanup");
 
 const { DashboardDocumentLifetime } = require("../../core/native/dashboard-document-lifetime");
 const { IPC_CHANNELS } = require("../../../shared/core/ipc/contracts");
@@ -495,7 +496,7 @@ function registerExternalEditorIpc(dependencies) {
     dependencies.ipcMain.handle(IPC_CHANNELS.EXTERNAL_EDITOR, (event, action, request) =>
         service.execute(event, action, request)
     );
-    dependencies.app.once("will-quit", () => service.close());
+    registerQuitCleanup(dependencies.app, () => service.close());
     return service;
 }
 module.exports = {

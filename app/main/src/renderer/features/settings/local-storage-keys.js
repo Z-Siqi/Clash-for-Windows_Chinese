@@ -1,7 +1,8 @@
 // @ts-check
 "use strict";
 
-const preferenceKeys = {
+// Existing browser cache keys. GUI preference defaults live in shared/features/settings.
+const localStorageKeys = {
     SYSTEM_PROXY: "systemProxy",
     LAST_CLASH_PID: "lastClashPID",
     LAST_USER_EXE_PIDS: "lastUserExePids",
@@ -37,4 +38,4 @@ const preferenceKeys = {
     TEST_SCRIPT_CONTENT: "testScriptContent"
 };
 
-module.exports = { preferenceKeys };
+module.exports = { localStorageKeys };

@@ -13,25 +13,22 @@ const { render: renderGeneralPage } = require("./general-page.template.html");
 
 const { homeWorkflowInjection } = require("../../../shared/core/runtime/home-workflow-contract");
 
+const { createGeneralPageOptions } = require("./general-page-options");
 const { createTapViews } = require("./tap-management-view");
 
 /** @param {import("./general-page-types").PageInputs} inputs */
 function createGeneralPage({
     defineComponent,
     Vuex,
-    getLanguage,
     version,
-    workflow,
     components,
-    shell,
-    openHome,
     readCoreLog,
-    yaml,
-    platform,
-    utilities,
     scheduler,
-    getNetworkAddresses
+    getNetworkAddresses,
+    ...inputs
 }) {
+    const { getLanguage, electron, platform, utilities, yaml, openHome } = inputs;
+    const options = createGeneralPageOptions(inputs);
     const { SelectView, SwitchView, SimpleInput, EscCapture, InfoIcon, Hint } = components;
     const { TapManagementView, TapStatusIcon } = createTapViews({ defineComponent, EscCapture, Hint, getLanguage });
     const tunOwners = new WeakMap();
@@ -68,7 +65,7 @@ function createGeneralPage({
                 openLogsFolder() {
                     /** @type {{showLogsFolder:(folder:boolean)=>void}} */ (this.homeOperations).showLogsFolder(true);
                 },
-                openHomeDir() {
+                openErrorHomeDirectory() {
                     if (this.clashPath) return openHome(this.clashPath);
                 },
                 async autoFix() {
@@ -252,7 +249,7 @@ function createGeneralPage({
                     return tunFor(this).reset();
                 },
                 handleOpenDocument() {
-                    shell.openExternal(
+                    electron.shell.openExternal(
                         "https://web.archive.org/web/20231001060822/dreamacro.github.io/clash/configuration/configuration-reference.html"
                     );
                 },
@@ -398,8 +395,8 @@ function createGeneralPage({
                 InfoIcon,
                 Hint
             },
-            data: workflow.data,
-            watch: workflow.watch,
+            data: options.data,
+            watch: options.watch,
             computed: {
                 labels() {
                     return getLanguage();
@@ -459,7 +456,7 @@ function createGeneralPage({
                     "controllerPort",
                     "secret"
                 ]),
-                ...workflow.computed
+                ...options.computed
             },
             methods: {
                 /** @param {boolean} enabled */
@@ -481,12 +478,11 @@ function createGeneralPage({
                     setIsSystemProxyOn: "SET_IS_SYSTEM_PROXY_ON",
                     setIsFirewallRuleExist: "SET_IS_FIREWALL_RULE_EXIST"
                 }),
-                ...workflow.methods
+                ...options.methods
             },
-            beforeUnmount: workflow.beforeUnmount,
-            mounted: workflow.mounted,
-            beforeRouteEnter: workflow.beforeRouteEnter,
-            beforeRouteLeave: workflow.beforeRouteLeave
+            beforeUnmount: options.beforeUnmount,
+            beforeRouteEnter: options.beforeRouteEnter,
+            beforeRouteLeave: options.beforeRouteLeave
         }),
         renderGeneralPage,
         "357ec510"

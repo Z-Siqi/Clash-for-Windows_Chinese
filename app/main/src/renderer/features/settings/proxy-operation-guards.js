@@ -49,6 +49,24 @@ function isProxySetting(key) {
     return NETWORK_SETTINGS.has(key);
 }
 
+// Consult the current operation on every write. A saved control or an editor
+// opened before the operation started can still emit an event.
+/** @param {string|symbol} key @param {{busy:boolean,operation:string}|undefined} operation @param {string|undefined} componentName */
+function canWriteSetting(key, operation, componentName) {
+    if (!operation?.busy || typeof key !== "string" || !isProxySetting(key)) return true;
+    if (componentName !== "landing-page") return false;
+    switch (operation.operation) {
+        case "mixin":
+            return key === "mixinType" || key === "mixinText" || key === "mixinCode";
+        case "tap":
+            return key === "legacyTapMode";
+        case "tapMulticast":
+            return key === "tapAllowMulticast";
+        default:
+            return false;
+    }
+}
+
 /** @template {object} T @param {T} methods @returns {T} */
 function guardSettingsMethods(methods) {
     const bindings = /** @type {Record<string, ((...args:unknown[])=>unknown)|undefined>} */ (
@@ -91,4 +109,4 @@ function guardProxyControl(viewModel, props) {
     return bindings;
 }
 
-module.exports = { isProxySetting, guardSettingsMethods, guardProxyControl };
+module.exports = { isProxySetting, canWriteSetting, guardSettingsMethods, guardProxyControl };

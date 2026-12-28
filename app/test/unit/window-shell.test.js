@@ -41,6 +41,9 @@ async function main() {
         getVersion: () => "1.2.3",
         quit: () => calls.push(["quit"])
     };
+    let failed, answer;
+    const closeResults = [];
+    let cleanups = 0;
     createMainWindow({
         BrowserWindow: FakeBrowserWindow,
         nativeTheme: { shouldUseDarkColors: true },
@@ -58,6 +61,17 @@ async function main() {
         platform: "win32",
         url: "file:///index.html",
         getLanguage: () => labels,
+        initializeRenderer: (_window, onFailure) => {
+            failed = onFailure;
+        },
+        showStartupNotice: async (options) => {
+            calls.push(["startup", options.message, options.buttons, options.cancelId]);
+            return answer;
+        },
+        cleanupBlockedExit: async () => {
+            cleanups++;
+            return closeResults.shift() ?? { proxy: true, dns: true };
+        },
         onRelaunch: () => calls.push(["relaunch"])
     });
     assert.equal(createdWindow.options.width, 850);
@@ -111,6 +125,52 @@ async function main() {
     assert.deepEqual(calls.at(-1), ["quit"]);
     assert.deepEqual(calls.at(-2), ["crash-dialog", "Dashboard has crashed!", ["Reload", "Exit"]]);
 
+    const retry = ["load-url", "file:///index.html", { userAgent: "ClashforWindows/1.2.3" }];
+    answer = { response: 0 };
+    await failed(() => true);
+    assert.deepEqual(calls.at(-2), ["startup", labels.dashboardIsolationFailed(), ["Retry", "Exit"], 1]);
+    assert.deepEqual(calls.at(-1), retry);
+    const count = calls.length;
+    let respond;
+    let active = true;
+    answer = new Promise((resolve) => (respond = resolve));
+    const obsolete = failed(() => active);
+    active = false;
+    respond({ response: 0 });
+    await obsolete;
+    assert.equal(calls.length, count + 1);
+    assert.equal(cleanups, 0);
+    language = 0;
+    answer = { response: 1 };
+    await failed(() => true);
+    assert.deepEqual(calls.at(-2), ["startup", labels.dashboardIsolationFailed(), ["重试", "退出"], 1]);
+    assert.deepEqual(calls.at(-1), ["quit"]);
+    assert.equal(app.isQuiting, true);
+    assert.equal(cleanups, 1);
+    for (const result of [
+        { proxy: false, dns: true },
+        { proxy: true, dns: false },
+        { proxy: false, dns: false }
+    ]) {
+        app.isQuiting = false;
+        closeResults.push(result);
+        const start = calls.length;
+        await failed(() => true);
+        assert.deepEqual(
+            calls.slice(start).map(([name]) => name),
+            ["startup", "startup", "quit"]
+        );
+        const warning = calls.at(-2)[1];
+        assert.equal(warning.includes("系统代理"), !result.proxy);
+        assert.equal(warning.includes("DNS"), !result.dns);
+        assert.deepEqual(calls.at(-2)[2], [labels.exitApplication()]);
+        assert.equal(app.isQuiting, true);
+    }
+    assert.deepEqual(
+        calls.filter(([type]) => type === "load-url"),
+        [retry, retry]
+    );
+
     const showWindow = {
         isMinimized: () => true,
         restore: () => calls.push(["restore"]),
@@ -129,11 +189,11 @@ async function main() {
     })();
     assert.deepEqual(calls.slice(-3), [["all-workspaces", true], ["show"], ["all-workspaces", false]]);
 
-    verifyDelegation();
+    await verifyDelegation();
     console.log("window shell smoke: PASS");
 }
 
-function verifyDelegation() {
+async function verifyDelegation() {
     assert.equal(fs.existsSync(preloadPath), true, "packaged preload entry is missing");
     assert.equal(fs.existsSync(preloadLoaderPath), true, "isolated renderer loader is missing");
     const html = fs.readFileSync(indexPath, "utf8");
@@ -146,23 +206,45 @@ function verifyDelegation() {
     const requested = [],
         worlds = [];
     const ipcRenderer = {};
-    const context = {
-        process: { sandboxed: true },
-        require(name) {
+    let ready;
+    const context = vm.createContext(
+        {
+            addEventListener() {},
+            document: {
+                addEventListener(_name, listener) {
+                    ready = listener;
+                },
+                head: { appendChild() {} },
+                createElement: () => ({ remove() {} })
+            }
+        },
+        { codeGeneration: { strings: false } }
+    );
+    const preload = vm.compileFunction(fs.readFileSync(preloadPath, "utf8"), ["require", "process"], {
+        filename: preloadPath,
+        parsingContext: context
+    });
+    preload(
+        (name) => {
             requested.push(name);
             assert.equal(name, "electron");
             return {
                 ipcRenderer,
-                webFrame: { setIsolatedWorldInfo: (world, info) => worlds.push({ world, info }) },
+                webFrame: {
+                    setIsolatedWorldInfo: (world, info) => worlds.push({ world, info }),
+                    executeJavaScript: async () => true
+                },
                 contextBridge: {
                     exposeInMainWorld() {
                         assert.fail("The main page must not receive a preload bridge");
                     }
                 }
             };
-        }
-    };
-    vm.runInNewContext(fs.readFileSync(preloadPath, "utf8"), context, { filename: preloadPath });
+        },
+        { sandboxed: true, contextIsolated: true }
+    );
+    assert.equal(context.__CFW_HOST__.electron, undefined);
+    await ready();
     assert.deepEqual(requested, ["electron"]);
     assert.equal(worlds.length, 1);
     assert.equal(worlds[0].world, 999);

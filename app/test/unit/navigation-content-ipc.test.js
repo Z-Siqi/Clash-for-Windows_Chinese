@@ -12,8 +12,10 @@ test("native navigation authorizes the dashboard frame and rejects executable UR
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "cfw-navigation-"));
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
     const home = path.join(root, ".config", "clash"),
+        portable = path.join(root, "data"),
         gui = path.join(root, "gui");
     await fs.promises.mkdir(home, { recursive: true });
+    await fs.promises.mkdir(portable);
     const handlers = {},
         calls = [],
         owner = { mainFrame: {} };
@@ -29,7 +31,10 @@ test("native navigation authorizes the dashboard frame and rejects executable UR
         fs,
         shell: {
             openExternal: (value) => calls.push(value),
-            openPath: (value) => calls.push(value),
+            openPath: (value) => {
+                calls.push(value);
+                return value === fs.realpathSync(home) ? "" : "native error";
+            },
             showItemInFolder: (value) => calls.push(value)
         }
     });
@@ -43,9 +48,16 @@ test("native navigation authorizes the dashboard frame and rejects executable UR
     handlers["external-navigation"](event, "https://example.invalid/docs");
     handlers["external-navigation"](event, "http://127.0.0.1:9090/ui");
     assert.throws(() => handlers["application-folder"](event, "home", "/unrelated"), /Unsupported/);
-    await handlers["application-folder"](event, "home", home);
+    assert.equal(await handlers["application-folder"](event, "home", home), "");
+    assert.equal(await handlers["application-folder"](event, "home", portable), "native error");
     handlers["application-folder"](event, "gui");
-    assert.deepEqual(calls, ["https://example.invalid/docs", "http://127.0.0.1:9090/ui", fs.realpathSync(home), gui]);
+    assert.deepEqual(calls, [
+        "https://example.invalid/docs",
+        "http://127.0.0.1:9090/ui",
+        fs.realpathSync(home),
+        fs.realpathSync(portable),
+        gui
+    ]);
 });
 
 test("public content exposes only fixed hosts and snippet identities, bounded responses and no redirects", async () => {

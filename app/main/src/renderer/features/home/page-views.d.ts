@@ -27,6 +27,12 @@ export type HomePageView = Omit<HomeRuntimeHost, "createConfigurationRuntime" | 
     > & {
         clashStatus: AppState["clashStatus"];
         pfs: AppState["profiles"];
+        changeProfileIndex(value: {
+            index: number;
+            time: string;
+            current: () => boolean;
+            sourceDigest: string;
+        }): Promise<unknown>;
         finalInterfaceName: string;
         setCurrentProfilePayload(update: { payload: Record<string, unknown> }): void;
         spawnTun2socks(options: {
@@ -36,10 +42,17 @@ export type HomePageView = Omit<HomeRuntimeHost, "createConfigurationRuntime" | 
         }): Promise<unknown>;
         mixedPort: number;
         proxyBusy: boolean;
-        modeChangeTask: Promise<void> | null;
+        modeChangeTask: Promise<boolean | void> | null;
+        modeWritePending: boolean;
+        profileActivation: import("../../../shared/core/network/profile-refresh-state").ProfileActivation | null;
         coreRestorePending: boolean;
         invalidateProfileRefresh(): void;
-        refreshTapAfterSetup(installed?: boolean): Promise<unknown>;
+        recheckRunningProfile(current: () => boolean): Promise<void>;
+        captureFileReview(
+            filename: string
+        ): import("../../../shared/core/network/profile-refresh-state").ProfileFileReview | undefined;
+        checkDownload(failure: { code?: string; targetTime?: string }): Promise<void>;
+        refreshTapAfterSetup(installed?: boolean, current?: () => boolean): Promise<unknown>;
         setupTapDevice(install?: boolean): Promise<unknown>;
         showLogsFolder(openFolder?: boolean): unknown;
         openProfilesFolder(): Promise<unknown> | undefined;
@@ -50,7 +63,7 @@ export type HomePageView = Omit<HomeRuntimeHost, "createConfigurationRuntime" | 
         tun2socks: { pid?: number } | null;
         setProfilesRecovery(value: { recovery: unknown }): void;
         loadProfiles(): Promise<unknown>;
-        setMode(value: { mode: string }): Promise<boolean | void>;
+        setMode(value: { mode: string; current?: () => boolean }): Promise<boolean | void>;
         changeProfile(value: unknown): Promise<unknown>;
         createTunRuntime(): ReturnType<import("./page-options").HomePageDependencies["createTunRuntime"]>;
         killSpawned(process: { pid?: number } | null): Promise<unknown>;

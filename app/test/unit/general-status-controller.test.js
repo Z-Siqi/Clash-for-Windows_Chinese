@@ -33,6 +33,70 @@ function fixture(api = {}) {
     };
     return { view, dependencies, failures, firewall, controller: new GeneralStatusController(view, dependencies) };
 }
+test("General ignores a network profile without a current TUN report target", async () => {
+    let reads = 0;
+    const { controller, view } = fixture({
+        async getConfig() {
+            reads++;
+            return { status: 200, data: { tun: { enable: true } } };
+        }
+    });
+    view.networkProfile = {};
+    view.tunReportTarget = null;
+    await controller.setupComponent();
+    assert.equal(view.reportedTun, null);
+    await controller.refreshTunStatus();
+    assert.equal(reads, 1);
+    assert.equal(view.reportedTun, null);
+});
+test("General observes only explicit TUN booleans from the current core, page and application", async () => {
+    let response;
+    const { controller, view } = fixture({ getConfig: async () => response });
+    view.tunReportTarget = {};
+    response = { status: 200, data: { tun: { enable: true } } };
+    await controller.setupComponent();
+    assert.equal(view.reportedTun, true);
+    for (const invalid of [
+        { status: 500, data: { tun: { enable: true } } },
+        { status: 200, data: { tun: { enable: "false" } } },
+        { status: 200, data: {} }
+    ]) {
+        response = invalid;
+        await controller.refreshTunStatus();
+        assert.equal(view.reportedTun, null);
+    }
+    response = Promise.reject(new Error("unavailable"));
+    await controller.refreshTunStatus();
+    assert.equal(view.reportedTun, null);
+    for (const invalidate of [
+        () => (view.tunReportTarget = {}),
+        () => (view.clashPath = "new-home"),
+        () => (view.settings.proxyCore = "mihomo"),
+        () => (view.homeState.coreRunRevision = 2),
+        () => controller.retire()
+    ]) {
+        let release;
+        response = new Promise((resolve) => {
+            release = resolve;
+        });
+        const old = controller.refreshTunStatus();
+        invalidate();
+        release({ status: 200, data: { tun: { enable: true } } });
+        await old;
+        assert.equal(view.reportedTun, null);
+    }
+    controller.resume();
+    let release;
+    response = new Promise((resolve) => {
+        release = resolve;
+    });
+    const earlier = controller.setupComponent();
+    response = { status: 200, data: { tun: { enable: false } } };
+    await controller.refreshTunStatus();
+    release({ status: 200, data: { tun: { enable: true } } });
+    await earlier;
+    assert.equal(view.reportedTun, false);
+});
 test("General configuration snapshots cannot overwrite a new root or a resumed route", async () => {
     for (const change of ["home", "route"]) {
         const replies = [],

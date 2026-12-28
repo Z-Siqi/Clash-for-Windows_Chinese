@@ -5,6 +5,10 @@
 class FileOperationQueue {
     /** @type {Promise<void>} */ #admissions = Promise.resolve();
     /** @type {Map<string,Promise<unknown>>} */ #files = new Map();
+    /** @param {string} key */
+    hasPending(key) {
+        return this.#files.has(key);
+    }
     /** @template T @param {()=>Promise<{key:string,action:()=>Promise<T>}>} prepare @returns {Promise<T>} */
     run(prepare) {
         const admission = this.#admissions.then(async () => {

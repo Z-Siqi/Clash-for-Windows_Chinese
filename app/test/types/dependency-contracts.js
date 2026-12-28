@@ -11,7 +11,7 @@ const { ClashApiClient } = require("../../main/src/renderer/core/native/clash-ap
 const { CoreStreamClient } = require("../../main/src/renderer/core/native/core-stream-client");
 
 const { MixedPortRecoveryController } = require("../../main/src/renderer/features/home/mixed-port-recovery-controller");
-const { HomeSubscriptions } = require("../../main/src/renderer/features/home/subscriptions");
+const { HomeEventSubscriptions } = require("../../main/src/renderer/features/home/event-subscriptions");
 
 // TypeScript must report unused expectations if these public contracts become untyped.
 /** @param {import("../../main/src/main/features/clash-core/clash-core-lifecycle").CoreLifecycleDependencies} dependencies */
@@ -111,9 +111,9 @@ function checkPortRecovery(dependencies) {
     new MixedPortRecoveryController(arbitraryChoice);
 }
 
-/** @param {import("../../main/src/renderer/features/home/subscriptions").HomeSubscriptionDependencies} dependencies */
+/** @param {import("../../main/src/renderer/features/home/event-subscriptions").HomeEventSubscriptionDependencies} dependencies */
 function checkHomeLifetime(dependencies) {
-    const owner = new HomeSubscriptions(dependencies);
+    const owner = new HomeEventSubscriptions(dependencies);
     // @ts-expect-error An event subscription cannot register arbitrary IPC channels.
     owner.on("generic-node-bridge", () => {});
 }

@@ -33,7 +33,7 @@ test("real startup shares delayed initialization and registers application featu
         "bounds-load",
         "shutdown-handler",
         "download",
-        "core",
+        "capabilities",
         "power",
         "window-ipc",
         "tray-ipc",
@@ -74,13 +74,15 @@ for (const phase of ["shell", "bounds"]) {
         fixture.app.emit("activate");
         await turn();
         assert.equal(fixture.windows.length, 0);
-        assert.equal(fixture.calls.includes("core"), false);
+        assert.equal(fixture.calls.includes("capabilities"), false);
     });
 }
 
 test("a failed dashboard creation settles through the application error handler", async (t) => {
     const errors = [];
-    t.mock.method(console, "error", (...args) => errors.push(args));
+    const { applicationConsole } = require("../../main/src/main/core/native/application-console");
+    t.mock.method(console, "error", () => assert.fail("Unexpected direct console write"));
+    t.mock.method(applicationConsole, "error", (...args) => errors.push(args));
     const fixture = applicationStartup({ failWindow: true });
     const started = fixture.start();
     fixture.app.emit("ready");
@@ -93,7 +95,7 @@ test("a failed dashboard creation settles through the application error handler"
     assert.equal(fixture.windows.length, 0);
     assert.equal(fixture.calls.filter((call) => call === "quit").length, 1);
     assert.equal(errors.length, 1);
-    assert.equal(fixture.calls.includes("core"), false);
+    assert.equal(fixture.calls.includes("capabilities"), false);
 });
 
 test("a secondary instance never registers a protocol or starts initialization", async () => {

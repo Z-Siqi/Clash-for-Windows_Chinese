@@ -50,7 +50,11 @@ test("failed settings writes and teardown during persistence never send profile 
             assert.equal((await operation).success, false);
         } else {
             item.fail();
-            await assert.rejects(operation, /write failed/);
+            assert.deepEqual(await operation, {
+                success: false,
+                coreState: "not-submitted",
+                message: "profileSettingsUnsaved"
+            });
         }
         assert.deepEqual(item.calls, []);
         assert.equal(item.home.profileApplyCount, 0);
@@ -65,6 +69,79 @@ test("a new selection invalidates profile preparation still waiting for settings
     assert.deepEqual(await preparing, { success: false, message: null, superseded: true });
     assert.deepEqual(item.calls, []);
     assert.equal(item.home.profileApplyCount, 0);
+});
+
+test("repeated settings write failures retain earlier warnings without duplicating notices", async () => {
+    const item = fixture();
+    item.home.profilesPath = "test";
+    item.home.profileActivation = {
+        phase: "applied",
+        runningTime: "a.yaml",
+        directory: "test",
+        coreRevision: item.home.coreRunRevision,
+        warnings: ["earlier"]
+    };
+    for (let i = 0; i < 2; i++) {
+        const operation = item.page.methods.refreshProfile.call(item.home);
+        item.fail();
+        assert.equal((await operation).coreState, "not-submitted");
+        assert.equal(item.home.profileActivation.message, "profileSettingsUnsaved");
+        assert.equal(item.home.profileActivation.runningTime, "a.yaml");
+        assert.deepEqual(item.home.profileActivation.warnings, ["earlier"]);
+    }
+    assert.deepEqual(item.calls, []);
+});
+
+test("a pending card from another directory or core cannot turn a settings refusal into an uncertain PUT", async () => {
+    for (const fault of ["directory", "core"]) {
+        const item = fixture();
+        item.home.profilesPath = "current";
+        item.home.profileActivation = {
+            phase: "applying",
+            directory: fault === "directory" ? "retired" : "current",
+            coreRevision: fault === "core" ? -1 : item.home.coreRunRevision,
+            pendingTime: "old.yaml",
+            message: "private old error"
+        };
+        const operation = item.page.methods.refreshProfile.call(item.home);
+        item.fail();
+        assert.equal((await operation).coreState, "not-submitted");
+        assert.equal(item.home.profileActivation.directory, "current");
+        assert.equal(item.home.profileActivation.coreRevision, item.home.coreRunRevision);
+        assert.equal(item.home.profileActivation.message, "profileSettingsUnsaved");
+        assert.equal(item.home.profileActivation.pendingTime, undefined);
+    }
+});
+
+test("unexpected background application errors report a single safe unknown outcome and release startup", async () => {
+    for (const trigger of ["startup", "resume", "reconnect", "interface"]) {
+        const page = homePage({
+            refreshRendererProfile: async () => {
+                throw Error("private raw failure");
+            }
+        });
+        const model = {
+            ...page.data(),
+            ...page.methods,
+            isInitializing: trigger === "startup",
+            clashStatus: "connected",
+            createClashCoreRuntime: () => ({ getStatus: async () => ({ connected: true }) }),
+            profilesPath: "profiles",
+            settings: {},
+            profiles: { index: 0, files: [{ time: "a.yaml" }] },
+            clashApi: {},
+            setIsLaunching() {},
+            checkMixedPortConflict: async () => {}
+        };
+        if (trigger === "startup") await model.applyStartupProfile();
+        else if (trigger === "resume") await page.watch.isAppSuspend.call(model, false);
+        else if (trigger === "reconnect") await page.watch.clashStatus.call(model, "connected");
+        else await page.watch.finalInterfaceName.call(model);
+        assert.equal(model.profileActivation?.phase, "unknown");
+        assert.equal(model.profileActivation.message, "profileCoreUnknown");
+        assert.equal(model.profileApplyCount, 0);
+        assert.ok(!JSON.stringify(model.profileActivation).includes("private"));
+    }
 });
 
 function toggleFixture() {
@@ -99,7 +176,7 @@ function toggleFixture() {
             this.isMixinEnable = isMixin;
             effects.push(["mixin", isMixin]);
         },
-        chagneIsTunEnable({ isTun }) {
+        changeIsTunEnable({ isTun }) {
             this.isTunEnable = isTun;
             effects.push(["tun", isTun]);
         },
@@ -112,6 +189,33 @@ function toggleFixture() {
     };
     return { home, effects, validations, alerts, finish: () => finish(), fail: () => fail(Error("write failed")) };
 }
+
+test("the assembled Home toggle validates the confirmed Mixin draft exactly once and respects failure", async () => {
+    const { pageOptions } = require("../fixtures/renderer-pages");
+    for (const accepted of [true, false]) {
+        const validations = [];
+        const page = pageOptions(
+            { mixin: () => "Mixin" },
+            {
+                validateMixinCode: async (...args) => {
+                    validations.push(args);
+                    if (!accepted) throw Error("rejected");
+                }
+            }
+        ).home;
+        const item = toggleFixture();
+        item.home.settings = { mixinType: 1, mixinCode: "before" };
+        const operation = page.methods.requestProfileToggle.call(item.home, "mixin", true);
+        assert.deepEqual(validations, []);
+        item.home.settings.mixinCode = "after";
+        item.finish();
+        assert.equal(await operation, accepted);
+        assert.deepEqual(validations, [["after"]]);
+        assert.deepEqual(item.effects, accepted ? [["mixin", true]] : []);
+        assert.equal(item.alerts.length, accepted ? 0 : 1);
+        assert.equal(item.home.proxyBusy, false);
+    }
+});
 
 test("a rapid Mixin or TUN enable reserves once and waits for pending preference durability before validation or effects", async () => {
     for (const kind of ["mixin", "tun"]) {

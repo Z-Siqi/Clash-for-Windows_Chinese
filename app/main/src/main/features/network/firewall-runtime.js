@@ -2,6 +2,7 @@
 "use strict";
 
 const FIREWALL_DESCRIPTION = "Work with Clash for Windows.";
+const { applicationConsole } = require("../../core/native/application-console");
 
 /** @typedef {(error:Error|null,stdout?:string|Buffer,stderr?:string|Buffer)=>void} CommandCallback */
 /**
@@ -56,7 +57,7 @@ class FirewallRuntime {
             const result = await this.#run(false, script);
             return result.stdout.trim().toLowerCase() === "true";
         } catch (_error) {
-            console.error("CFW_FIREWALL_STATUS_FAILED");
+            applicationConsole.error("CFW_FIREWALL_STATUS_FAILED");
             return false;
         }
     }

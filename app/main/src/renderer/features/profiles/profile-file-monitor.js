@@ -4,6 +4,7 @@
 /** @typedef {Record<string, number>} ModificationTimes */
 /** @typedef {((filename: string) => unknown) & {cancel?: () => void}} DebouncedFileChange */
 /** @typedef {import("./profile-view-contracts").ProfileMonitorDependencies} ProfileMonitorDependencies */
+/** @typedef {import("../../../shared/core/network/profile-refresh-state").ProfileFileReview} ProfileFileReview */
 
 // One route lifetime owns its interval, debounce, watcher and asynchronous reads.
 // Retired reads remain harmless even when cancellation races native IPC delivery.
@@ -68,18 +69,44 @@ class ProfileFileMonitor {
         const current = () => !this.#disposed && this.#generation === generation && view.directory() === folder;
         view.publishTimes({});
         try {
-            const changed = timing.debounce(async (filename) => {
+            // Keep one decision per file. A download in the same debounce
+            // burst must not hide an external change to another file.
+            /** @type {Map<string, {shouldApply?:()=>boolean, review?: ProfileFileReview}>} */
+            const pending = new Map();
+            /** @type {{filename:string, review:ProfileFileReview}|undefined} */
+            let captured;
+            const changed = timing.debounce(async () => {
                 try {
                     if (!current()) return;
+                    const changes = [...pending];
+                    pending.clear();
                     await this.refresh();
-                    if (current()) await view.reapplySelected(filename);
+                    for (const [filename, { shouldApply, review }] of changes) {
+                        if (!current() || shouldApply?.() === false) continue;
+                        const check = review?.check(current);
+                        if (check && (!(await check) || !current())) continue;
+                        await view.reapplySelected(filename);
+                    }
                 } catch (_unavailable) {
                     // A changing or deleted selected file retries on the next event.
                 }
             }, 50);
             this.#changed = changed;
-            this.#watcher = repository.watch(folder, (filename) => {
-                if (current()) return changed(filename);
+            this.#watcher = repository.watch(folder, (filename, shouldApply) => {
+                if (!current()) return;
+                // A notification can arrive after pending.clear(), even before
+                // the first check reads the file. Keep only this failed request
+                // across bursts. Editor and download events have their own owner.
+                if (captured?.filename === filename && (shouldApply || !captured.review.matchesFailure()))
+                    captured = undefined;
+                const review = shouldApply
+                    ? undefined
+                    : captured?.filename === filename
+                      ? captured.review
+                      : view.captureFileReview?.(filename);
+                if (review) captured = { filename, review };
+                pending.set(filename, { shouldApply, review });
+                return changed(filename);
             });
             return await this.refresh();
         } catch (_unavailable) {

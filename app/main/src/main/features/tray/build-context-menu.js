@@ -4,11 +4,11 @@
 const { IPC_CHANNELS } = require("../../../shared/core/ipc/contracts");
 const { supportsScriptMode } = require("../../../shared/core/clash-core/core-capabilities");
 const { proxyMenuEntries } = require("./proxy-operation-progress");
-const { TrayMenuLabels } = require("./build-static-tray-menu");
+const { TrayMenuLabels, buildMoreItems } = require("./tray-menu-items");
 
-/** @typedef {import('./build-static-tray-menu').TrayMenuState} TrayMenuState */
-/** @typedef {import('./build-static-tray-menu').TrayTemplateItem} TrayTemplateItem */
-/** @typedef {import('./build-static-tray-menu').TrayMenuActions} TrayMenuActions */
+/** @typedef {import('./tray-menu-items').TrayMenuState} TrayMenuState */
+/** @typedef {import('./tray-menu-items').TrayTemplateItem} TrayTemplateItem */
+/** @typedef {import('./tray-menu-items').TrayMenuActions} TrayMenuActions */
 /** @typedef {{type?:string,all?:string[],now?:string,alive?:boolean}} ProxyDescription */
 /**
  * @typedef {{getProxies:()=>Promise<{data?:{proxies?:Record<string,ProxyDescription>}}>,
@@ -26,6 +26,8 @@ const { TrayMenuLabels } = require("./build-static-tray-menu");
 
 /** Owns popup generations, cached images and asynchronous proxy decorations. */
 class TrayContextMenuBuilder {
+    /** @type {Map<string,Promise<void>>} */
+    #selections = new Map();
     /** @param {ContextMenuDependencies} dependencies */
     constructor(dependencies) {
         this.dependencies = dependencies;
@@ -91,15 +93,7 @@ class TrayContextMenuBuilder {
             { type: "separator" },
             {
                 label: text("trayMore"),
-                submenu: [
-                    { label: text("trayDevTools"), click: actions.toggleDevTools },
-                    {
-                        label: text("trayMoveMonitor"),
-                        click: actions.moveToNearestMonitor
-                    },
-                    { label: text("restart"), click: actions.restart },
-                    { label: text("forceQuit"), click: actions.forceQuit }
-                ]
+                submenu: buildMoreItems(text, actions)
             },
             { type: "separator" },
             { label: text("quit"), click: actions.requestQuit }
@@ -142,6 +136,7 @@ class TrayContextMenuBuilder {
     /** @param {number} menuId @returns {Promise<TrayTemplateItem[]>} */
     async loadProxyGroups(menuId) {
         const { state, clashApi } = this.dependencies;
+        const selectionRevision = state.selectionRevision;
         const proxyRequest = clashApi.getProxies();
         /** @type {MenuHealth} */
         const decoration = { health: new Map(), items: [], proxies: {} };
@@ -167,7 +162,7 @@ class TrayContextMenuBuilder {
                         checked: proxyName === proxy.now,
                         enabled: state.isReady && !state.proxyBusy,
                         icon: this.healthIcon(decoration, proxyName),
-                        click: () => this.selectProxy(name, proxyName)
+                        click: () => selectionRevision === state.selectionRevision && this.selectProxy(name, proxyName)
                     };
                     decoration.items.push(item);
                     return item;
@@ -192,15 +187,26 @@ class TrayContextMenuBuilder {
     /** @param {string} groupName @param {string} proxyName */
     async selectProxy(groupName, proxyName) {
         const { state, clashApi, actions } = this.dependencies;
-        if (!state.isReady || state.proxyBusy) return;
-        try {
+        const revision = state.selectionRevision;
+        const current = () => state.isReady && !state.proxyBusy && revision === state.selectionRevision;
+        if (!current()) return;
+        // A second menu can open before the previous choice has reached Core.
+        const select = async () => {
+            if (!current()) return;
             const response = await clashApi.selectProxy(groupName, proxyName);
-            if (response.status === 204) {
-                actions.sendRenderer(IPC_CHANNELS.PERSIST_SELECTED_PROXY);
-                actions.sendRenderer(IPC_CHANNELS.BREAK_CONNECTIONS, groupName);
-            }
+            if (response.status !== 204 || !current()) return;
+            actions.sendRenderer(IPC_CHANNELS.PERSIST_SELECTED_PROXY, groupName, proxyName);
+            actions.sendRenderer(IPC_CHANNELS.BREAK_CONNECTIONS, groupName);
+        };
+        const previous = this.#selections.get(groupName);
+        const request = previous ? previous.then(select, select) : select();
+        this.#selections.set(groupName, request);
+        try {
+            await request;
         } catch (_error) {
             // Retain the existing choice when the core did not confirm selection.
+        } finally {
+            if (this.#selections.get(groupName) === request) this.#selections.delete(groupName);
         }
     }
 }

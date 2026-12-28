@@ -2,6 +2,16 @@
 
 This directory documents the architecture, product invariants, decisions, and development procedures. Keep implementation-specific explanations beside the relevant code.
 
+## First change
+
+Run `npm ci` at the repository root. A [focused test](development/testing.md)
+checks one behavior. The [source runtime guide](development/local-runtime.md)
+explains how to open Electron with temporary data for the fixed smoke check
+and what a normal launch can change on the host. Follow the
+[feature guide](development/extending-electron.md) to trace an action across
+a process boundary. Use [the PR template](../.github/pull_request_template.md)
+to describe the change, compatibility and evidence.
+
 ## Contents
 
 - [Contributing](../CONTRIBUTING.md) explains how to reproduce a problem, split changes, test a fix and review a pull request.
@@ -34,5 +44,3 @@ Projects. Keep task lists, audit diaries and implementation roadmaps out of
 these documents. Numbered instructions for an established procedure remain
 appropriate; they describe how to perform an operation rather than its
 development status.
-
-- [Run authored sources locally](development/local-runtime.md): ordinary manifest startup, platform native assets and controlled source smoke.

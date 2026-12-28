@@ -3,13 +3,14 @@
 
 const { IPC_CHANNELS } = require("../../../shared/core/ipc/contracts");
 const { sendToRenderer } = require("../../core/native/ipc-sender");
+const { registerQuitCleanup } = require("../../core/native/quit-cleanup");
 const { DashboardDocumentLifetime } = require("../../core/native/dashboard-document-lifetime");
 const { DhcpConfigurationPolicy, DhcpRoutingPolicy, DhcpClientLedger } = require("./dhcp-policy");
 /** @typedef {import('../../core/native/authorized-ipc').WebContentsIdentity & import('../../core/native/ipc-sender').RendererTarget & {isDestroyed:()=>boolean,on:(event:string,listener:(...args:unknown[])=>void)=>unknown,once:(event:'destroyed',listener:()=>void)=>unknown}} DhcpOwner */
 /** @typedef {{on:(name:string,listener:(value:unknown)=>unknown)=>unknown,once:(name:'listening',listener:()=>void)=>unknown,listen:(port:67)=>unknown,close:()=>unknown}} DhcpServer */
 /**
- * @typedef {import('./dhcp-policy').DhcpPolicyDependencies & {app:{on?:(name:'before-quit',
- * listener:()=>void)=>unknown},getMainWindow:()=>{webContents:DhcpOwner}|null|undefined,
+ * @typedef {import('./dhcp-policy').DhcpPolicyDependencies & {app:import('../../core/native/quit-cleanup').QuitOwner,
+ * getMainWindow:()=>{webContents:DhcpOwner}|null|undefined,
  * dhcp:{createServer:(options:Record<string,unknown>)=>DhcpServer},
  * powerSaveBlocker:{start:(type:'prevent-app-suspension')=>number,stop:(id:number)=>unknown},
  * setTimeoutFn?:(listener:()=>void,delay:number)=>ReturnType<typeof setTimeout>,
@@ -203,7 +204,8 @@ function registerDhcpIpc(dependencies) {
     dependencies.ipcMain.handle(IPC_CHANNELS.DHCP, (event, operation, request) =>
         service.execute(event, operation, request)
     );
-    dependencies.app.on?.("before-quit", () => service.close());
+    // The show/hide shortcut may request quit and then close only to the tray.
+    registerQuitCleanup(dependencies.app, () => service.close());
     return service;
 }
 module.exports = { registerDhcpIpc, DhcpService, DhcpSession };

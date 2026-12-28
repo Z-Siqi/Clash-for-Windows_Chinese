@@ -16,6 +16,20 @@ async function until(check, description = "loopback connection state") {
 }
 
 async function verifyDisconnect(api, proxyPort) {
+    // Before opening any proxy tunnels, the two cores can return [] or null.
+    const empty = await api.getConnections();
+    assert.equal(empty.status, 200);
+    assert.ok(Object.hasOwn(empty.data, "connections"));
+    assert.ok(empty.data.connections === null || empty.data.connections?.length === 0);
+    let errors = 0;
+    const finishEmpty = await prepareDisconnectCleanup({
+        api: { isReady: () => true, getConnections: async () => empty },
+        disconnecting: true,
+        scope: "tunnel",
+        onError: () => errors++
+    });
+    await finishEmpty(true);
+    assert.equal(errors, 0);
     const sockets = [];
     const server = net.createServer((socket) => {
         sockets.push(socket);

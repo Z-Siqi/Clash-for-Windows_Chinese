@@ -3,7 +3,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
-const { HomeSubscriptions } = require("../../main/src/renderer/features/home/subscriptions");
+const { HomeEventSubscriptions } = require("../../main/src/renderer/features/home/event-subscriptions");
 const { IPC_CHANNELS } = require("../../main/src/shared/core/ipc/contracts");
 
 function fixture(t) {
@@ -25,7 +25,7 @@ function fixture(t) {
     t.mock.method(global, "clearInterval", (token) => cleared.push(token));
     t.mock.method(global, "clearTimeout", (token) => cleared.push(token));
     const errors = [];
-    const owner = new HomeSubscriptions({
+    const owner = new HomeEventSubscriptions({
         ipcRenderer: ipc,
         mousetrap: { bind: (key, callback) => keys.set(key, callback), unbind: (key) => keys.delete(key) },
         window: {

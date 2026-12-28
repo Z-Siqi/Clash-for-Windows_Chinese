@@ -7,9 +7,9 @@ const { createLogsPage } = require("../../main/src/renderer/features/logs/page")
 const { homeWorkflow } = require("../fixtures/home-workflow");
 const { createProxiesPage } = require("../../main/src/renderer/features/proxies/page");
 const { createSettingsPageOptions } = require("../../main/src/renderer/features/settings/page-options");
-const { createGeneralPageWorkflow } = require("../../main/src/renderer/features/clash-core/general-page-workflow");
+const { createGeneralPageOptions } = require("../../main/src/renderer/features/clash-core/general-page-options");
 const { createTranslator } = require("../../main/src/shared/core/i18n/language");
-const { homePage } = require("../fixtures/home-page");
+const { homePage, homeRuntime } = require("../fixtures/home-page");
 
 const Vuex = { mapState: () => ({}), mapGetters: () => ({}), mapMutations: () => ({}), mapActions: () => ({}) };
 function pending() {
@@ -36,7 +36,7 @@ test("editing the default YAML Mixin applies it without introducing an extra sta
     await Vue.nextTick();
     assert.equal(refreshes, 0);
     home.isLaunching = false;
-    const workflow = createGeneralPageWorkflow({
+    const workflow = createGeneralPageOptions({
         getLanguage: () => createTranslator(1),
         cache: { get() {} },
         keys: {}
@@ -292,7 +292,7 @@ test("cancelling the GeoIP dialog is quiet and duplicate clicks cannot open a se
     const editor = pending();
     let opened = 0,
         errors = 0;
-    const workflow = createGeneralPageWorkflow({
+    const workflow = createGeneralPageOptions({
         getLanguage: () => createTranslator(1),
         cache: { get() {} },
         keys: {},
@@ -325,7 +325,7 @@ test("cancelling the GeoIP dialog is quiet and duplicate clicks cannot open a se
 });
 
 test("a failed firewall status refresh cannot permanently disable its action", async () => {
-    const workflow = createGeneralPageWorkflow({
+    const workflow = createGeneralPageOptions({
         getLanguage: () => createTranslator(1),
         cache: { get() {} },
         keys: {},
@@ -344,7 +344,7 @@ test("a failed firewall status refresh cannot permanently disable its action", a
 test("a slow scheduled subscription is not downloaded twice and other due subscriptions can still run", async () => {
     const delayed = pending(),
         calls = [];
-    const options = homePage({
+    const options = {
         cron: class {
             isMatchDate() {
                 return true;
@@ -355,15 +355,16 @@ test("a slow scheduled subscription is not downloaded twice and other due subscr
             calls.push(url);
             return url.endsWith("slow") ? delayed.promise : { success: true };
         }
-    });
+    };
     const vm = {
-        ...options.data(),
+        ...homePage(options).data(),
         profiles: { index: -1, files: [{ url: "http://127.0.0.1/slow", time: "a.yaml", cron: "* * * * *" }] }
     };
-    const first = options.methods.profileUpdater.call(vm);
+    const { updates } = homeRuntime(vm, options);
+    const first = updates.update();
     await new Promise(setImmediate);
     vm.profiles.files.push({ url: "http://127.0.0.1/fast", time: "b.yaml", cron: "* * * * *" });
-    await options.methods.profileUpdater.call(vm);
+    await updates.update();
     assert.deepEqual(calls, ["http://127.0.0.1/slow", "http://127.0.0.1/fast"]);
     delayed.resolve({ success: true });
     await first;

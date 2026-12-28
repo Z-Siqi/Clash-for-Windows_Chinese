@@ -56,7 +56,13 @@ function createHomeStateOptions({ getLanguage, connectionStatus }) {
                 proxyTarget: null,
                 proxyRequestId: null,
                 modeChangeTask: null,
+                modeWritePending: false,
+                applyingProfileMode: false,
                 profileApplyCount: 0,
+                profileActivation:
+                    /** @type {import("../../../shared/core/network/profile-refresh-state").ProfileActivation|null} */ (
+                        null
+                    ),
                 profileApplyRevision: 0,
                 isDetectingProfileInterface: false,
                 serviceOperation: "",
@@ -65,6 +71,13 @@ function createHomeStateOptions({ getLanguage, connectionStatus }) {
             };
         },
         computed: {
+            /** @this {import("./page-views").HomePageView} */
+            profileToReconcile() {
+                // The queue may read the startup index back while a click is
+                // still applying. React when both facts are available, in either order.
+                if (this.$store.state.app.profileSelectionUnconfirmed !== false) return;
+                return this.profileActivation?.phase === "unconfirmed" ? this.profileActivation : undefined;
+            },
             /** @this {HomeViewState} */
             profilesRecoveryHint() {
                 return this.profilesRecovery?.unavailable

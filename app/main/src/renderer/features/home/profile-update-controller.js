@@ -1,16 +1,20 @@
 // @ts-check
 "use strict";
+const { profileRefreshTarget } = require("../../../shared/core/network/profile-refresh-state");
 
 /** @typedef {{url?: string, time: string, interval?: number, cron?: string, headers?: string}} ScheduledProfile */
 /** @typedef {{index: number, files?: ScheduledProfile[], recovery?: {requiresReview?: boolean}}} ScheduledProfiles */
-/** @typedef {{folder: string, suspended: boolean, profiles?: ScheduledProfiles, unavailable: boolean}} ProfileUpdateSnapshot */
-/** @typedef {{success?: boolean, message?: string, targetIndex?: number}} ProfileDownloadResult */
+/** @typedef {import("../../../shared/core/network/profile-refresh-state").ProfileActivation} ProfileActivation */
+/** @typedef {import("../../../shared/core/network/profile-refresh-state").ProfileCandidate} Candidate */
+/** @typedef {{folder: string, suspended: boolean, profiles?: ScheduledProfiles, unavailable: boolean, api?:object, coreRevision?:number, applyRevision?:number, activation?:ProfileActivation|null}} ProfileUpdateSnapshot */
+/** @typedef {{success?: boolean, message?: string, targetIndex?: number, targetTime?:string, code?:string, httpStatus?:number, cancelled?:boolean,matchesDownload?: Candidate["matchesDownload"]}} ProfileDownloadResult */
+/** @typedef {Pick<ProfileDownloadResult,"code"|"httpStatus">} FailureCause */
 /** @typedef {number | string | Date} ProfileTimestamp */
 /**
  * @typedef {object} ProfileUpdateDependencies
- * @property {{read: () => ProfileUpdateSnapshot, failedAt: (time: string) => number | undefined, clearFailure: (time: string) => void, succeeded: (time: string) => void, failed: (time: string, at: number,url:string) => void}} state
+ * @property {{read: () => ProfileUpdateSnapshot, failedAt: (time: string) => number | undefined, clearFailure: (time: string) => void, succeeded: (time: string) => void, failed: (time: string, at: number, cause?:FailureCause) => void, incomplete:(unknown:boolean)=>void}} state
  * @property {{times: (folder: string) => Promise<Record<string, ProfileTimestamp>>}} files
- * @property {{download: (profile: ScheduledProfile) => Promise<ProfileDownloadResult>, refresh: () => Promise<unknown>}} actions
+ * @property {{download: (profile: ScheduledProfile) => Promise<ProfileDownloadResult>, refresh: (candidate:Candidate) => Promise<unknown>,checkDownload?:(failure:ProfileDownloadResult)=>Promise<void>|undefined}} actions
  * @property {{matchesCron: (expression: string, now: number) => boolean, expired: (at: ProfileTimestamp, hours: number, now: number) => boolean}} schedule
  * @property {() => number} now
  */
@@ -51,7 +55,7 @@ class HomeProfileUpdateController {
         const { state, files, actions, now } = this.dependencies;
         const initial = state.read();
         if (this.closed || !initial.profiles || initial.suspended) return;
-        const folder = initial.folder;
+        const { folder, coreRevision, api } = initial;
         // Local profiles and cron-only subscriptions never consume modification times.
         const needsTimes = initial.profiles.files?.some(
             (profile) => profile.url && profile.interval && profile.interval > 0
@@ -60,35 +64,88 @@ class HomeProfileUpdateController {
         if (!this.current(folder)) return;
         const updating = this.updating.get(folder) || new Set();
         this.updating.set(folder, updating);
-        const profiles = (state.read().profiles?.files || []).filter(
-            (profile) => Boolean(profile.url) && !updating.has(profile.time) && this.due(profile, times, now())
-        );
+        const profiles = (state.read().profiles?.files || [])
+            .filter((profile) => Boolean(profile.url) && !updating.has(profile.time) && this.due(profile, times, now()))
+            .map(({ time, url, headers }) => ({ time, url, headers }));
         for (const profile of profiles) updating.add(profile.time);
         try {
-            const results = await Promise.allSettled(profiles.map((profile) => actions.download(profile)));
+            const results = await Promise.allSettled(profiles.map(async (profile) => actions.download(profile)));
             if (!this.current(folder)) return;
-            let selected = state.read().profiles;
-            const identities = () => new Map(selected?.files?.map((file) => [file.time, file.url]));
-            let currentUrls = identities();
+            const identities = () => new Map(state.read().profiles?.files?.map((file) => [file.time, file]));
+            let currentFiles = identities();
             for (let index = 0; index < results.length; index++) {
                 const result = results[index];
-                const { time, url } = profiles[index];
+                const { time, url, headers } = profiles[index];
                 if (!url) continue;
-                if (currentUrls.get(time) !== url) continue;
+                const matches = () => {
+                    const file = currentFiles.get(time);
+                    return file?.url === url && (file.headers ?? "") === (headers ?? "");
+                };
+                if (!matches()) continue;
                 if (result.status === "rejected") {
-                    state.failed(time, now(), url);
+                    state.failed(time, now());
                     continue;
                 }
-                if (result.value.success && selected?.files?.[selected.index]?.time === time) {
-                    await actions.refresh();
+                if (result.value.cancelled === true) continue;
+                if (result.value.targetTime !== undefined && result.value.targetTime !== time) continue;
+                const snapshot = state.read();
+                const target = profileRefreshTarget(snapshot.activation, folder, coreRevision);
+                if (
+                    result.value.success &&
+                    target &&
+                    target.time === time &&
+                    snapshot.api === api &&
+                    snapshot.coreRevision === coreRevision
+                ) {
+                    const { refreshOnly } = target;
+                    let revision = snapshot.applyRevision;
+                    let outcome,
+                        unknown = false;
+                    try {
+                        const request = actions.refresh({
+                            time,
+                            url,
+                            directory: folder,
+                            ...(result.value.matchesDownload ? { matchesDownload: result.value.matchesDownload } : {}),
+                            ...(refreshOnly ? { refreshOnly: true } : {})
+                        });
+                        revision = state.read().applyRevision;
+                        outcome = await request;
+                    } catch {
+                        unknown = true;
+                    }
                     // An awaited refresh can allow a reorder or removal.
-                    selected = state.read().profiles;
-                    currentUrls = identities();
-                    if (currentUrls.get(time) !== url) continue;
+                    if (!this.current(folder)) return;
+                    currentFiles = identities();
+                    if (!matches()) continue;
+                    const latest = state.read();
+                    const complete =
+                        outcome &&
+                        typeof outcome === "object" &&
+                        (("success" in outcome && outcome.success === true) ||
+                            ("differentDownload" in outcome && outcome.differentDownload) ||
+                            ("superseded" in outcome && outcome.superseded) ||
+                            ("cancelled" in outcome && outcome.cancelled));
+                    if (
+                        !complete &&
+                        latest.api === api &&
+                        latest.coreRevision === coreRevision &&
+                        revision === latest.applyRevision
+                    )
+                        state.incomplete(unknown);
                 }
                 if (!this.current(folder)) return;
                 if (result.value.success) state.succeeded(time);
-                else if (result.value.message) state.failed(time, now(), url);
+                else if (result.value.message || result.value.code) {
+                    if (result.value.targetTime && snapshot.coreRevision === coreRevision && snapshot.api === api) {
+                        await actions.checkDownload?.(result.value);
+                        if (!this.current(folder)) return;
+                        currentFiles = identities();
+                        if (!matches()) continue;
+                    }
+                    const { code, httpStatus } = result.value;
+                    state.failed(time, now(), { code, httpStatus });
+                }
             }
         } finally {
             for (const profile of profiles) updating.delete(profile.time);

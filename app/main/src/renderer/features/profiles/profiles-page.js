@@ -1,34 +1,32 @@
 // @ts-check
-/** @typedef {import("vue").ComponentCustomProperties["$store"]["state"]} AppStoreState */
 "use strict";
 
-/** @typedef {import("vue").Component} Component */
-/** @typedef {import("../../core/ui/component-contract").PageBase} PageBase */
-
+const { createProfilesPageOptions } = require("./profiles-page-options");
 const { useRouteScroll } = require("../../core/ui/use-route-scroll");
 /** @type {typeof import("vue").defineComponent} */
 const vueComponent = require("vue").defineComponent;
 
 const { render: renderQRCodeView } = require("./qrcode-view.template.html");
 
-const { render: renderServerPage } = require("./server-page.template.html");
+const { render: renderProfilesPage } = require("./profiles-page.template.html");
 
 const { homeWorkflowInjection } = require("../../../shared/core/runtime/home-workflow-contract");
 
-/** @param {import("./profile-view-contracts").ServerPageDependencies} dependencies */
-function createServerPage({
-    defineComponent,
-    Vuex,
-    getLanguage,
-    workflow,
-    draggable,
-    ProfileEditor,
-    RuleEditor,
-    Hint,
-    qrcode,
-    shortenText,
-    confirmOpenExternal
-}) {
+/** @param {import("./profile-view-contracts").ProfilesPageDependencies} dependencies */
+function createProfilesPage(dependencies) {
+    const {
+        defineComponent,
+        Vuex,
+        getLanguage,
+        draggable,
+        ProfileEditor,
+        RuleEditor,
+        Hint,
+        qrcode,
+        shortenText,
+        confirmOpenExternal
+    } = dependencies;
+    const options = createProfilesPageOptions(dependencies);
     const QRCodeView = defineComponent(
         vueComponent({
             emits: ["hide"],
@@ -73,12 +71,12 @@ function createServerPage({
         "2c37fa0d"
     );
 
-    const ServerPage = defineComponent(
+    const ProfilesPage = defineComponent(
         vueComponent({
             inject: homeWorkflowInjection,
             setup: useRouteScroll,
-            data: workflow.data,
-            watch: workflow.watch,
+            data: options.data,
+            watch: options.watch,
             components: { draggable, ConfigView: ProfileEditor, RuleView: RuleEditor, QRCodeView, Hint },
             directives: {
                 focus: {
@@ -95,6 +93,11 @@ function createServerPage({
                 pfs() {
                     return this.$store.state.app.profiles;
                 },
+                profileSelectionUnconfirmed() {
+                    return (
+                        this.$store.state.app.profileSelectionUnconfirmed || this.profileStatus?.phase === "unconfirmed"
+                    );
+                },
                 confData() {
                     return this.$store.state.app.confData;
                 },
@@ -105,7 +108,7 @@ function createServerPage({
                     return this.$store.state.app.profilesRecovery;
                 },
                 ...Vuex.mapGetters(["clashAxiosClient"]),
-                ...workflow.computed,
+                ...options.computed,
                 labels() {
                     return getLanguage();
                 },
@@ -126,23 +129,22 @@ function createServerPage({
                 ...Vuex.mapActions({
                     changeProfiles: "CHANGE_PROFILES",
                     reorderProfiles: "REORDER_PROFILES",
-                    changeProfilesIndex: "CHANGE_PROFILES_INDEX",
                     changeProfile: "CHANGE_PROFILE",
                     patchProfile: "PATCH_PROFILE",
                     appendProfile: "APPEND_PROFILE",
                     deleteProfile: "DELETE_PROFILE"
                 }),
-                ...workflow.methods
+                ...options.methods
             },
-            beforeRouteEnter: workflow.beforeRouteEnter,
-            beforeRouteLeave: workflow.beforeRouteLeave,
-            beforeUnmount: workflow.beforeUnmount
+            beforeRouteEnter: options.beforeRouteEnter,
+            beforeRouteLeave: options.beforeRouteLeave,
+            beforeUnmount: options.beforeUnmount
         }),
-        renderServerPage,
+        renderProfilesPage,
         "820f0efe"
     );
 
-    return ServerPage;
+    return ProfilesPage;
 }
 
-module.exports = { createServerPage };
+module.exports = { createProfilesPage };

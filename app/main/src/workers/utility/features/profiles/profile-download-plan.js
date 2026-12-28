@@ -4,6 +4,7 @@
 const { ProfileDocumentPolicy } = require("./profile-document-policy");
 const { ProfileRequests } = require("./profile-requests");
 const { ProfileProcessing } = require("./profile-processing");
+const { downloadFailure } = require("../../../../shared/core/network/profile-download-failure");
 /** @typedef {import("./profile-parser-types").ParserDependencies} ParserDependencies */
 /** @typedef {{file:string,content:string}} PlannedWrite */
 /** @typedef {{file:string,expected:string|null}} PlannedCheck */
@@ -48,38 +49,45 @@ class ProfileDownloadPlanner {
         let checks = [];
         /** @type {{type:string,payload:unknown}[]} */
         const mutations = [];
-        /** @param {string} message @param {boolean} [mergeConflict] */
-        const failure = (message, mergeConflict = false) => ({
-            result: { success: false, message, ...(mergeConflict ? { mergeConflict: true } : {}) },
-            mutations: [],
-            writes: mergeConflict ? writes : [],
-            checks: mergeConflict ? checks : []
-        });
+        /** @param {string} code @param {unknown} [httpStatus] */
+        const failure = (code, httpStatus) => {
+            const mergeConflict = code === "CFW_PROFILE_MERGE_CONFLICT";
+            return {
+                result: {
+                    ...downloadFailure(language, { code, httpStatus }),
+                    ...(mergeConflict ? { mergeConflict: true } : {})
+                },
+                mutations: [],
+                writes: mergeConflict ? writes : [],
+                checks: mergeConflict ? checks : []
+            };
+        };
         try {
             const profiles = store.state.app.profiles.files;
             const index = targetTime
                 ? profiles.findIndex((profile) => profile.time === targetTime && profile.url === url)
                 : profiles.findIndex((profile) => profile.url === url);
-            if (targetTime && index < 0) return failure(language.selectedProfileMissing());
-            if (!targetTime && index >= 0) return failure(language.localFileAlreadyExist());
+            if (targetTime && index < 0) return failure("CFW_PROFILE_TARGET_CHANGED");
+            if (!targetTime && index >= 0) return failure("CFW_PROFILE_EXISTS");
             const captured = targetTime ? await this.#capture(targetTime) : undefined;
             if (captured) checks = captured.checks;
             const headers = this.#documents.parseHeaderString(headersString);
             const options = { cancelToken: cancelToken || undefined };
-            const response = store.state.app.settings.updateProfileThroughClashProxy
-                ? await this.requests.proxiedRequest(url, options, headers)
-                : await this.requests.directRequest(url, options, headers);
-            if (response.status !== 200)
+            let response;
+            try {
+                response = store.state.app.settings.updateProfileThroughClashProxy
+                    ? await this.requests.proxiedRequest(url, options, headers)
+                    : await this.requests.directRequest(url, options, headers);
+            } catch (error) {
+                // Some adapters reject before validateStatus. Keep only a valid
+                // response status, never the raw exception or response body.
+                const reply = error && typeof error === "object" && "response" in error ? error.response : null;
                 return failure(
-                    language.downloadProfile() +
-                        "(" +
-                        url +
-                        ") " +
-                        language.failedErrorHTTP() +
-                        "(" +
-                        response.status +
-                        ")"
+                    "CFW_PROFILE_HTTP",
+                    reply && typeof reply === "object" && "status" in reply ? reply.status : undefined
                 );
+            }
+            if (response.status !== 200) return failure("CFW_PROFILE_HTTP", response.status);
             const parsed = await this.processing.parseProfile(url, response.data, true, targetTime);
             const responseHeaders = response.headers || {};
             let name = path.basename(url);
@@ -98,11 +106,11 @@ class ProfileDownloadPlanner {
             let content = parsed;
             if (captured?.base !== undefined && captured.change !== undefined) {
                 if (/<{7}[\S\s]+?={7}[\S\s]+?>{7}/.test(captured.change))
-                    return failure(language.diffChangeContainConflict());
+                    return failure("CFW_PROFILE_UNRESOLVED_CONFLICT");
                 const merged = diff3Merge(captured.change, captured.base, parsed, { stringSeparator: /\n|\r\n/ });
                 writes.push({ file: baseFile, content: parsed });
                 writes.push({ file: changeFile, content: merged.result.join("\n") });
-                if (merged.conflict) return failure(language.failMergeProfile(), true);
+                if (merged.conflict) return failure("CFW_PROFILE_MERGE_CONFLICT");
                 content = merged.result.join("\n");
             }
             writes.push({ file, content: content || parsed });
@@ -128,7 +136,7 @@ class ProfileDownloadPlanner {
             };
         } catch (_error) {
             // Errors from scripts and HTTP clients may contain private content or credentials.
-            return failure(language.downloadProfile() + " " + language.failedWithError());
+            return failure("CFW_PROFILE_DOWNLOAD_FAILED");
         }
     }
 }

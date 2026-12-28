@@ -7,13 +7,27 @@ import type { EditorDialog } from "./profile-file-editor";
 import type { ModificationTimes, DebouncedFileChange, ProfileFileMonitor } from "./profile-file-monitor";
 import type { SelectionOperations } from "./profile-selection-controller";
 import type { MetadataField } from "./profile-list-controller";
-import type { Labels, DownloadDependencies, ProfileFiles } from "./server-page-workflow";
+import type { Labels, DownloadDependencies, ProfileFiles } from "./profiles-page-options";
+
+// Core acknowledgement and the remaining network effects can finish independently.
+export type ApplyResult = {
+    success: boolean;
+    coreState: "not-submitted" | "unknown" | "rejected" | "accepted";
+    message: string | null;
+    status?: number;
+    superseded?: boolean;
+    coreApplied?: boolean;
+    changed?: boolean;
+    tapFailed?: boolean;
+    failedEffects?: ("mode" | "dns" | "tap-start" | "tap-stop")[];
+    warnings?: string[];
+};
 
 export type ApplyEffects = {
     stopTap: () => unknown;
     startTap: (options: { isCurrent: () => boolean; signal?: AbortSignal }) => unknown;
     detectInterface: () => string | undefined | Promise<string | undefined>;
-    hasTap: () => boolean | Promise<boolean>;
+    hasTap: () => boolean | null | Promise<boolean | null>;
     setPayload: (config: ProfileConfig, policy: { tapAuthorized: boolean; submitted: string }) => unknown;
     setProvidersVisible: (visible: boolean) => unknown;
     setDns: (addresses: string[]) => unknown;
@@ -31,29 +45,47 @@ export type ApplyDependencies = PreparationDependencies & {
             payload: { payload: string },
             options: { validateStatus: () => boolean; timeout: number }
         ) => Promise<{ status: number; data?: unknown }>;
+        getProxies(): Promise<{ status: number; data: Record<string, unknown> }>;
         selectProxy: (group: string, proxy: string) => unknown;
     };
     effects: ApplyEffects;
     messages: { tunInterface?: string; tapInterface?: string };
     getLanguage?: () => ReturnType<typeof createTranslator>;
+    verifySource?: (source: string) => Promise<boolean>;
+    wifiRuleCurrent?: () => boolean;
+    waitForReview?: () => Promise<boolean>;
     onTiming?: (stage: string, duration: number) => void;
+    onUnconfirmedPut?: (code: unknown, requestedTun: boolean) => void;
+    retry?: { sleep: (ms: number) => Promise<unknown>; current: () => boolean; verify: () => Promise<boolean> };
+    onUnrestored?: (choices: { name: string; now: string }[]) => void;
 };
 
 export type DownloadView = {
+    homeOperations?: { checkDownload?: (failure: { code?: string; targetTime?: string }) => Promise<void> };
     profileCancellations: Record<string, CancelDownload>;
     settings: { selectAfterUpdated?: boolean };
-    pfs?: { index?: number };
+    pfs?: { index?: number; files?: ProfileEntry[] };
+    homeState?: {
+        coreRunRevision?: number;
+        profileApplyRevision?: number;
+        profileActivation?: import("../../../shared/core/network/profile-refresh-state").ProfileActivation | null;
+    };
+    profilesPath?: string;
     profiles: DownloadProfile[];
     now: unknown;
     subUrl: string;
     btnType: number;
+    downloadNotice: "" | "deferred" | "incomplete" | "downloaded";
     $alert: (options: { content: string }) => unknown;
     updateConfig: (options: DownloadOptions) => Promise<boolean>;
-    refreshProfile: (profile: DownloadProfile, options: RefreshOptions) => Promise<boolean | void>;
-    switchProfile: (index: number) => unknown;
+    updateSubscription: (profile: DownloadProfile, options: RefreshOptions) => Promise<boolean | void>;
+    switchProfile: (index: number, refreshOnly?: boolean, matchesDownload?: (digest: string) => boolean) => unknown;
 };
 
 export type EditorLabels = {
+    profileReadFailed: () => string;
+    profileSaveUnconfirmed: () => string;
+    ok: () => string;
     diffTitle: () => string;
     diffDescribe: () => string;
     docs: () => string;
@@ -78,7 +110,7 @@ export type ProfileEditorView = {
         itemStyles: { color?: string }[];
     }) => Promise<number[]>;
     $diff: (options: { base: string; change: string }) => Promise<string>;
-    refreshProfile: (profile: ProfileEntry, options: { ignoreSelectAfterUpdated: true }) => unknown;
+    updateSubscription: (profile: ProfileEntry, options: { ignoreSelectAfterUpdated: true }) => unknown;
 };
 
 export type FileEditorDependencies = {
@@ -92,12 +124,18 @@ export type FileEditorDependencies = {
 export type ProfileMonitorDependencies = {
     repository?: {
         modificationTimes: (folder: string) => Promise<ModificationTimes>;
-        watch: (folder: string, changed: (filename: string) => unknown) => { close: () => void };
+        watch: (
+            folder: string,
+            changed: (filename: string, shouldApply?: () => boolean) => unknown
+        ) => { close: () => void };
     };
     view: {
         directory: () => string;
         publishTimes: (times: ModificationTimes) => void;
         tick: () => void;
+        captureFileReview?: (
+            filename: string
+        ) => import("../../../shared/core/network/profile-refresh-state").ProfileFileReview | undefined;
         reapplySelected: (filename: string) => Promise<unknown>;
     };
     timing: {
@@ -115,17 +153,19 @@ export type ProfileListView = {
     $input: (options: { title: string; data: MetadataField[] }) => Promise<Record<string, unknown>>;
     patchProfile: (payload: { time: string; patch: Record<string, unknown> }) => unknown;
     deleteProfile: (payload: { index: number }) => unknown;
-    changeProfilesIndex: (payload: { index: number }) => unknown;
 };
 
 export type ProfileSelectionView = {
     pfs: ProfileList;
+    profilesPath: string;
     homeOperations: SelectionOperations;
-    homeState: { proxyBusy: boolean };
+    homeState: {
+        proxyBusy: boolean;
+        profileActivation?: import("../../../shared/core/network/profile-refresh-state").ProfileActivation | null;
+    };
     loadingProfileIndex: number[];
     settings: { connProfile?: boolean };
     clashApi: { closeConnections: () => Promise<unknown> };
-    changeProfilesIndex: (payload: { index: number }) => unknown;
     switchProfile: (index: number) => Promise<boolean | void>;
     openProfile: (profile: ProfileEntry) => unknown;
 };
@@ -133,7 +173,12 @@ export type ProfileSelectionView = {
 export type SelectionDependencies = {
     feedback: {
         reportCleanupFailure?: () => void;
-        labels: { couldNotSwitchProfile: () => string; editInTextMode: () => string[]; ok: () => string };
+        labels: {
+            couldNotSwitchProfile: () => string;
+            editInTextMode: () => string[];
+            ok: () => string;
+            profileCoreUnknown: () => string;
+        };
         showDialog: (options: {
             type: "error";
             message: string;
@@ -171,8 +216,7 @@ export type ProxyEditorState = {
     proxyUsername?: string;
 };
 
-export type WorkflowDependencies = {
-    labels: Labels;
+export type ProfilesOptionsDependencies = {
     getLanguage: () => Labels;
     moment: typeof import("../../core/i18n/moment");
     yaml: typeof import("yaml");
@@ -208,14 +252,13 @@ export type RuleEditorDependencies = import("../../core/ui/component-contract").
     schedule?: typeof setTimeout;
 };
 
-export type ServerPageDependencies = import("../../core/ui/component-contract").PageBase & {
-    Vuex: typeof import("vuex");
-    workflow: ReturnType<typeof import("./server-page-workflow").createServerPageWorkflow>;
-    draggable: import("vue").Component;
-    ProfileEditor: import("vue").Component;
-    RuleEditor: import("vue").Component;
-    Hint: import("vue").Component;
-    qrcode: { toDataURL: (text: string) => Promise<string> };
-    shortenText: (value: string, length: number) => string;
-    confirmOpenExternal: (url: string) => unknown;
-};
+export type ProfilesPageDependencies = import("../../core/ui/component-contract").PageBase &
+    ProfilesOptionsDependencies & {
+        Vuex: typeof import("vuex");
+        draggable: import("vue").Component;
+        ProfileEditor: import("vue").Component;
+        RuleEditor: import("vue").Component;
+        Hint: import("vue").Component;
+        qrcode: { toDataURL: (text: string) => Promise<string> };
+        shortenText: (value: string, length: number) => string;
+    };

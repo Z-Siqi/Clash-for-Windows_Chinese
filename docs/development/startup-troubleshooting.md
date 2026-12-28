@@ -1,8 +1,11 @@
 # Troubleshoot startup without losing profiles
 
-First open General and Profiles. Record whether the core is connected, whether
-the expected profile is selected and what Service management reports. Each
-observation answers a different question.
+If a security dialog appears before the dashboard opens, see
+[Retry or exit safely](local-runtime.md#controlled-source-smoke).
+
+When the dashboard opens, check General and Profiles. Record whether the core
+is connected, whether the expected profile is selected and what Service
+management reports. Each observation answers a different question.
 
 ## Connected, but the profile list looks wrong
 
@@ -29,6 +32,53 @@ Keep a damaged index private. Sharing it can expose data even when a YAML parser
 rejects the file. A useful defect report includes the file size, the displayed
 recovery message, whether a backup existed and whether the selection survived
 a restart.
+
+## Profiles reports a proxy choice it could not restore
+
+Open **Proxies** and check the named groups. If a provider is still loading,
+wait for it to refresh, then use **Profiles → Check choices**. This reads the
+current selections without applying the profile or changing your preferences.
+A selection removed from a static group can clear once both the accepted
+configuration and the core's list confirm the removal.
+
+To replace a saved choice, select the desired node in that group in **Proxies**.
+You can select the current node again. The tray can also switch nodes, but it
+doesn't report a rejected switch. Reopen **Proxies** to verify the selected
+node and use **Profiles → Check choices** if a warning remains. If the app
+reports a save problem, check write access to the profiles directory and
+select the node again. Checking the live choices alone cannot confirm a save.
+
+## The core did not confirm the startup profile
+
+After a lost reply, the app can retry the same verified saved profile up to
+three times, including after wake. You can leave Profiles while this runs.
+If the warning remains, check the connection and the file shown as **Next
+startup**. A later rejection cannot rule out an earlier successful write.
+Use **Apply saved profile** only if that is the configuration you want.
+
+If you want to turn TUN off and its switch is on, try **General → TUN Mode**
+once the core connects. The app checks the original startup profile before
+submitting it with TUN disabled. If the switch is already off under a Wi-Fi
+rule, check the profile and Mixin for TUN settings. Review the **Next startup**
+selection before choosing **Profiles → Apply saved profile**. Reapplying can
+run scripts again or enable TUN if the active settings still request it.
+
+If a different file is intended, select it explicitly in Profiles. A later
+connection or a successful status read cannot establish which profile the
+core accepted after a reply was lost.
+
+## The TUN switch is on but traffic bypasses it
+
+1. Open **General** and use the configuration icon in the **Clash Core**
+   row. Compare the switch, submitted configuration and reported TUN state.
+   If Mixin disabled TUN, review its `tun` section.
+2. If the submitted configuration enables TUN but the core reports it off,
+   check the core log for an adapter error and verify the core's permissions.
+   On Windows, check which process [Service Mode](#service-mode-is-installed-but-the-core-runs-locally)
+   manages. A connected controller or installed helper alone cannot confirm TUN.
+3. If the report is unconfirmed, the read may have failed or the core may
+   omit this field. Even when the core reports TUN on, check the operating
+   system's virtual adapter and the route for the affected destination.
 
 ## Service Mode is installed, but the core runs locally
 

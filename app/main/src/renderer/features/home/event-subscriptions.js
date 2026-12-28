@@ -5,7 +5,7 @@
 /** @typedef {import("../../../shared/core/ipc/contracts").IpcListener & {cancel?: () => void}} HomeIpcListener */
 /** @typedef {(...args: unknown[]) => unknown} ShortcutHandler */
 /**
- * @typedef {object} HomeSubscriptionDependencies
+ * @typedef {object} HomeEventSubscriptionDependencies
  * @property {Pick<import("../../../shared/core/ipc/contracts").RendererIpc, "on" | "removeListener">} ipcRenderer
  * @property {{bind: (keys: string | string[], handler: (...args:unknown[])=>void, event?: string) => unknown, unbind: (keys: string | string[], event?: string) => unknown}} mousetrap
  * @property {Pick<Window, "addEventListener" | "removeEventListener">} window
@@ -14,8 +14,8 @@
 
 // A mounted Home owns background timers independently of the visibility-paused
 // page scheduler. Closing the owner retires queued callbacks and all listeners.
-class HomeSubscriptions {
-    /** @param {HomeSubscriptionDependencies} dependencies */
+class HomeEventSubscriptions {
+    /** @param {HomeEventSubscriptionDependencies} dependencies */
     constructor({
         ipcRenderer,
         mousetrap,
@@ -124,8 +124,8 @@ class HomeSubscriptions {
         }
     }
 }
-/** @param {HomeSubscriptionDependencies} dependencies */
-function createHomeSubscriptions(dependencies) {
-    return new HomeSubscriptions(dependencies);
+/** @param {HomeEventSubscriptionDependencies} dependencies */
+function createHomeEventSubscriptions(dependencies) {
+    return new HomeEventSubscriptions(dependencies);
 }
-module.exports = { HomeSubscriptions, createHomeSubscriptions };
+module.exports = { HomeEventSubscriptions, createHomeEventSubscriptions };

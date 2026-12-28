@@ -143,10 +143,79 @@ test("a failed listening blocker closes only its socket, settles startup and per
     assert.equal(f.servers[1].closes, 0);
 });
 
+test("hiding the focused dashboard leaves DHCP active until an actual quit", async (t) => {
+    const { DashboardVisibility } = require("../../main/src/main/features/window/register-window-control-ipc");
+    const {
+        registerMainWindowLifecycle
+    } = require("../../main/src/main/features/window/register-main-window-lifecycle");
+    const { ApplicationCommands } = require("../../main/src/main/features/application/register-application-ipc");
+    for (const mode of ["ordinary", "lightweight"])
+        await t.test(mode, async (t) => {
+            const f = fixture(t);
+            let hidden = false,
+                preserved = false;
+            const mainWindow = Object.assign(new EventEmitter(), {
+                webContents: f.owner,
+                isFocused: () => !hidden,
+                isVisible: () => !hidden,
+                isMaximized: () => false,
+                blur() {},
+                hide() {
+                    hidden = true;
+                }
+            });
+            const dependencies = {
+                app: f.app,
+                getMainWindow: () => mainWindow,
+                preserveServiceOnQuit: () => (preserved = true),
+                showMainWindow: () => (hidden = false)
+            };
+            registerMainWindowLifecycle({
+                app: f.app,
+                mainWindow,
+                getTray: () => ({}),
+                platform: "win32",
+                globalShortcut: { unregisterAll() {} }
+            });
+            f.app.quit = () => {
+                const before = new Event("before-quit", { cancelable: true });
+                f.app.emit("before-quit", before);
+                if (before.defaultPrevented) return;
+                const close = new Event("close", { cancelable: true });
+                mainWindow.emit("close", close);
+                if (!close.defaultPrevented) f.app.emit("will-quit");
+            };
+            const visibility = new DashboardVisibility(dependencies);
+            await f.execute("start");
+            visibility.execute("show-or-hide");
+            assert.equal(hidden, true);
+            assert.equal(f.servers[0].closes, 0);
+            assert.deepEqual(f.stops, []);
+            visibility.execute("show-or-hide");
+            assert.equal(hidden, false);
+            await f.execute("stop");
+            await f.execute("start");
+            assert.deepEqual(f.stops, [1]);
+            new ApplicationCommands(dependencies).cleanupDone(
+                { sender: f.owner, senderFrame: f.owner.mainFrame },
+                mode === "lightweight" ? mode : undefined
+            );
+            assert.equal(preserved, mode === "lightweight");
+            assert.deepEqual(f.stops, [1, 2]);
+            assert.deepEqual(
+                f.servers.map((server) => server.closes),
+                [1, 1]
+            );
+            await assert.rejects(f.execute("start"), /closed/);
+        });
+});
+
 test("quit cancels pending startup and ignores late packets, listening and timeout callbacks", async (t) => {
     const f = fixture(t, { holdListening: true }),
         pending = assert.rejects(f.execute("start"), /cancelled/);
     f.app.emit("before-quit");
+    assert.equal(f.servers[0].closes, 0);
+    f.app.emit("will-quit");
     await pending;
     const count = f.owner.messages.length,
         server = f.servers[0];

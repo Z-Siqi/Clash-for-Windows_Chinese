@@ -20,7 +20,7 @@
 @import "./features/logs/logs-controls.css";
 @import "./features/home/traffic-labels.css";
 @import "./features/home/runtime-view.css";
-@import "./features/profiles/server-controls.css";
+@import "./features/profiles/profiles-controls.css";
 @import "./features/profiles/profile-editor-toolbar.css";
 @import "./features/profiles/append-proxy-form.css";
 @import "./features/profiles/rule-editor-header.css";
@@ -47,7 +47,7 @@
 @import "./features/proxies/mode-switcher.css";
 @import "./features/router/router-page.css";
 @import "./features/router/router-config.css";
-@import "./features/profiles/server-page.css";
+@import "./features/profiles/profiles-page.css";
 @import "./features/profiles/profile-editor-page.css";
 @import "./features/profiles/append-proxy-modal.css";
 @import "./features/profiles/qrcode-view.css";

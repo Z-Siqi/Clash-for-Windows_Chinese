@@ -19,7 +19,7 @@ export interface ComponentDependencies {
     window: Window;
     electron: { shell: { openExternal: (url: string) => Promise<unknown> } };
     cache: { get(key: string): unknown; put(key: string, value: unknown): unknown };
-    preferenceKeys: { IS_DIFF_EIDTOR_SEPARATED: string; TEST_SCRIPT_CONTENT: string };
+    localStorageKeys: { IS_DIFF_EIDTOR_SEPARATED: string; TEST_SCRIPT_CONTENT: string };
     schedule?: typeof setTimeout;
     cancel?: typeof clearTimeout;
 }

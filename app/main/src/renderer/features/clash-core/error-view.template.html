@@ -3,7 +3,7 @@
         <div id="error-title">{{ labels.error() }}</div>
         <div class="error-content">{{ logs }}</div>
         <div class="error-btns">
-            <div class="error-hint" @click="openHomeDir">{{ labels.homeDirectory() }}</div>
+            <div class="error-hint" @click="openErrorHomeDirectory">{{ labels.homeDirectory() }}</div>
             <div class="error-hint" @click="openLogsFolder">{{ labels.logsFolder() }}</div>
             <div class="error-hint" @click="autoFix">{{ labels.tryRepair() }}</div>
         </div>

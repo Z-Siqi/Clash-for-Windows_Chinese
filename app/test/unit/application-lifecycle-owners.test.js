@@ -314,6 +314,8 @@ test("untrusted certificate callbacks settle before native UI and quit fences tr
 });
 
 test("failed native certificate prompts still deny once without reporting native error objects", async (t) => {
+    const { applicationConsole } = require("../../main/src/main/core/native/application-console");
+    t.mock.method(applicationConsole, "error", () => assert.fail("Native request details must not be logged"));
     t.mock.method(console, "error", () => assert.fail("Native request details must not be logged"));
     const f = fixture({ rejectDialog: true, window: dashboard() }),
         decisions = [];

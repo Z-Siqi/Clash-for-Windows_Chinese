@@ -2,10 +2,12 @@
 "use strict";
 
 const { writeAtomicAsync, matchesFileIdentity } = require("../../core/storage/atomic-file");
+const { profileSourceDigest } = require("../../core/storage/profile-source-digest");
 const LOCAL_PROFILE = /^[\w-]+\.ya?ml$/i;
 const MAX_PROFILE_BYTES = 32 * 1024 * 1024;
 
 /** @typedef {import("../../core/ipc/contracts").ProfileEntry} ProfileEntry */
+/** @typedef {{index:number,entry?:ProfileEntry,sourceDigest?:string,downloadTime?:string}} PreviousSelection */
 /** @typedef {import("../../core/ipc/contracts").ProfileRecovery} ProfileRecovery */
 /** @typedef {import("../../core/ipc/contracts").ProfileList} ProfileList */
 /** @typedef {{parse: (source: string, options?: object) => unknown, stringify: (value: unknown) => string}} ProfileYaml */
@@ -125,8 +127,8 @@ class ProfilesRepository {
         }
         return file;
     }
-    /** @param {string} folder @param {ProfileList} profiles */
-    async persist(folder, profiles) {
+    /** @param {string} folder @param {ProfileList} profiles @param {{list:string,profile:string,time:string}} [expectedSource] */
+    async persist(folder, profiles, expectedSource) {
         validateProfiles(profiles);
         try {
             await this.assertLocalTargetAsync(folder, "list.yml");
@@ -134,7 +136,19 @@ class ProfilesRepository {
                 fs: this.fs,
                 path: this.path,
                 file: this.file(folder),
-                content: this.yaml.stringify(profiles)
+                content: this.yaml.stringify(profiles),
+                // Also catch edits made while writing the recovery copy or
+                // flushing the replacement. An external writer is not locked.
+                verifyTarget:
+                    expectedSource === undefined
+                        ? undefined
+                        : async () => {
+                              if (
+                                  (await this.read(folder)) !== expectedSource.list ||
+                                  (await this.read(folder, expectedSource.time)) !== expectedSource.profile
+                              )
+                                  throw invalidList();
+                          }
             });
         } catch (error) {
             throw this.ioError(error, "WRITE");
@@ -167,34 +181,78 @@ class ProfilesRepository {
     changed(folder) {
         this.revisions.set(folder, (this.revisions.get(folder) || 0) + 1);
     }
-    /** @param {string} folder @param {ProfileList} profiles */
-    async saveAsync(folder, profiles) {
+    /** @param {string} folder @param {ProfileList} profiles @param {PreviousSelection} [previous] */
+    async saveAsync(folder, profiles, previous) {
         validateProfiles(profiles);
+        // Selection writes change only the index. A preference additionally
+        // changes one record, so compare against that record's former value.
+        /** @type {ProfileList|undefined} */
+        let expected;
+        if (previous !== undefined) {
+            if (!previous || !Number.isInteger(previous.index)) throw invalidList();
+            const files = profiles.files.slice();
+            // Subscription usage and homepage belong to the file that was
+            // downloaded. It need not be the selected startup profile.
+            let index = previous.index;
+            if (previous.downloadTime !== undefined) {
+                if (previous.index !== profiles.index || !previous.sourceDigest) throw invalidList();
+                index = files.findIndex((file) => file.time === previous.downloadTime);
+                if (index < 0) throw invalidList();
+                if (previous.entry === undefined) {
+                    if (index !== files.length - 1) throw invalidList();
+                    files.pop();
+                }
+            }
+            if (previous.entry !== undefined) {
+                if (!previous.entry || previous.entry.time !== files[index]?.time) throw invalidList();
+                files[index] = previous.entry;
+            }
+            expected = validateProfiles({ ...profiles, index: previous.index, files });
+        }
         this.changed(folder);
         return this.exclusive(folder, async () => {
             try {
-                await this.saveSnapshot(folder, profiles);
+                await this.saveSnapshot(folder, profiles, expected, previous?.sourceDigest, previous?.downloadTime);
             } catch (error) {
                 throw this.ioError(error, "WRITE");
             }
         });
     }
-    /** @param {string} folder @param {ProfileList} profiles */
-    async saveSnapshot(folder, profiles) {
+    /** @param {string} folder @param {ProfileList} profiles @param {ProfileList} [expected] @param {string} [sourceDigest] @param {string} [downloadTime] */
+    async saveSnapshot(folder, profiles, expected, sourceDigest, downloadTime) {
         let previous;
         try {
             previous = await this.read(folder);
-            this.parse(previous);
+            const baseline = this.parse(previous);
+            if (expected !== undefined && JSON.stringify(baseline) !== JSON.stringify(expected)) throw invalidList();
         } catch (error) {
-            if (!(error instanceof ProfilesRepositoryError && error.code === "CFW_PROFILES_READ_MISSING")) throw error;
+            if (
+                expected !== undefined ||
+                !(error instanceof ProfilesRepositoryError && error.code === "CFW_PROFILES_READ_MISSING")
+            )
+                throw error;
         }
+        const time = downloadTime ?? profiles.files[profiles.index]?.time;
+        if (expected && !time) throw invalidList();
+        const expectedSource =
+            expected && previous !== undefined
+                ? { list: previous, time, profile: await this.read(folder, time) }
+                : undefined;
+        if (
+            sourceDigest !== undefined &&
+            (!expectedSource ||
+                typeof sourceDigest !== "string" ||
+                !/^[0-9a-f]{64}$/.test(sourceDigest) ||
+                sourceDigest !== (await profileSourceDigest(expectedSource.profile)))
+        )
+            throw invalidList();
         await writeAtomicAsync({
             fs: this.fs,
             path: this.path,
             file: await this.assertLocalTargetAsync(folder, ".list.yml.valid"),
             content: previous || this.yaml.stringify(profiles)
         });
-        await this.persist(folder, profiles);
+        await this.persist(folder, profiles, expectedSource);
     }
     /** @param {string} folder @param {string} time */
     async removeAsync(folder, time) {
@@ -407,13 +465,35 @@ class ProfilesRepository {
     canCleanup(profiles) {
         return !profiles.recovery?.requiresReview;
     }
-    /** @param {string} folder @param {(profiles:ProfileList,canDelete:()=>boolean)=>Promise<number>} removeOrphans */
+    /** @param {string} folder */
+    async #cleanupIndexes(folder) {
+        return Promise.all(
+            ["list.yml", ".list.yml.valid"].map(async (name) => {
+                try {
+                    const stat = await this.fs.promises.lstat(this.file(folder, name), { bigint: true });
+                    if (!stat.isFile() || stat.isSymbolicLink() || !stat.ino) return null;
+                    return [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
+                } catch (error) {
+                    if (name !== "list.yml" && error instanceof Error && "code" in error && error.code === "ENOENT")
+                        return "absent";
+                    return null;
+                }
+            })
+        );
+    }
+    /** @param {string} folder @param {(profiles:ProfileList,canDelete:()=>boolean,unchanged:()=>Promise<boolean>)=>Promise<number>} removeOrphans */
     async cleanup(folder, removeOrphans) {
         if (this.pending.has(folder) || this.cleaning.has(folder)) return 0;
         this.cleaning.add(folder);
         const revision = this.revisions.get(folder) || 0;
         return this.exclusive(folder, async () => {
             try {
+                // Other programs do not advance our in-memory revision. Cover
+                // both indexes through the potentially slow content check.
+                const before = await this.#cleanupIndexes(folder);
+                if (before.includes(null)) return 0;
+                const unchanged = async () =>
+                    (await this.#cleanupIndexes(folder)).every((value, index) => value === before[index]);
                 const profiles = await this.#loadSnapshot(folder);
                 const canDelete = () => revision === (this.revisions.get(folder) || 0);
                 if (!this.canCleanup(profiles) || !canDelete()) return 0;
@@ -426,7 +506,9 @@ class ProfilesRepository {
                         return 0;
                 }
                 const protectedFiles = backup ? [...profiles.files, ...backup.files] : profiles.files;
-                return canDelete() ? await removeOrphans({ ...profiles, files: protectedFiles }, canDelete) : 0;
+                return canDelete()
+                    ? await removeOrphans({ ...profiles, files: protectedFiles }, canDelete, unchanged)
+                    : 0;
             } finally {
                 this.cleaning.delete(folder);
             }

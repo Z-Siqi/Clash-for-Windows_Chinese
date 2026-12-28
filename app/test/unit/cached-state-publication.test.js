@@ -7,7 +7,7 @@ const {
     CachedStatePublication
 } = require("../../main/src/renderer/features/application-state/cached-state-publication");
 const { createAppMutations } = require("../../main/src/renderer/features/application-state/mutations");
-const { preferenceKeys } = require("../../main/src/renderer/features/settings/preference-keys");
+const { localStorageKeys } = require("../../main/src/renderer/features/settings/local-storage-keys");
 
 const examples = [
     ["SET_LOG_FILE_PATH", "logFilePath", "LAST_LOG_FILE_PATH", { path: "logs/../current.log" }, "current.log"],
@@ -41,7 +41,7 @@ const examples = [
 
 function owner(cache, mirrors = {}) {
     return new CachedStatePublication({
-        persistence: { cache, keys: preferenceKeys },
+        persistence: { cache, keys: localStorageKeys },
         mirrors,
         transitions: createAppMutations({ path: path.posix, connectionStatus: {} })
     }).bindings();
@@ -56,7 +56,7 @@ test("all cached transitions persist the normalized draft before publishing stat
             {
                 put(savedKey, value) {
                     writes++;
-                    assert.equal(savedKey, preferenceKeys[key]);
+                    assert.equal(savedKey, localStorageKeys[key]);
                     assert.deepEqual(value, expected);
                     assert.equal(state[field], "previous");
                     if (mirror) assert.equal(mirrors[mirror], "previous");
@@ -105,9 +105,35 @@ test("SSID overrides remain temporary while unrelated cached preferences still p
     assert.deepEqual(writes, []);
     assert.deepEqual(mirrors, { isTun: true, isMixin: true });
     mutations.SET_CURRENT_ROUTE_PATH(state, { path: "/home/server" });
-    assert.deepEqual(writes, [[preferenceKeys.CURRENT_ROUTE_PATH, "/home/server"]]);
+    assert.deepEqual(writes, [[localStorageKeys.CURRENT_ROUTE_PATH, "/home/server"]]);
     state.matchedSSID = "";
     mutations.CHANGE_IS_TUN_ENABLE(state, { isTun: false });
-    assert.deepEqual(writes[1], [preferenceKeys.IS_TUN, false]);
+    assert.deepEqual(writes[1], [localStorageKeys.IS_TUN, false]);
     assert.equal(mirrors.isTun, false);
+});
+
+test("old local storage values are read and the same keys receive subsequent writes", () => {
+    const { createAppState } = require("../../main/src/renderer/features/application-state/state");
+    const data = new Map([
+        ["currentRoutePath", "/home/server"],
+        ["isProfileMixin", true],
+        ["isTunEnabled", true],
+        ["tunSettings", { stackType: 1 }],
+        ["systemProxy", false]
+    ]);
+    const cache = { get: (key) => data.get(key), put: (key, value) => data.set(key, value) };
+    const state = createAppState({ cache, keys: localStorageKeys, connectionStatus: {}, proxyStatus: {} });
+    assert.equal(state.currentRoutePath, "/home/server");
+    assert.equal(state.isMixinEnable, true);
+    assert.equal(state.isTunEnable, true);
+    assert.deepEqual(state.tunSettings, { stackType: 1 });
+    assert.equal(state.isSystemProxyOn, false);
+    const actions = owner(cache);
+    actions.CHANGE_IS_TUN_ENABLE(state, { isTun: false });
+    actions.CHANGE_IS_MIXIN_ENABLE(state, { isMixin: false });
+    actions.SET_CURRENT_ROUTE_PATH(state, { path: "/home/general" });
+    assert.equal(data.size, 5);
+    assert.equal(data.get("isTunEnabled"), false);
+    assert.equal(data.get("isProfileMixin"), false);
+    assert.equal(data.get("currentRoutePath"), "/home/general");
 });

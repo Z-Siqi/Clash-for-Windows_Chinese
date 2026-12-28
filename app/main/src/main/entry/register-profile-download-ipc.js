@@ -20,7 +20,8 @@ const { randomUUID } = require("node:crypto");
 /** @typedef {import("../features/profiles/profile-download-snapshot").SnapshotStorage} SnapshotStorage */
 /** @typedef {import("../../shared/core/ipc/contracts").IpcChannel} IpcChannel */
 /** @typedef {{handle: (channel: IpcChannel, handler: (event: DownloadEvent, request: unknown) => Promise<unknown>) => unknown, on: (channel: IpcChannel, handler: (event: DownloadEvent, id: unknown) => void) => unknown}} DownloadIpc */
-/** @typedef {(event:import("../features/profiles/profile-files-service").ProfileEvent,home:string,folder:string,time:string)=>Promise<void>} DownloadAuthorization */
+/** @typedef {import("../features/profiles/profile-files-service").PublishedDownload} PublishedDownload */
+/** @typedef {(event:import("../features/profiles/profile-files-service").ProfileEvent,home:string,folder:string,time:string,publication:PublishedDownload)=>Promise<void>} DownloadAuthorization */
 /**
  * @typedef {{ipcMain: DownloadIpc, app: {getPath: (name: "home" | "exe" | "temp") => string,
  * once: (event: "will-quit", handler: () => void) => unknown},
@@ -32,6 +33,7 @@ const { randomUUID } = require("node:crypto");
  * platform?: string, schedule?: JobDependencies["clock"]["schedule"],
  * cancelTimer?: JobDependencies["clock"]["cancel"], profilesRepository?: import("../../shared/features/profiles/profiles-repository").ProfilesRepository,
  * settingsRepository?: SnapshotStorage["settings"],
+ * captureWatcher?:(sender:DownloadSender)=>ReturnType<import("../features/profiles/profile-file-watchers").ProfileFileWatchers["capture"]>,
  * authorizeDownload?:DownloadAuthorization}} ProfileDownloadIpcDependencies
  */
 
@@ -81,7 +83,8 @@ function registerProfileDownloadIpc({
     cancelTimer = (handle) => clearTimeout(/** @type {ReturnType<typeof setTimeout>} */ (handle)),
     profilesRepository = createProfilesRepository({ fs, path, yaml }),
     settingsRepository = createSettingsRepository({ fs, path, yaml }),
-    authorizeDownload
+    authorizeDownload,
+    captureWatcher
 }) {
     const commit = new ProfileDownloadCommit({ fs, path, profiles: profilesRepository });
     let disposed = false;
@@ -157,11 +160,16 @@ function registerProfileDownloadIpc({
                 const time = `${Date.now()}-${randomUUID()}.yml`;
                 /** @type {import("../features/profiles/profile-download-snapshot").WorkerProfileSnapshot | undefined} */
                 let prepared;
+                /** @type {unknown} */
+                let savedHeaders;
                 const raw = await jobs.start(
                     event.sender,
                     id,
                     async (current) => {
                         prepared = await snapshot.read(saved, current);
+                        savedHeaders = prepared.payload.app.profiles.files.find(
+                            (file) => file.time === saved.time
+                        )?.headers;
                         return { ...prepared, payload: { ...prepared.payload, profileTime: time } };
                     },
                     () => authorized(event)
@@ -171,13 +179,38 @@ function registerProfileDownloadIpc({
                 if (!current())
                     throw Object.assign(Error("Profile download cancelled"), { code: "CFW_PROFILE_TARGET_CHANGED" });
                 const folder = prepared?.payload.app.profilesPath;
+                /** @type {PublishedDownload|undefined} */
+                let publication;
                 const result = folder
-                    ? await commit.commit(saved, folder, time, raw, current, () => snapshot.verifyFolder(saved, folder))
+                    ? await commit.commit(
+                          {
+                              ...saved,
+                              savedHeaders,
+                              // Returning to the route can replace the native
+                              // subscription while this document is downloading.
+                              onPublishing: (name, stat, digest) => {
+                                  if (!current()) return;
+                                  if (!saved.time && name === time) publication = { stat, digest };
+                                  else if (saved.time)
+                                      captureWatcher?.(event.sender)?.(folder, name, {
+                                          stat,
+                                          digest,
+                                          kind: "download"
+                                      });
+                              }
+                          },
+                          folder,
+                          time,
+                          raw,
+                          current,
+                          () => snapshot.verifyFolder(saved, folder)
+                      )
                     : raw;
                 if (
                     authorizeDownload &&
                     prepared &&
-                    authorized(event) &&
+                    publication &&
+                    current() &&
                     isDownloadedProfileTime(time) &&
                     isNewDownloadResult(result, time)
                 ) {
@@ -186,7 +219,8 @@ function registerProfileDownloadIpc({
                             /** @type {import("../features/profiles/profile-files-service").ProfileEvent} */ (event),
                             prepared.payload.app.clashPath,
                             prepared.payload.app.profilesPath,
-                            time
+                            time,
+                            publication
                         );
                     } catch (_unavailable) {
                         // An unavailable file identity cannot authorize later deletion.

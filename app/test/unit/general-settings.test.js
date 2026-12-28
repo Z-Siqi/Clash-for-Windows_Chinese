@@ -2,7 +2,7 @@
 
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { createGeneralPageWorkflow } = require("../../main/src/renderer/features/clash-core/general-page-workflow");
+const { createGeneralPageOptions } = require("../../main/src/renderer/features/clash-core/general-page-options");
 const path = require("node:path");
 
 const root = path.resolve(__dirname, "../../..");
@@ -17,12 +17,9 @@ for (const invalid of ["", "0", "65536", "65353.5", "1e3", "text", null]) {
     assert.equal(parsePort(invalid), null, `accepted invalid port ${String(invalid)}`);
 }
 
-const dashboard = new URL(
-    buildDashboardUrl({
-        controllerPort: 9090,
-        secret: "token + / 中文"
-    })
-);
+const marker = require("node:crypto").randomUUID();
+const dashboard = new URL(buildDashboardUrl({ controllerPort: 9090, secret: marker }));
+assert.ok(dashboard.href === "https://yacd.haishan.me/", "the dashboard must receive only its fixed HTTPS root");
 assert.equal(dashboard.protocol, "https:");
 assert.equal(
     require(path.join(electronRoot, "shared/core/network/external-url-policy")).normalizeExternalUrl(dashboard.href, {
@@ -31,10 +28,10 @@ assert.equal(
     dashboard.href
 );
 assert.equal(dashboard.hostname, "yacd.haishan.me");
-assert.equal(dashboard.searchParams.get("hostname"), "127.0.0.1");
-assert.equal(dashboard.searchParams.get("port"), "9090");
-assert.equal(dashboard.searchParams.get("secret"), "token + / 中文");
-assert.throws(() => buildDashboardUrl({ controllerPort: 0 }), RangeError);
+assert.equal(dashboard.search, "");
+assert.equal(dashboard.hash, "");
+for (const controllerPort of [0, 65536, "", null])
+    assert.throws(() => buildDashboardUrl({ controllerPort }), RangeError);
 
 console.log("general settings smoke: PASS");
 
@@ -51,10 +48,11 @@ test("manual port waits for fixed intent persistence and restores saved data on 
             release = resolve;
         });
     const labels = new Proxy({}, { get: (_target, key) => () => String(key) });
-    const owner = createGeneralPageWorkflow({
+    const owner = createGeneralPageOptions({
         getLanguage: () => labels,
         path,
         checkMixedPort: async () => true,
+        coreConfigRepository: { load: async () => ({ "mixed-port": savedPort }) },
         schedule: (callback) => callback(),
         utilities: {
             updateYaml: async (_file, _key, value) => {
@@ -92,7 +90,7 @@ test("manual port waits for fixed intent persistence and restores saved data on 
         $alert: async (value) => alerts.push(value)
     };
     const changing = owner.methods.handleEditMixedPort.call(page);
-    await begun;
+    await Promise.race([begun, changing.then(() => assert.fail("port operation ended before saving preferences"))]);
     assert.equal(page.settings.randomMixedPort, true);
     assert.equal(page.port, 7890);
     assert.deepEqual(publications, []);

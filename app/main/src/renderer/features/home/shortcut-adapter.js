@@ -64,8 +64,8 @@ function createHomeShortcuts(home, { electron, showMessageBox, getLanguage }) {
 }
 
 /** @typedef {(this: ShortcutHome, value?: string, previous?: string) => Promise<boolean>} ShortcutWatcher */
-/** @param {{ipcRenderer: ShortcutAdapterDependencies["electron"]["ipcRenderer"]}} electron @param {(title: string, body: string) => unknown} notify */
-function createShortcutWatchOptions(electron, notify) {
+/** @param {{ipcRenderer: ShortcutAdapterDependencies["electron"]["ipcRenderer"]}} electron @param {(title: string, body: string) => unknown} notify @param {()=>{tunSwitchOff:()=>string}} getLanguage */
+function createShortcutWatchOptions(electron, notify, getLanguage) {
     /** @type {Record<string, ShortcutWatcher>} */
     const watches = {};
     const actions = [
@@ -88,7 +88,12 @@ function createShortcutWatchOptions(electron, notify) {
                     const tun = action === "shortcutTun";
                     const enabled = !(tun ? this.isTunEnable : this.isMixinEnable);
                     if (await this.requestProfileToggle(tun ? "tun" : "mixin", enabled))
-                        notify("Shortcut", `${tun ? "TUN Mode" : "Mixin"}: ${enabled ? "On" : "Off"}`);
+                        notify(
+                            "Shortcut",
+                            tun && !enabled
+                                ? getLanguage().tunSwitchOff()
+                                : `${tun ? "TUN Mode" : "Mixin"}: ${enabled ? "On" : "Off"}`
+                        );
                     return;
                 }
                 if (action === "shortcutRunTrayScript") return this.runTrayScript();

@@ -12,4 +12,13 @@ function parsePort(value) {
     return Number.isSafeInteger(port) && port >= MIN_PORT && port <= MAX_PORT ? port : null;
 }
 
-module.exports = { MIN_PORT, MAX_PORT, parsePort };
+// A legacy configuration may omit mixed-port or explicitly disable it.
+// Neither condition is a valid port to enter in the UI.
+/** @param {unknown} value @returns {number | "missing" | null} */
+function storedMixedPort(value) {
+    if (value === undefined) return "missing";
+    if (value === 0 || value === "0") return 0;
+    return typeof value === "number" || typeof value === "string" ? parsePort(value) : null;
+}
+
+module.exports = { MIN_PORT, MAX_PORT, parsePort, storedMixedPort };

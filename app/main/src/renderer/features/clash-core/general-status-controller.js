@@ -8,7 +8,9 @@ const { normalizeCoreVersion } = require("../../../shared/features/clash-core/co
  *     settings?: { proxyCore?: unknown };
  *     clashStatus?: unknown;
  *     isLocalMode?: boolean;
- *     homeState?: { coreStatusPending?: boolean; coreRestorePending?: boolean };
+ *     homeState?: { coreStatusPending?: boolean; coreRestorePending?: boolean; coreRunRevision?: number };
+ *     tunReportTarget?: object | null;
+ *     reportedTun?: boolean | null;
  *     serviceChecking?: boolean;
  *     tapChecking?: boolean;
  *     firewallChecking?: boolean;
@@ -47,14 +49,14 @@ const { normalizeCoreVersion } = require("../../../shared/features/clash-core/co
 class GeneralStatusController {
     #retired = false;
     #epoch = 0;
-    #requests = { tap: 0, service: 0, firewall: 0, core: 0, configuration: 0 };
+    #requests = { tap: 0, tun: 0, service: 0, firewall: 0, core: 0, configuration: 0 };
     /** @param {GeneralStatusView} view @param {GeneralStatusDependencies} dependencies */
     constructor(view, dependencies) {
         this.view = view;
         this.dependencies = dependencies;
     }
     // The explicit key union keeps request admission local to these observations.
-    /** @param {'tap'|'service'|'firewall'|'core'|'configuration'} kind */
+    /** @param {'tap'|'tun'|'service'|'firewall'|'core'|'configuration'} kind */
     #request(kind) {
         const request = ++this.#requests[kind],
             epoch = this.#epoch;
@@ -66,6 +68,46 @@ class GeneralStatusController {
     retire() {
         this.#retired = true;
         this.#epoch++;
+        this.view.reportedTun = null;
+    }
+    // PUT accepts a configuration even when the core cannot open the TUN device.
+    // Reuse General's normal GET on entry and read only the report after a profile change.
+    async #readConfig() {
+        const { view } = this,
+            current = this.#request("tun"),
+            target = view.tunReportTarget,
+            home = view.clashPath,
+            core = view.settings?.proxyCore,
+            revision = view.homeState?.coreRunRevision;
+        view.reportedTun = null;
+        const response = await view.clashApi.getConfig();
+        const tun = response.data?.tun;
+        if (
+            current() &&
+            target &&
+            target === view.tunReportTarget &&
+            home === view.clashPath &&
+            core === view.settings?.proxyCore &&
+            revision === view.homeState?.coreRunRevision &&
+            response.status === 200 &&
+            tun &&
+            typeof tun === "object" &&
+            "enable" in tun &&
+            typeof tun.enable === "boolean"
+        )
+            view.reportedTun = tun.enable;
+        return response;
+    }
+    async refreshTunStatus() {
+        if (this.#retired || !this.view.tunReportTarget || !this.view.clashApi.isReady()) {
+            this.view.reportedTun = null;
+            return;
+        }
+        try {
+            await this.#readConfig();
+        } catch (_unavailable) {
+            // No report is different from an explicit false. Never publish request details.
+        }
     }
     async refreshTapStatus() {
         if (this.#retired) return;
@@ -201,7 +243,7 @@ class GeneralStatusController {
             !view.homeState?.coreStatusPending &&
             view.clashStatus === dependencies.connectedStatus;
         try {
-            const [{ status, data }] = await Promise.all([view.clashApi.getConfig(), this.fetchCoreVersion()]);
+            const [{ status, data }] = await Promise.all([this.#readConfig(), this.fetchCoreVersion()]);
             if (status !== 200 || !data || !accepted()) return;
             view.port = data["mixed-port"];
             view.isAllowLan = data["allow-lan"];

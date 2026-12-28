@@ -7,18 +7,17 @@ const Vue = require("vue");
 const Vuex = require("vuex");
 const { createTranslator } = require("../../main/src/shared/core/i18n/language");
 const { defineComponent } = require("../../main/src/renderer/features/renderer-ui/component");
-const { createServerPage } = require("../../main/src/renderer/features/profiles/server-page");
+const { createProfilesPage } = require("../../main/src/renderer/features/profiles/profiles-page");
 
 function fixture() {
     const language = Vue.reactive({ index: 1 });
     const labels = createTranslator(() => language.index);
     const encoded = [],
         opened = [];
-    const Page = createServerPage({
+    const Page = createProfilesPage({
         defineComponent,
         Vuex,
         getLanguage: () => labels,
-        workflow: {},
         qrcode: {
             toDataURL: async (value) => {
                 encoded.push(value);

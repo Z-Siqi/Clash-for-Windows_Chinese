@@ -66,7 +66,7 @@ function fixture() {
         getPort() {},
         messages: {}
     };
-    return { vm, events, control, refresh: () => refreshProfile(vm, deps) };
+    return { vm, events, control, deps, refresh: () => refreshProfile(vm, deps) };
 }
 
 test("Disconnect settings: TUN refresh closes only after successful disable, retries failures, ignores duplicate refresh", async () => {
@@ -239,4 +239,56 @@ test("Disconnect settings: real Vue renders independent switches and persists mo
     switches[1].element.click();
     assert.equal(vm.settings.connProxyDisconnect, false);
     assert.equal(vm.settings.connMode, false);
+});
+
+test("two views sharing a client keep independent accepted tunnel state and cleanup eligibility", async () => {
+    const { vm, deps, events } = fixture();
+    const other = { ...vm, settings: { ...vm.settings } };
+    const active = [];
+    vm.setCurrentProfilePayload = ({ payload }) => active.push(payload.tun?.enable === true);
+    assert.equal(other.clashApi, vm.clashApi);
+    vm.isTunEnable = true;
+    assert.equal((await refreshProfile(vm, deps)).success, true);
+    assert.deepEqual(active, [true]);
+    assert.equal((await refreshProfile(other, deps)).success, true);
+    assert.deepEqual(events, ["apply", "apply"]);
+    vm.isTunEnable = false;
+    assert.equal((await refreshProfile(vm, deps)).success, true);
+    assert.deepEqual(active, [true, false]);
+    assert.deepEqual(events, ["apply", "apply", "snapshot", "apply", "close:tun"]);
+});
+
+test("profile application uses the live view for TUN generation and snapshots before disabling", async () => {
+    const { ProfileRefreshSession } = require("../../main/src/renderer/features/profiles/profile-application-session");
+    const { vm, deps, control, events } = fixture();
+    const session = new ProfileRefreshSession(vm, {
+        buildTunConfig(settings, platform, core) {
+            assert.equal(settings, vm.tunSettings);
+            assert.equal(platform, "win32");
+            assert.equal(core, "clash");
+            events.push("build");
+            return { tun: { enable: true, "auto-detect-interface": true } };
+        },
+        async prepareDisconnectCleanup({ api, settings, disconnecting, scope }) {
+            assert.equal(api, vm.clashApi);
+            assert.equal(settings, vm.settings);
+            assert.equal(scope, "tunnel");
+            if (disconnecting) events.push("snapshot");
+            return async (disabled) => {
+                if (disabled && disconnecting) events.push("close");
+            };
+        }
+    });
+    vm.tunSettings = { stackType: 1 };
+    vm.settings = { proxyCore: "clash" };
+    vm.isTunEnable = true;
+    assert.equal((await session.refresh(deps)).success, true);
+    assert.deepEqual(events, ["build", "apply"]);
+    vm.isTunEnable = false;
+    control.status = 400;
+    assert.equal((await session.refresh(deps)).success, false);
+    assert.deepEqual(events, ["build", "apply", "snapshot", "apply"]);
+    control.status = 204;
+    assert.equal((await session.refresh(deps)).success, true);
+    assert.deepEqual(events, ["build", "apply", "snapshot", "apply", "snapshot", "apply", "close"]);
 });

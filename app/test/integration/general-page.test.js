@@ -1,6 +1,7 @@
 "use strict";
 
 const { homeProvider } = require("../fixtures/home-workflow");
+const { pageOptions } = require("../fixtures/renderer-pages");
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
@@ -30,41 +31,14 @@ const Hint = {
 };
 
 function createPage(overrides = {}) {
-    const workflow = {
-        data: () => ({
-            iconPath: "logo.png",
-            port: 7890,
-            logLevel: "info",
-            isAllowLan: false,
-            bindAddress: "",
-            isIPV6: false,
-            clashCoreVersion: "1.0.0",
-            geoipUpdateTime: "today",
-            serviceNeedUpdate: false,
-            autoLaunch: false,
-            isTunSettingsVisible: false,
-            isInterfacesVisible: false,
-            isResetDNSSettingsVisible: false,
-            isFetchingFirewallRule: false
-        }),
-        watch: {},
-        computed: {
-            autoLaunchHint: () => "auto launch",
-            isShowNewIcon: () => false,
-            serviceModeText: () => "Local core",
-            serviceModeColor: () => "#DE5034"
-        },
-        methods: { serviceStatusMessage: () => "Helper installed\nHelper reachable\nLocal core" },
-        mounted() {},
-        beforeRouteEnter() {},
-        beforeRouteLeave() {}
-    };
     return createGeneralPage({
         defineComponent,
         Vuex,
         getLanguage: () => labels,
         version: "0.20.39 Opt-3",
-        workflow,
+        cache: { get: () => false },
+        keys: {},
+        connectedStatus: "connected",
         components: {
             SelectView: EmptyComponent,
             SwitchView: EmptyComponent,
@@ -73,10 +47,9 @@ function createPage(overrides = {}) {
             InfoIcon: EmptyComponent,
             Hint
         },
-        shell: { openPath() {}, openExternal() {} },
-        fs: { readFileSync: () => Buffer.from("") },
+        electron: { shell: { openExternal() {} } },
         yaml: { stringify: (value) => JSON.stringify(value) },
-        platform: { isWindows: () => false, isMacOS: () => false },
+        platform: { isWindows: () => false, isMacOS: () => false, isLinux: () => true },
         utilities: {
             buildTunConfig: (value) => JSON.parse(JSON.stringify(value)),
             showMessageBox: async () => ({ response: 0 })
@@ -146,7 +119,7 @@ test("macOS TUN DNS tooltip and reset dialog follow both languages and preserve 
     const labels = createTranslator(() => selection.language);
     const page = createPage({ getLanguage: () => labels });
     const store = Vuex.createStore({
-        state: { app: { userDNS: ["1.1.1.1"], confData: {}, currentProfilePayload: {} } },
+        state: { app: { clashStatus: "connected", userDNS: ["1.1.1.1"], confData: {}, currentProfilePayload: {} } },
         getters: { controllerPort: () => 9090 }
     });
     const settings = { isUsingResetDNSServers: true, resetDNSServers: ["8.8.8.8"] };
@@ -166,7 +139,7 @@ test("macOS TUN DNS tooltip and reset dialog follow both languages and preserve 
                 isLinux: () => false
             }
         },
-        { provide: homeProvider(), store }
+        { provide: homeProvider({ newVersionInfo: {} }), store }
     );
     for (const language of [0, 1, 0]) {
         selection.language = language;
@@ -198,7 +171,7 @@ test("macOS TUN DNS tooltip and reset dialog follow both languages and preserve 
     general.unmount();
 });
 
-test("General page: extracted production component constructs and renders with real Vue", () => {
+function generalRenderFixture() {
     const appState = {
         isDevMode: false,
         clashPath: "profile",
@@ -233,17 +206,470 @@ test("General page: extracted production component constructs and renders with r
             isLinux: () => true
         }
     };
-    const { element, unmount } = mountComponent(createPage(), {
-        store,
-        provide: homeProvider(),
-        mixins: [capabilities]
+    return { store, provide: homeProvider({ proxyBusy: false, newVersionInfo: {} }), mixins: [capabilities] };
+}
+
+test("General page: extracted production component constructs and renders with real Vue", async () => {
+    const local = new Proxy(labels, {
+        get: (target, key) => (key === "serviceCoreLocal" ? () => "Local core" : target[key])
     });
+    const { vm, element, unmount } = mountComponent(createPage({ getLanguage: () => local }), generalRenderFixture());
+    vm.serviceDetails.local = true;
+    vm.serviceChecking = false;
+    await Vue.nextTick();
     assert.ok(element.querySelector(".main-general-view[data-v-357ec510]"));
     assert.match(element.textContent, /0\.20\.39 Opt-3/);
     assert.match(element.textContent, /port/);
     assert.doesNotMatch(element.textContent, /Local core/);
     assert.ok(element.querySelector('[title="Local core"] [role="img"][aria-label="Local core"]'));
     unmount();
+});
+
+test("General distinguishes the TUN switch, submitted configuration and core report without opening a dialog", async (t) => {
+    for (const locale of ["zh-CN", "en-US"]) {
+        const labels = createTranslator(locale);
+        const { general: page } = pageOptions(
+            labels,
+            {
+                platform: { isWindows: () => true, isMacOS: () => false, isLinux: () => false },
+                processObject: { platform: "win32" },
+                profileNetworkEffects: { hasTap: async () => true }
+            },
+            { Hint, SwitchView: EmptyComponent, InfoIcon: EmptyComponent, EscCapture: createEscCapture() }
+        );
+        const fixture = generalRenderFixture();
+        fixture.mixins[0].computed.isWindows = () => true;
+        fixture.mixins[0].computed.isLinux = () => false;
+        const home = Vue.reactive({ proxyBusy: false, newVersionInfo: {}, coreRunRevision: 1 });
+        const app = fixture.store.state.app;
+        app.clashStatus =
+            require("../../main/src/renderer/features/application-state/status").connectionStatus.CONNECTED;
+        let reads = 0,
+            response,
+            dialog;
+        const api = {
+            isReady: () => true,
+            getConfig: async () => {
+                reads++;
+                return response;
+            }
+        };
+        fixture.mixins.push({ computed: { clashApi: () => api } });
+        const { vm, element, unmount } = mountComponent(page, { ...fixture, provide: homeProvider(home) });
+        t.after(unmount);
+        vm.$select = async ({ message }) => {
+            dialog = message;
+            return [1];
+        };
+        async function applied(requested, submitted, data) {
+            home.profileActivation = { phase: "applying", coreRevision: 1 };
+            await Vue.nextTick();
+            response = { status: 200, data };
+            app.isTunEnable = requested;
+            app.currentProfilePayload = { tun: { enable: submitted } };
+            home.profileActivation = { phase: "applied", runningTime: 1, coreRevision: 1 };
+            await new Promise(setImmediate);
+        }
+        await applied(true, true, { tun: { enable: true } });
+        assert.ok(!element.textContent.includes(labels.networkCoreTunOn()));
+        assert.equal(element.querySelector('[role="alert"]'), null);
+        await applied(true, true, { tun: { enable: false } });
+        assert.equal(reads, 2);
+        assert.equal(dialog, undefined);
+        assert.equal(element.querySelector('[role="alert"]')?.textContent.trim(), labels.tunStillOff());
+        assert.equal(app.isTunEnable, true);
+        assert.equal(app.currentProfilePayload.tun.enable, true);
+        const preview = [...element.querySelectorAll(".tun-settings-icon")].find(
+            (icon) => icon.textContent.trim() === "memory"
+        );
+        preview.click();
+        await Vue.nextTick();
+        const submitted = labels.networkAppliedState() + " TUN: " + labels.networkEnabled();
+        assert.equal(dialog.split("\n")[0], submitted);
+        assert.ok(dialog.split("\n").includes(labels.networkTapUntracked()));
+        assert.ok(!dialog.includes(labels.networkLegacyTapActive()));
+        assert.ok(dialog.includes(labels.networkCoreTunOff()));
+        assert.ok(dialog.includes(labels.networkTunNotActive()));
+        home.tun2socks = {};
+        preview.click();
+        await Vue.nextTick();
+        assert.equal(dialog.split("\n")[0], submitted);
+        assert.ok(dialog.split("\n").includes(labels.networkTapTracked()));
+        assert.ok(!dialog.includes(labels.networkTapUntracked()));
+        assert.ok(dialog.includes(labels.networkLegacyTapActive()));
+        assert.ok(
+            dialog.includes([labels.general(), labels.tapAdapter(), labels.manage(), labels.tapDisable()].join(" → "))
+        );
+        assert.doesNotMatch(dialog, /TAP 网卡正在运行|TAP adapter is running|自动启动 TAP 网卡|Auto-start TAP adapter/);
+        const tap = [...element.querySelectorAll(".item")].find((row) => row.textContent.includes(labels.tapAdapter()));
+        const manage = tap.querySelector(".clickable");
+        assert.equal(manage.textContent.trim(), labels.manage());
+        manage.click();
+        await Vue.nextTick();
+        assert.equal(element.querySelector('[data-tap-mode="disabled"]').textContent.trim(), labels.tapDisable());
+        vm.isTapManagementVisible = false;
+        assert.equal(reads, 2);
+        home.tun2socks = null;
+        await applied(true, true, {});
+        assert.ok(!element.textContent.includes(labels.networkCoreTunUnknown()));
+        assert.equal(element.querySelector('[role="alert"]'), null);
+        assert.ok(!vm.networkWarnings.includes("networkTunNotActive"));
+        preview.click();
+        await Vue.nextTick();
+        assert.ok(dialog.includes(labels.networkCoreTunUnknown()));
+        await applied(true, false, { tun: { enable: false } });
+        assert.ok(vm.networkWarnings.includes("networkTunOverridden"));
+        assert.ok(!vm.networkWarnings.includes("networkTunNotActive"));
+        assert.ok(element.textContent.includes(labels.tunDisabledByMixin()));
+        home.proxyOperation = "tun";
+        await Vue.nextTick();
+        assert.ok(!element.textContent.includes(labels.tunDisabledByMixin()));
+        home.proxyOperation = "";
+        await Vue.nextTick();
+        assert.ok(element.textContent.includes(labels.tunDisabledByMixin()));
+        await applied(false, false, { tun: { enable: true } });
+        assert.equal(element.querySelector('[role="alert"]')?.textContent.trim(), labels.tunStillOn());
+        assert.ok(vm.networkWarnings.includes("networkTunStillActive"));
+        await applied(true, true, { tun: { enable: true } });
+        assert.ok(!element.textContent.includes(labels.networkCoreTunOn()));
+        assert.equal(element.querySelector('[role="alert"]'), null);
+        assert.equal(reads, 6);
+        preview.click();
+        await Vue.nextTick();
+        assert.ok(dialog.includes(labels.networkCoreTunOn()));
+        assert.doesNotMatch(dialog, /Core reports TUN|核心回报 TUN/);
+        await applied(false, false, { tun: { enable: false } });
+        assert.ok(!element.textContent.includes(labels.networkCoreTunOff()));
+        assert.equal(element.querySelector('[role="alert"]'), null);
+        await applied(false, true, { tun: { enable: true } });
+        assert.ok(element.textContent.includes(labels.tunEnabledByConfig()));
+        home.proxyOperation = "tun";
+        await Vue.nextTick();
+        assert.ok(!element.textContent.includes(labels.tunEnabledByConfig()));
+        home.proxyOperation = "";
+        await Vue.nextTick();
+        assert.ok(element.textContent.includes(labels.tunEnabledByConfig()));
+        home.coreRunRevision++;
+        await Vue.nextTick();
+        assert.ok(!element.textContent.includes(labels.tunEnabledByConfig()));
+        assert.ok(!element.textContent.includes(labels.networkCoreTunOn()));
+        assert.equal(reads, 8);
+
+        // A Wi-Fi policy can change the switch while the startup write is unknown.
+        app.isTunEnable = true;
+        home.profileActivation = { phase: "unknown", coreRevision: home.coreRunRevision, startupTunUnconfirmed: true };
+        await Vue.nextTick();
+        assert.equal(element.querySelector('[role="alert"]'), null);
+        app.matchedSSID = "fixture";
+        app.isTunEnable = false;
+        await new Promise(setImmediate);
+        assert.equal(reads, 9);
+        assert.equal(vm.networkProfile, null);
+        assert.equal(vm.networkStateKnown, false);
+        assert.equal(element.querySelector('[role="alert"]')?.textContent.trim(), labels.tunUnknownOn());
+        app.isTunEnable = true;
+        await Vue.nextTick();
+        assert.equal(element.querySelector('[role="alert"]'), null);
+        for (const data of [{}, { tun: { enable: false } }]) {
+            response = { status: 200, data };
+            home.profileActivation = { phase: "unknown", coreRevision: home.coreRunRevision };
+            app.isTunEnable = false;
+            await new Promise(setImmediate);
+            assert.equal(element.querySelector('[role="alert"]'), null);
+        }
+        let release;
+        response = new Promise((resolve) => (release = resolve));
+        home.profileActivation = { phase: "unknown", coreRevision: home.coreRunRevision };
+        await Vue.nextTick();
+        assert.equal(reads, 12);
+        home.coreRunRevision++;
+        release({ status: 200, data: { tun: { enable: true } } });
+        await new Promise(setImmediate);
+        assert.equal(element.querySelector('[role="alert"]'), null);
+    }
+});
+
+test("mounted General views guard dashboard clicks separately and release a failed prompt", async (t) => {
+    const dialogs = [],
+        opens = [],
+        requests = [],
+        alerts = [];
+    const locale = Vue.ref("en-US");
+    const labels = createTranslator(() => locale.value);
+    const pages = pageOptions(
+        labels,
+        {
+            platform: { isWindows: () => false, isMacOS: () => false, isLinux: () => true },
+            utilities: {
+                showMessageBox: (options) =>
+                    new Promise((resolve, reject) => dialogs.push({ options, resolve, reject }))
+            },
+            electron: {
+                shell: { openExternal: async (...args) => opens.push(args) },
+                ipcRenderer: { invoke: async (...args) => requests.push(args) }
+            }
+        },
+        { Hint, SwitchView: EmptyComponent, InfoIcon: EmptyComponent }
+    );
+    const Router = require("vue-router");
+    const { createRendererRouter } = require("../../main/src/renderer/features/renderer-ui/router");
+    function resolveGeneral(components) {
+        const router = createRendererRouter({ Router, pages: components, history: Router.createMemoryHistory() });
+        const page = router.resolve("/home/general").matched.at(-1).components.default;
+        assert.equal(page.__scopeId, "data-v-357ec510");
+        return page;
+    }
+    // A swapped factory and route can still agree with each other.
+    assert.throws(
+        () => resolveGeneral({ ...pages, general: pages.proxy, proxy: pages.general }),
+        assert.AssertionError
+    );
+    const general = resolveGeneral(pages);
+    const mount = () => {
+        const fixture = generalRenderFixture();
+        fixture.store.state.app.clashStatus =
+            require("../../main/src/renderer/features/application-state/status").connectionStatus.CONNECTED;
+        const view = mountComponent(general, {
+            ...fixture,
+            globals: { $alert: async (msg) => alerts.push(msg) }
+        });
+        t.after(view.unmount);
+        const click = () => {
+            const button = Array.from(view.element.querySelectorAll(".clickable")).find((button) =>
+                button.textContent.includes("(9090)")
+            );
+            assert.ok(button);
+            button.click();
+        };
+        return { ...view, click };
+    };
+    const a = mount(),
+        b = mount();
+    a.click();
+    a.click();
+    b.click();
+    assert.equal(dialogs.length, 2);
+    assert.equal(dialogs[0].options.detail, createTranslator(1).dashboardPrivacy({ address: "http://127.0.0.1:9090" }));
+    dialogs[0].reject(Error("closed"));
+    dialogs[1].resolve({ response: 0 });
+    await new Promise(setImmediate);
+    assert.deepEqual(opens, []);
+    locale.value = "zh-CN";
+    await Vue.nextTick();
+    a.click();
+    b.click();
+    assert.equal(dialogs.length, 4);
+    assert.equal(dialogs[2].options.detail, createTranslator(0).dashboardPrivacy({ address: "http://127.0.0.1:9090" }));
+    let left = 0;
+    general.beforeRouteLeave.call(a.vm, {}, {}, () => left++);
+    assert.equal(left, 1);
+    dialogs[2].resolve({ response: 1 });
+    await new Promise(setImmediate);
+    assert.deepEqual(opens, []);
+    dialogs[3].resolve({ response: 1 });
+    await new Promise(setImmediate);
+    assert.deepEqual(opens, [["https://yacd.haishan.me/"]]);
+    assert.deepEqual(alerts, []);
+    assert.deepEqual(requests, []);
+    b.element.querySelector(".title-name").click();
+    assert.deepEqual(requests, [["window", "reload"]]);
+});
+
+test("the error view opens only its own current home directory and stops its refresh", async () => {
+    const labels = createTranslator(0);
+    const calls = [],
+        stopped = [];
+    const pages = pageOptions(labels, {
+        electron: { shell: {}, ipcRenderer: { invoke: async (...args) => calls.push(args) } },
+        readCoreLog: async () => "level=fatal fixture",
+        scheduler: {
+            add(_task, interval) {
+                assert.equal(interval, 2000);
+                return "error-view";
+            },
+            stop: (id) => stopped.push(id)
+        }
+    });
+    const fixture = generalRenderFixture();
+    fixture.store.state.app.logFilePath = "fixture";
+    const { element, unmount } = mountComponent(pages.general.components.ErrorView, fixture);
+    try {
+        await new Promise(setImmediate);
+        const open = Array.from(element.querySelectorAll(".error-hint")).find(
+            (button) => button.textContent === labels.homeDirectory()
+        );
+        assert.ok(open);
+        open.click();
+        fixture.store.state.app.clashPath = "";
+        await Vue.nextTick();
+        open.click();
+        assert.deepEqual(calls, [["application-folder", "home", "profile"]]);
+    } finally {
+        unmount();
+    }
+    assert.deepEqual(stopped, ["error-view"]);
+});
+
+test("General keeps the terminal shortcut separate from editing the displayed port", async (t) => {
+    for (const windows of [false, true]) {
+        const prompts = [],
+            copies = [],
+            launches = [];
+        const page = createPage({
+            platform: { isMacOS: () => false, isWindows: () => windows, isLinux: () => !windows },
+            cache: { get: () => false, put() {} },
+            getNetworkInterfaces: async () => [],
+            electron: { clipboard: { writeText: (value) => copies.push(value) } },
+            terminal: { open: (...args) => launches.push(args) },
+            utilities: { notify() {} }
+        });
+        const { element, vm, unmount } = mountComponent(page, generalRenderFixture());
+        t.after(unmount);
+        vm.port = 7890;
+        // On Windows choose "copy only", then provide a custom command.
+        const choices = windows ? [3, 2] : [];
+        let selectors = 0;
+        vm.$select = async () => {
+            selectors++;
+            return [choices.shift()];
+        };
+        vm.$input = async ({ data }) => {
+            prompts.push(data[0].key);
+            if (data[0].key === "command") return { command: "fixture %mixedPort%" };
+            throw Error("cancelled");
+        };
+        await Vue.nextTick();
+        const row = element.querySelector(".main-general-view .content .item");
+        row.querySelector('[title="terminal"] .control-icon').click();
+        await new Promise(setImmediate);
+        assert.deepEqual(prompts, ["command"]);
+        assert.deepEqual(copies, ["fixture 7890"]);
+        row.querySelector(".clickable").click();
+        await new Promise(setImmediate);
+        assert.deepEqual(prompts, ["command", "port"]);
+        assert.deepEqual(copies, ["fixture 7890"]);
+        assert.deepEqual(launches, []);
+        assert.equal(selectors, windows ? 2 : 0);
+        assert.deepEqual(choices, []);
+        assert.equal(vm.port, 7890);
+    }
+});
+
+test("General keeps a stopped or unconfirmed port editable without showing the last saved number", async () => {
+    for (const locale of ["zh-CN", "en-US"]) {
+        const labels = createTranslator(locale);
+        const getLanguage = () => labels;
+        const page = createPage({
+            getLanguage,
+            cache: { get: () => false },
+            keys: { AUTO_LAUNCH: "auto" },
+            platform: { isMacOS: () => false, isWindows: () => false, isLinux: () => true },
+            connectedStatus: "connected",
+            coreConfigRepository: { metadata: async () => ({ geoipModifiedAt: 0 }) },
+            moment: () => ({ format: () => "today" })
+        });
+        const fixture = generalRenderFixture();
+        const home = Vue.reactive({
+            proxyBusy: false,
+            newVersionInfo: {},
+            clashMixedPort: 7890,
+            isResolvingMixedPortConflict: false
+        });
+        let actual = 7890,
+            writes = 0;
+        const api = {
+            isReady: () => true,
+            getConfig: async () => ({ status: 200, data: { "mixed-port": actual, "log-level": "info" } }),
+            getVersion: async () => ({ status: 200, data: { version: "fixture" } }),
+            patchConfig: async () => {
+                writes++;
+            }
+        };
+        fixture.mixins.push({ computed: { clashApi: () => api } });
+        const { element, vm, unmount } = mountComponent(page, {
+            ...fixture,
+            provide: homeProvider(home)
+        });
+        const input = [];
+        vm.$input = async ({ data }) => {
+            input.push(data[0].placeholder);
+            throw Error("cancelled");
+        };
+        const button = () => element.querySelector(".main-general-view .content .item .clickable");
+        await vm.setupComponent();
+        await Vue.nextTick();
+        assert.equal(button().textContent.trim(), "7890");
+        for (const value of [0, -1, 31002]) {
+            home.isResolvingMixedPortConflict = true;
+            home.clashMixedPort = value;
+            await Vue.nextTick();
+            home.isResolvingMixedPortConflict = false;
+            await Vue.nextTick();
+            assert.equal(button().textContent.trim(), value === -1 ? labels.unknown() : String(value));
+            assert.equal(button().title, value === 0 ? labels.mixedPortUnavailable() : "");
+            button().click();
+            await Vue.nextTick();
+            assert.equal(input.at(-1), value > 0 ? value : "");
+        }
+        assert.equal(input.length, 3);
+        assert.equal(writes, 0);
+        actual = 26001;
+        await vm.setupComponent();
+        await Vue.nextTick();
+        assert.equal(button().textContent.trim(), "26001");
+        unmount();
+    }
+});
+
+test("General page: the composed page handles each Home Directory button result in both languages", async () => {
+    for (const language of [0, 1]) {
+        const labels = createTranslator(language);
+        const alerts = [],
+            requests = [];
+        let respond, reject;
+        const { general: page } = pageOptions(
+            labels,
+            {
+                electron: {
+                    ipcRenderer: {
+                        invoke: (...args) => {
+                            requests.push(args);
+                            return new Promise((done, fail) => {
+                                respond = done;
+                                reject = fail;
+                            });
+                        }
+                    }
+                }
+            },
+            { Hint, SwitchView: EmptyComponent, InfoIcon: EmptyComponent }
+        );
+        const fixture = generalRenderFixture();
+        fixture.store.state.app.clashStatus =
+            require("../../main/src/renderer/features/application-state/status").connectionStatus.CONNECTED;
+        const { element, vm, unmount } = mountComponent(page, fixture);
+        vm.$alert = async (message) => alerts.push(message);
+        const button = Array.from(element.querySelectorAll(".clickable")).find(
+            (button) => button.textContent.trim() === labels.openFolder()
+        );
+        assert.ok(button);
+        for (const result of ["error", "success", "rejection", "unmounted"]) {
+            const count = requests.length;
+            button.click();
+            assert.equal(requests.length, count + 1);
+            assert.deepEqual(requests.at(-1), ["application-folder", "home", "profile"]);
+            assert.deepEqual(alerts, []);
+            if (result === "unmounted") unmount();
+            if (result === "rejection") reject(Error("private error"));
+            else respond(result === "success" ? "" : "private path");
+            await new Promise(setImmediate);
+            const expected =
+                result === "error" || result === "rejection"
+                    ? [{ title: labels.homeDirectory(), content: labels.homeDirectoryOpenFailed() }]
+                    : [];
+            assert.deepEqual(alerts.splice(0), expected);
+        }
+    }
 });
 
 test("General page: extracted editors preserve model events and error repair uses localized confirmation", async () => {

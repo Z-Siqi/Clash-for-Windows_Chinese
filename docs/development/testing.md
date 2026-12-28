@@ -2,7 +2,10 @@
 
 ## Standard entry point
 
-Install and run the tests from the repository root.
+Use a Git checkout with a resolvable `HEAD`. The acceptance evidence tests
+call `scripts/run-electron-acceptance.js`, which records the result of
+`git rev-parse HEAD`. Extracting a source archive alone cannot supply that
+revision for the full suite. Install and run from the repository root.
 
 ```sh
 npm ci
@@ -13,12 +16,29 @@ Tests use Node's built-in runner and support Windows, Linux and macOS. Tests
 require Node 18 or newer. Packaging requires Node 22.12 or newer. The Windows,
 Linux and macOS CI matrix covers Node 18 and 22.12.
 
-`npm test` also enforces the [JavaScript quality gates](quality-gates.md):
-portable lint, formatting for new/changed lines, and strict checking for new and
-explicitly migrated dependency contracts. The type command reports remaining
-legacy coverage rather than presenting that rollout as complete.
+The [JavaScript quality gates](quality-gates.md) check whole source files,
+templates and the strict application type project. The files checked by each
+tool differ. The npm test groups run the browser builders, prepare dependencies
+for all supported targets, and run test files serially. The first run can need
+network access to obtain pinned artifacts. For an offline host, prepare the
+[verified inputs](native-dependencies.md) first.
 
-The test entry points first build Monaco and the browser renderer/styles from `app/main/src`. These builds do not synchronize tracked release metadata. The ignored `app/build/generated/monaco/` directory uses the exact `monaco-editor` and `esbuild` versions in the root lockfile; its manifest records dependency identity, license files and SHA-256 hashes. The ignored `app/build/generated/renderer/` directory records the browser bundle's source inputs and SHA-256 checksum. Architecture tests verify these assets and reject native renderer dependencies. Packaging scripts run both builds before creating the application ASAR. Browser HTML, fonts and relative UI images are assembled beside the renderer; main/preload/utility sources use explicit runtime paths in both development and packages.
+For a quick iteration after installation, run a file directly. The first
+command checks the Profiles page behavior and the second exercises the page
+with its Vue bindings.
+
+```sh
+node --test app/test/unit/profiles-page-options.test.js
+node --test app/test/integration/profiles-page.test.js
+```
+
+Direct invocation skips npm preparation. Regenerate changed renderer assets
+with `npm run build:renderer` before checking built outputs. For a native test
+use the npm group that prepares its resources. Start with the
+[controlled source smoke](local-runtime.md#controlled-source-smoke) for
+Electron itself.
+
+The standard npm test groups first build Monaco and the browser renderer/styles from `app/main/src`. These builds do not synchronize tracked release metadata. The ignored `app/build/generated/monaco/` directory uses the exact `monaco-editor` and `esbuild` versions in the root lockfile; its manifest records dependency identity, license files and SHA-256 hashes. The ignored `app/build/generated/renderer/` directory records the browser bundle's source inputs and SHA-256 checksum. Architecture tests verify these assets and reject native renderer dependencies. Packaging scripts run both builds before creating the application ASAR. Browser HTML, fonts and relative UI images are assembled beside the renderer; main/preload/utility sources use explicit runtime paths in both development and packages.
 
 For an actual Electron isolation smoke test, use `node scripts/run-electron-security-smoke.js <stock-electron-binary> [application-directory-or-ASAR]`. The runner refuses packaged application executables, creates temporary application paths and reports renderer sandbox status, unavailable Node modules, private bridge isolation, page rendering and script-worker isolation. Native proxy, firewall, service and process side effects are faked; native core compatibility has separate integration tests. When given a packaged ASAR, the fixture loads its normal manifest entry with packaged identity and its real adjacent resources directory, verifies HTML/CSS/font/worker paths, and seeds fake-process inputs from that package. It pins the controller port through explicit temporary saved settings so the loopback fake remains reachable. The stock launcher installs all native-effect fakes before loading production; it never launches the packaged executable against host state.
 
@@ -68,14 +88,33 @@ temporary theme settings. This mode verifies the visible menu language and body
 theme, records the matrix in the evidence report, and stops before the exhaustive
 walk. Run a full interaction check separately; a matrix capture is not that gate.
 
-Focused commands:
+## Choose a test group
 
-```sh
-npm run test:unit
-npm run test:integration
-npm run test:architecture
-npm run test:application
-```
+| Command | Use it for |
+| --- | --- |
+| `npm run test:unit` | Policies, adapters and behavior in isolation |
+| `npm run test:integration` | Files, Vue, IPC and real native-core compatibility on supported hosts |
+| `npm run test:application` | Selected integration cases from the list in `scripts/run-test-group.js` |
+| `npm run test:architecture` | Process boundaries, IPC contracts, syntax and generated assets |
+| `npm test` | Quality gates plus architecture, integration and unit groups |
+
+### Native checks that need a particular host
+
+Ordinary runs verify the requested host and protocol with test doubles and
+use real loopback listeners where supported. Wildcard TCP/UDP listeners
+and the default mixed-port candidate search have separate native cases.
+They report an explicit skip in ordinary runs. Prepare the dependencies
+first. In a disposable guest with every external adapter disconnected for
+the entire run, set `CFW_LOOPBACK_ONLY_GUEST=1` **only for** `npm run test:wildcard`.
+The dedicated command checks both the opt-in and the live interface list.
+It fails if the list is empty or any address is outside the loopback range.
+An interface snapshot cannot enforce continued isolation.
+
+Windows tests inspect the generated Linux desktop files without invoking WSL.
+To exercise installation and removal against a temporary home, run
+`npm run test:linux-desktop` on an isolated Linux host. The regular integration
+group also runs the shell case on POSIX. Record platform skips separately
+from failures and from native checks that actually ran.
 
 ## Test layers
 
@@ -113,6 +152,6 @@ Installation and rollback are outside the [release check](releases.md#update-cap
 
 Home, Settings, Proxies, Connections, and Logs tests execute their page owners with injected platform and transport boundaries. Composition assertions ensure the renderer entry remains small and delegates to those named factories.
 
-Tests may use only temporary directories and loopback ports. They must not change real profiles, system proxy settings, Service Mode, firewall rules, or the registry. CI runs the standard entry point on Windows, Linux and macOS.
+Use temporary directories and loopback ports. The dedicated wildcard cases require the isolated guest described above. They must not change real profiles, system proxy settings, Service Mode, firewall rules, or the registry. CI runs the standard entry point on Windows, Linux and macOS.
 
 The Electron security fixture also walks General, Proxies, Profiles, Logs, Connections and Settings controls, including conditional subforms and context menus. Its TAP installer completion, clipboard, file dialogs, autostart, native commands and external navigation are faked; it is not a driver-install test. On Windows, `tap-installer-launch.test.js` runs the production batch file through real `cmd.exe`, compiling the SetupAPI declarations and substituting inert registration and network operations to verify installer launch, waiting, repair selection and paths containing spaces, non-ASCII text and `&`. `tap-config-watchdog.test.js` runs the unchanged production supervisor with a fake OS state reader and worker body, testing completion despite a late or nonzero exit and rejecting incomplete configuration without touching adapters or the registry. `tap-profile-rollback.test.js` exercises real Vue watcher ordering and controller compensation, including rejected rollback and connection preferences. The native-core compatibility test also checks that both cores stop a loopback DNS listener and restore rules after a simulated TAP failure; it redirects `:53` to an allocated loopback port. Real driver installation still requires a disposable Windows environment.

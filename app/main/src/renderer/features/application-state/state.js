@@ -23,6 +23,7 @@ function createAppState({ connectionStatus, proxyStatus, cache, keys }) {
         clashStatus: connectionStatus.DISCONNECTED,
         profilesPath: "",
         profiles: /** @type {import("../../../shared/core/ipc/contracts").ProfileList} */ ({ files: [], index: -1 }),
+        profileSelectionUnconfirmed: false,
         profilesRecovery: /** @type {import("../../../shared/core/ipc/contracts").ProfileRecovery | null} */ (null),
         confData: /** @type {Record<string, unknown>} */ ({}),
         logFilePath: cachedText(keys.LAST_LOG_FILE_PATH),

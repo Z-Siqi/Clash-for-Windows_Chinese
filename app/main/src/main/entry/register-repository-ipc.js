@@ -1,8 +1,11 @@
 // @ts-check
 "use strict";
+const { registerQuitCleanup } = require("../core/native/quit-cleanup");
 
 const { IPC_CHANNELS } = require("../../shared/core/ipc/contracts");
 const { sendToRenderer } = require("../core/native/ipc-sender");
+const { DashboardDocumentLifetime } = require("../core/native/dashboard-document-lifetime");
+const { nativeDialogs } = require("../core/native/electron-bindings");
 
 const { ProfilesRepositoryService } = require("../features/profiles/profiles-repository-service");
 const { RepositoryFailures } = require("../core/storage/repository-failures");
@@ -66,15 +69,22 @@ function registerRepositoryIpc({
     const settingsService = new SettingsRepositoryService({ fs, path, platform, allowedHomes, repository: settings });
     const pacServer = Koa && createPacServerRuntime({ Koa, getPort, defaultPac });
     const watchers = new ProfileFileWatchers({
-        files: { watch: (folder, changed) => fs.watch(folder, changed) },
-        snapshots: { load: (folder) => profiles.loadAsync(folder) },
+        files: {
+            watch: (folder, changed) => fs.watch(folder, changed),
+            stat: (folder, name) => fs.promises.lstat(path.join(folder, name), { bigint: true })
+        },
+        snapshots: {
+            load: (folder) => profiles.loadAsync(folder),
+            read: (folder, name) => profiles.read(folder, name)
+        },
         notifications: {
-            notify: (sender, filename) => {
+            notify: (sender, filename, ...origin) => {
                 if ("send" in sender && typeof sender.send === "function")
                     sendToRenderer(
                         /** @type {import("../core/native/ipc-sender").RendererTarget} */ (sender),
                         IPC_CHANNELS.PROFILE_FILES_CHANGED,
-                        filename
+                        filename,
+                        ...origin
                     );
             }
         }
@@ -89,6 +99,7 @@ function registerRepositoryIpc({
     const profileFiles = new ProfileFilesService({
         fs,
         path,
+        platform,
         directories,
         profiles,
         watchers,
@@ -105,17 +116,18 @@ function registerRepositoryIpc({
         getLanguage
     });
     const geoipRuntime = axios && createGeoipRuntime({ fs, path, axios, zlib, tarStream });
-    if (geoipRuntime) app.once?.("will-quit", () => geoipRuntime.dispose());
+    if (geoipRuntime && typeof app.once === "function") registerQuitCleanup(app, () => geoipRuntime.dispose());
     /** @param {import("../features/profiles/profile-file-watchers").WatchSender} sender */
     function stopWatcher(sender) {
         return watchers.stop(sender);
     }
-    app.once?.("will-quit", () => {
-        watchers.dispose().catch(() => {
-            /* Process exit is the final native handle cleanup. */
+    if (typeof app.once === "function")
+        registerQuitCleanup(app, () => {
+            watchers.dispose().catch(() => {
+                /* Process exit is the final native handle cleanup. */
+            });
         });
-    });
-    if (pacServer) app.once("will-quit", () => pacServer.stop());
+    if (pacServer) registerQuitCleanup(app, () => pacServer.stop());
     const directoryRestart = createProfileDirectoryRestart({
         activity,
         settings,
@@ -191,22 +203,55 @@ function registerRepositoryIpc({
     });
     ipcMain.handle(IPC_CHANNELS.CFW_REPOSITORY, async (event, operation, request = {}) => {
         let release;
+        /** @type {DashboardDocumentLifetime|undefined} */
+        let observation;
         try {
             const window = getMainWindow();
             if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame)
                 throw new Error("Invalid settings repository sender");
             release = activity.begin();
             if (typeof operation !== "string") throw Error("Invalid settings operation");
+            const input = /** @type {Parameters<SettingsRepositoryService["execute"]>[1]} */ (request);
+            const owner = window.webContents,
+                frame = owner.mainFrame;
+            if (operation === "settings-load" && !input.requireReadable) {
+                // Track replacement even while the first read is outstanding.
+                const document = new DashboardDocumentLifetime(owner, () => document.dispose());
+                observation = document;
+            }
             return {
                 ok: true,
-                value: await settingsService.execute(
-                    operation,
-                    /** @type {{home?:unknown,settings?:unknown}} */ (request)
-                )
+                value: await settingsService.execute(operation, input, () => {
+                    // Only a genuinely absent first file retains this observation.
+                    const document = observation;
+                    if (!document) throw Error("Missing settings document");
+                    observation = undefined;
+                    return {
+                        current: () =>
+                            getMainWindow()?.webContents === owner &&
+                            owner.mainFrame === frame &&
+                            !owner.isDestroyed() &&
+                            !document.generation,
+                        async warnTemporary() {
+                            try {
+                                const labels = getLanguage();
+                                await nativeDialogs(dialog).showMessageBox(window, {
+                                    type: "warning",
+                                    message: labels.settingsTemporaryWarning(),
+                                    buttons: [labels.ok()]
+                                });
+                            } catch {
+                                logger?.warn?.("Settings saved but temporary file cleanup could not be confirmed");
+                            }
+                        },
+                        dispose: () => document.dispose()
+                    };
+                })
             };
         } catch (error) {
             return failures.response(typeof operation === "string" ? operation : "", error);
         } finally {
+            observation?.dispose();
             release?.();
         }
     });
@@ -286,6 +331,13 @@ function registerRepositoryIpc({
     }
     return {
         closeWatchers: () => watchers.dispose(),
+        /** @param {string} home */
+        dnsResetForExit: (home) => (activity.isBusy() ? null : settingsService.dnsResetForExit(home)),
+        /** @param {import("../core/native/dashboard-document-lifetime").DocumentOwner} sender */
+        captureWatcher(sender) {
+            const owner = getMainWindow()?.webContents;
+            if (owner && owner === sender) return watchers.capture(owner);
+        },
         profiles,
         settings,
         authorizeDownload: profileFiles.authorizeDownload.bind(profileFiles)

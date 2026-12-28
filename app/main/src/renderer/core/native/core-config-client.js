@@ -43,9 +43,14 @@ class CoreConfigClient {
     reset(home) {
         return this.#call("reset", { home });
     }
-    /** @param {string} home @param {"allow-lan"|"ipv6"|"mixed-port"|"log-level"|"secret"|"bind-address"} key @param {unknown} value @returns {Promise<void>} */
-    update(home, key, value) {
-        return this.#call("update-value", { home, key, value });
+    /** @param {string} home @param {"allow-lan"|"ipv6"|"mixed-port"|"log-level"|"secret"|"bind-address"} key @param {unknown} value @param {number|"missing"} [expectedMixedPort] @returns {Promise<void>} */
+    update(home, key, value, expectedMixedPort) {
+        return this.#call("update-value", {
+            home,
+            key,
+            value,
+            ...(expectedMixedPort === undefined ? {} : { expectedMixedPort })
+        });
     }
     /** @param {string} home @param {{url?:string,token?:string}} source @param {(percent:number)=>void} onProgress */
     async updateGeoip(home, { url, token }, onProgress) {

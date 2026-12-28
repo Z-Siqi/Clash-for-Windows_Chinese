@@ -9,7 +9,7 @@
  * null, proxyOn: boolean, detectedInterface: string, settings: NetworkSettings}, matched: (ssid: string)
  * => void, mixin: (value: boolean) => void, tun: (value: boolean) => void, proxy: (value: boolean) =>
  * void, interface: (value: string) => void}} state
- * @property {{interfaces: () => Promise<Array<{SSID: string}> | null>, detectInterface: () => Promise<string|null>, proxy: (enabled: boolean) => Promise<boolean>, dns: (addresses: string[]) => Promise<unknown>}} native
+ * @property {{interfaces: () => Promise<Array<{SSID: string}> | null>, detectInterface: () => Promise<string|null>, proxy: (enabled: boolean) => Promise<boolean>, dns: (addresses: string[]|null, custom:boolean) => Promise<unknown>}} native
  * @property {{parse: (source?: string) => Record<string, import("./ssid-strategy-policy").SsidOptions>, defaults: () => {mixin: boolean, tun: boolean, system: boolean}}} strategy
  * @property {{isMac: () => boolean, debounce: (action: () => Promise<unknown>, milliseconds: number) => DeferredNetworkAction}} platform
  * @property {(operation: "ssid" | "dns" | "proxy" | "interface") => void} reportFailure
@@ -21,6 +21,8 @@ class HomeNetworkController {
         this.dependencies = dependencies;
         this.closed = false;
         this.ssidRevision = 0;
+        /** @type {{enabled:boolean}|undefined} */
+        this.tunRule = undefined;
         this.interfaceRevision = 0;
         this.deferredProxy = dependencies.platform.debounce(() => this.resetProxy(), 500);
     }
@@ -42,6 +44,9 @@ class HomeNetworkController {
             const matched = connections.find((connection) => Object.hasOwn(strategies, connection.SSID));
             const options = matched ? strategies[matched.SSID] : strategy.defaults();
             if (matched) state.matched(matched.SSID);
+            // Keep just the last applied decision. A startup PUT can span
+            // this change, whereas a manual toggle must not authorize replay.
+            this.tunRule = typeof options.tun === "boolean" ? { enabled: options.tun } : undefined;
             if (typeof options.mixin === "boolean") state.mixin(options.mixin);
             if (typeof options.tun === "boolean") state.tun(options.tun);
             if (typeof options.system === "boolean") {
@@ -73,11 +78,14 @@ class HomeNetworkController {
         if (this.closed || !state.read().dnsChanged || !platform.isMac()) return;
         try {
             const { settings, userDns } = state.read();
-            if (settings.isUsingResetDNSServers) await native.dns(settings.resetDNSServers || []);
-            else if (userDns !== null) await native.dns(userDns);
-        } catch (_error) {
-            if (!this.closed) reportFailure("dns");
+            const { resetDNSServers = [] } = settings;
+            const servers = settings.isUsingResetDNSServers ? resetDNSServers : userDns;
+            if ((await native.dns(servers, settings.isUsingResetDNSServers === true)) === true) return true;
+        } catch {
+            // A rejected command and a negative reply both leave restoration incomplete.
         }
+        if (!this.closed) reportFailure("dns");
+        return false;
     }
     requestProxyReset() {
         if (!this.closed) return this.deferredProxy();

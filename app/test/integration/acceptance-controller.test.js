@@ -33,8 +33,9 @@ test("repeated controller stream replacement retires its timers and sockets", { 
     const [normal] = await once(stream, "message");
     assert.notDeepEqual(JSON.parse(normal).connections, connections);
     const closed = once(stream, "close");
-    fixture.close();
-    await closed;
+    fixture.close({ graceful: true });
+    const [code] = await closed;
+    assert.equal(code, 1001);
     assert.equal(fixture.activeStreams(), 0);
     assert.equal(controllerServer.listening, false);
 });

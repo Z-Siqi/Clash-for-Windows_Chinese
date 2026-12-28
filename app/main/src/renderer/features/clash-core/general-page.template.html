@@ -24,7 +24,13 @@
                         >{{ settings.randomMixedPort ? 'sync' : 'sync_disabled' }}</span
                     ></Hint
                 >
-                <div class="clickable" @click="handleEditMixedPort">{{ port }}</div>
+                <div
+                    class="clickable"
+                    :title="port === 0 ? labels.mixedPortUnavailable() : undefined"
+                    @click="handleEditMixedPort"
+                >
+                    {{ port === -1 ? labels.unknown() : port }}
+                </div>
             </div>
         </div>
         <div class="item">
@@ -110,7 +116,7 @@
                 >
             </div>
             <div class="item-right">
-                <div class="clickable" @click="handleCopyControllerURL">
+                <div class="clickable" @click="openExternalDashboard">
                     {{ clashCoreVersion }} ({{ controllerPort }})
                 </div>
             </div>
@@ -184,6 +190,13 @@
                     ><span class="icon text-[color:var(--general-settings-icon-c)]">manage_history</span></Hint
                 >
             </div>
+            <span
+                v-if="tunNotice"
+                class="text-sm"
+                :role="tunReportWarning ? 'alert' : 'status'"
+                :style="tunReportWarning ? { color: 'var(--error-text)' } : undefined"
+                >{{ tunNotice }}</span
+            >
             <switch-view v-bind="switchBindings(isTunEnable, tunLoading)" @change="handleTunSwitchClick" />
         </div>
         <div class="item">

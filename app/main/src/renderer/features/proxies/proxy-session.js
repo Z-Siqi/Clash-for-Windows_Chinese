@@ -38,13 +38,15 @@ const { createLatencyPolicy } = require("./latency-policy");
  *     currentProfilePayload: unknown;
  *     profileRefreshTimes: number;
  *     proxyRefreshTimes: number;
+ *     proxyReadFailed: boolean;
  *     proxyInMode: ProxyGroup[];
  *     proxies: readonly ProxyGroup[];
  *     testingProxyNames: string[];
  *     axiosCancelTokens: (() => void)[];
- *     homeState: { proxyBusy: boolean };
+ *     homeState: { proxyBusy: boolean, coreWakePending: boolean, coreRunRevision?:number, profileApplyRevision?:number, profileActivation?:{directory?:string}|null };
+ *     getMode: () => Promise<unknown>;
  *     homeOperations: {
- *         persistSelectedProxy: () => unknown;
+ *         persistSelectedProxy: (group:string, node:string) => unknown;
  *         breakConnections: (group: string) => unknown;
  *         requestRoutingMode: (mode: string) => unknown;
  *     };
@@ -72,6 +74,7 @@ class ProxySession {
     #latencyRequest;
     #policy = createLatencyPolicy();
     #active = true;
+    #deferredWakePoll = false;
     #generation = 0;
     /** @param {ProxyView} view @param {{CancelToken:CancelTokenConstructor}} dependencies */
     constructor(view, { CancelToken }) {
@@ -86,6 +89,7 @@ class ProxySession {
     }
     retire() {
         this.#active = false;
+        this.#deferredWakePoll = false;
         this.#generation++;
         this.#latestFetch = {};
         this.#selections = undefined;
@@ -166,10 +170,11 @@ class ProxySession {
         for (const group of view.proxies || [])
             for (const proxy of group.data?.all || []) if (proxy.latency === -1) proxy.latency = "";
     }
-    /** @param {string} groupName @param {string} proxyName @param {boolean} [isUnselectable] */
-    async switchProxy(groupName, proxyName, isUnselectable = false) {
+    /** @param {string} groupName @param {string} proxyName @param {boolean} [isUnselectable] @param {()=>void} [onFailure] */
+    async switchProxy(groupName, proxyName, isUnselectable = false, onFailure) {
         const view = this.#view;
         if (!this.#active || isUnselectable || view.homeState.proxyBusy) return false;
+        const { coreRunRevision, profileApplyRevision, profileActivation } = view.homeState;
         const generation = this.#generation;
         const payload = view.currentProfilePayload,
             revision = view.profileRefreshTimes,
@@ -188,19 +193,36 @@ class ProxySession {
             this.#active &&
             generation === this.#generation &&
             !view.homeState.proxyBusy &&
+            coreRunRevision === view.homeState.coreRunRevision &&
+            profileApplyRevision === view.homeState.profileApplyRevision &&
+            profileActivation?.directory === view.homeState.profileActivation?.directory &&
             payload === view.currentProfilePayload &&
             revision === view.profileRefreshTimes &&
             core === view.settings.proxyCore;
+        const unconfirmed = () => {
+            if (groups.get(groupName) === request && currentProfile()) onFailure?.();
+            return false;
+        };
         const select = async () => {
             if (!currentProfile()) return false;
-            const response = await view.clashApi.selectProxy(groupName, proxyName);
-            if (response.status !== 204 || !currentProfile()) return false;
+            let response;
+            try {
+                response = await view.clashApi.selectProxy(groupName, proxyName);
+            } catch (error) {
+                // The click handler owns feedback. Direct callers still receive the rejection.
+                if (!onFailure) throw error;
+                const detail = /** @type {{code?:unknown,__CANCEL__?:unknown}|null} */ (error);
+                if (detail?.code === "ERR_CANCELED" || detail?.__CANCEL__) return false;
+                return unconfirmed();
+            }
+            if (response.status !== 204) return unconfirmed();
+            if (!currentProfile()) return false;
             this.#latestFetch = {};
             const proxies = [...view.proxies];
             const group = proxies.find((item) => item.name === groupName);
             if (group) group.data.now = proxyName;
             view.proxies = proxies.length > 500 ? Object.freeze(proxies) : proxies;
-            view.homeOperations.persistSelectedProxy();
+            view.homeOperations.persistSelectedProxy(groupName, proxyName);
             view.homeOperations.breakConnections(groupName);
         };
         // Publish every successful ordered write: the next choice may
@@ -340,26 +362,55 @@ class ProxySession {
         }
         return [null, {}];
     }
-    async fetchData() {
+    // A timer can expire during sleep or before Home confirms the controller.
+    // Defer at most one poll until a successful read. A second miss must be visible.
+    #deferWakePoll() {
+        if (this.#deferredWakePoll || !this.#view.homeState.coreWakePending) return false;
+        this.#deferredWakePoll = true;
+        return true;
+    }
+    async poll() {
+        if (!this.#active || this.#deferWakePoll()) return;
+        await Promise.allSettled([this.#view.getMode(), this.fetchData(true)]);
+    }
+    async fetchData(periodic = false) {
         if (!this.#active) return;
         const view = this.#view;
         const request = {};
         this.#latestFetch = request;
         const api = view.clashApi;
         if (!api.isReady()) return;
+        const payload = view.currentProfilePayload;
+        const revision = view.profileRefreshTimes;
+        const core = view.settings.proxyCore;
         const maximumDelay = Number.MAX_SAFE_INTEGER;
-        const [proxyResponse, providerResponse] =
-            /** @type {[Awaited<ReturnType<ProxyApi["getProxies"]>>,Awaited<ReturnType<ProxyApi["getProxyProviders"]>>]} */ (
-                await readStableProfileState(api, () =>
-                    Promise.all([api.getProxies(), api.getProxyProviders({ validateStatus: () => true })])
-                )
-            );
+        const snapshot = await readStableProfileState(api, () =>
+            Promise.all([api.getProxies(), api.getProxyProviders({ validateStatus: () => true })])
+        ).catch(() => undefined);
         // A provider update can finish while an older controller read is still in flight.
-        if (this.#latestFetch !== request) return;
-        const providers = providerResponse.data?.providers || {};
+        if (
+            this.#latestFetch !== request ||
+            api !== view.clashApi ||
+            revision !== view.profileRefreshTimes ||
+            core !== view.settings.proxyCore
+        )
+            return;
+        const proxyData = snapshot?.[0]?.data?.proxies;
+        if (!snapshot || !proxyData) {
+            if (payload !== view.currentProfilePayload) return;
+            // Keep the cached nodes usable, but do not mark a pre-rollback
+            // selection as current after an unconfirmed controller read.
+            const cached = view.proxies.map((group) =>
+                group.data.now ? { ...group, data: { ...group.data, now: undefined } } : group
+            );
+            view.proxies = cached.length > 500 ? Object.freeze(cached) : cached;
+            // A read already in flight before suspend may fail on wake. Its
+            // selection is untrusted even when we defer the periodic warning.
+            if (!periodic || !this.#deferWakePoll()) view.proxyReadFailed = true;
+            return;
+        }
+        const providers = snapshot[1]?.data?.providers || {};
         const latencyPolicy = this.#policyFor();
-        const proxyData = proxyResponse.data?.proxies;
-        if (!proxyData) return;
         const globalOrder = proxyData.GLOBAL?.all || Object.keys(proxyData);
         view.viewData = proxyData;
 
@@ -422,6 +473,8 @@ class ProxySession {
             .sort((left, right) => globalOrder.indexOf(left.name) - globalOrder.indexOf(right.name));
 
         view.proxies = groups.length > 500 ? Object.freeze(groups) : groups;
+        this.#deferredWakePoll = false;
+        view.proxyReadFailed = false;
     }
 }
 

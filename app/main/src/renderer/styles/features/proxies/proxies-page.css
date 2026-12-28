@@ -29,6 +29,15 @@
   overflow-y: auto;
 }
 
+.proxy-read-error[data-v-0729f95b] {
+  margin: 88px 12px 6px;
+  font-size: 13px;
+}
+
+.proxy-read-error + .scroll-view[data-v-0729f95b] {
+  margin-top: 0;
+}
+
 .scroll-view[data-v-0729f95b]::-webkit-scrollbar {
   width: 16px;
 }

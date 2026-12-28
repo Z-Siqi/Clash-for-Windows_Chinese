@@ -24,14 +24,21 @@ function createLoopbackController() {
         request.on("end", () => {
             const body = Buffer.concat(chunks).toString("utf8");
             // Diagnostics keep neither controller payloads nor authenticated query strings.
-            controllerRequests.push({
+            const entry = {
                 method: request.method,
                 url: request.url.split("?")[0],
                 origin: request.headers.origin,
                 bodyBytes: Buffer.byteLength(body)
-            });
+            };
+            controllerRequests.push(entry);
+            if (request.url === "/profile.yaml" || (request.url === "/configs" && request.method === "PUT")) {
+                response.once("finish", () => {
+                    entry.status = response.statusCode;
+                });
+            }
             if (request.url === "/profile.yaml") {
                 profileResponseVersion++;
+                entry.profileVersion = profileResponseVersion <= 2 ? profileResponseVersion : 0;
                 response.writeHead(200, { "content-type": "text/yaml" });
                 response.end(
                     `profile-version: ${profileResponseVersion}\nmixed-port: 7890\nproxies: []\nproxy-groups: []\nrules:\n  - MATCH,DIRECT\n`
@@ -47,6 +54,9 @@ function createLoopbackController() {
                 // Accepted settings must survive the renderer polling this fake core.
                 try {
                     const patch = JSON.parse(body);
+                    // Count only the top-level marker of our two synthetic revisions.
+                    if (request.method === "PUT")
+                        entry.profileVersion = Number(/^profile-version: ([12])$/m.exec(patch.payload)?.[1] || 0);
                     for (const key of Object.keys(controllerConfig)) {
                         if (Object.hasOwn(patch, key)) controllerConfig[key] = patch[key];
                     }
@@ -190,10 +200,14 @@ function createLoopbackController() {
         activeStreams() {
             return timers.size;
         },
-        close() {
+        close({ graceful = false } = {}) {
             for (const timer of timers) clearInterval(timer);
             timers.clear();
-            for (const stream of streamServer.clients) stream.terminate();
+            for (const stream of streamServer.clients) {
+                // A normal server shutdown must reach the peer. Abort still tears down stalled sockets.
+                if (graceful && stream.readyState === stream.OPEN) stream.close(1001);
+                else stream.terminate();
+            }
             streamServer.close();
             controllerServer.close();
         }

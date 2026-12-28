@@ -2,24 +2,25 @@
 "use strict";
 
 const { matchesCron } = require("../../../shared/core/time/cron-match");
+const { downloadFailure } = require("../../../shared/core/network/profile-download-failure");
 
 /** @typedef {import("./home-runtime").HomeRuntimeDependencies} RuntimeDependencies */
 /**
- * @typedef {import("./core-run-adapter").HomeCoreDependencies &
- * Omit<import("./port-recovery-adapter").HomePortDependencies, "connectedStatus"> &
- * Omit<import("./startup-environment-adapter").EnvironmentAdapterDependencies, "getDns" |
- * "showPacFeedback"> & Omit<import("./desktop-session-adapter").DesktopAdapterDependencies, "events"> &
- * Omit<import("./profile-observers-adapter").ProfileObserverAdapterDependencies, "connectedStatus"> &
- * import("./shortcut-adapter").ShortcutAdapterDependencies &
- * Omit<import("./startup-adapter").HomeStartupAdapterDependencies, "events" | "environment" | "desktop"> &
- * Omit<import("./network-adapter").NetworkAdapterDependencies, "setDns"> &
- * Omit<import("./desktop-observers-adapter").DesktopObserverAdapterDependencies, "systemProxyStatus"> &
- * Pick<import("./subscriptions").HomeSubscriptionDependencies, "mousetrap"> &
- * import("./public-content-controller").ContentAdapterDependencies} HomeCompositionCapabilities
+ * @typedef {RuntimeDependencies["core"] &
+ * Omit<RuntimeDependencies["ports"], "connectedStatus"> &
+ * Omit<RuntimeDependencies["environment"], "getDns" | "showPacFeedback"> &
+ * Omit<RuntimeDependencies["desktop"], "hasDnsChange"> &
+ * Omit<RuntimeDependencies["observers"], "connectedStatus"> &
+ * RuntimeDependencies["shortcuts"] &
+ * RuntimeDependencies["startup"] &
+ * Omit<RuntimeDependencies["network"], "restoreDns" | "hasDnsChange"> &
+ * Omit<RuntimeDependencies["desktopObservers"], "systemProxyStatus"> &
+ * Pick<RuntimeDependencies["events"], "mousetrap"> &
+ * RuntimeDependencies["content"]} HomeCompositionCapabilities
  */
 /**
  * @typedef {object} HomeCompositionValues
- * @property {Pick<import("../../core/native/repository-client").ProfilesRepositoryClient, "modificationTimes" | "readProfile" | "openDirectory">} profileFiles
+ * @property {Pick<import("../../core/native/repository-client").ProfilesRepositoryClient, "modificationTimes" | "readProfile" | "reviewProfile" | "openDirectory" | "loadAsync">} profileFiles
  * @property {{SYSTEM_PROXY: string | number | symbol}} proxyStatus
  * @property {typeof import("../../core/i18n/moment")} moment
  * @property {typeof import("../../../shared/core/time/cron-match").CronSchedule} cron
@@ -35,12 +36,12 @@ const { matchesCron } = require("../../../shared/core/time/cron-match");
  * HomeCompositionCapabilities["lodash"] & Pick<typeof import("lodash"), "isEqual" | "capitalize">,
  * runtimeProcess: {platform: NodeJS.Platform, arch: string}}} HomeCompositionDependencies
  */
-/** @typedef {{getDns: RuntimeDependencies["environment"]["getDns"], setDns: RuntimeDependencies["network"]["setDns"], showPacFeedback: RuntimeDependencies["environment"]["showPacFeedback"]}} HomeNetworkComposition */
+/** @typedef {{getDns: RuntimeDependencies["environment"]["getDns"], restoreDns: RuntimeDependencies["network"]["restoreDns"], hasDnsChange: RuntimeDependencies["network"]["hasDnsChange"], showPacFeedback: RuntimeDependencies["environment"]["showPacFeedback"]}} HomeNetworkComposition */
 
 // Adapt legacy page construction once; every behavior owner receives only its
 // named capability group and never the entire renderer composition object.
 /** @param {HomeCompositionDependencies} dependencies @param {HomeNetworkComposition} network */
-function createHomeRuntimeDependencies(dependencies, { getDns, setDns, showPacFeedback }) {
+function createHomeRuntimeDependencies(dependencies, { getDns, restoreDns, hasDnsChange, showPacFeedback }) {
     const {
         cache,
         keys,
@@ -83,12 +84,13 @@ function createHomeRuntimeDependencies(dependencies, { getDns, setDns, showPacFe
             showMessageBox,
             getLanguage,
             checkMixedPort,
+            readMixedPort: dependencies.readMixedPort,
             getPort,
             sleep,
             notify,
             connectedStatus: connectionStatus.CONNECTED
         },
-        subscriptions: {
+        events: {
             ipcRenderer: electron.ipcRenderer,
             mousetrap,
             window: globalThis.window,
@@ -97,13 +99,15 @@ function createHomeRuntimeDependencies(dependencies, { getDns, setDns, showPacFe
         updates: {
             profileFiles: dependencies.profileFiles,
             downloadProfile,
+            getLanguage,
             schedule: {
                 matchesCron: (expression, now) => matchesCron(cron, expression, moment(now)),
                 expired: (at, hours, now) => moment(at).add(hours, "hours").isBefore(moment(now))
             },
-            reportFailure: (url) => {
-                logger.warn(getLanguage().failUpdateUrlProfile());
-                notify(getLanguage().profileUpdateFail(), url);
+            reportFailure: (cause) => {
+                const labels = getLanguage();
+                logger.warn(labels.profileUpdateFail());
+                notify(labels.profileUpdateFail(), downloadFailure(labels, cause).message);
             }
         },
         environment: {
@@ -121,8 +125,19 @@ function createHomeRuntimeDependencies(dependencies, { getDns, setDns, showPacFe
             logger,
             getLanguage
         },
-        desktop: { electron, lodash, cache, keys, downloadProfile, notify, getLanguage, logger },
-        observers: { electron, logger, connectedStatus: connectionStatus.CONNECTED, getLanguage },
+        desktop: {
+            electron,
+            lodash,
+            cache,
+            keys,
+            downloadProfile,
+            notify,
+            getLanguage,
+            logger,
+            isWindows,
+            hasDnsChange
+        },
+        observers: { electron, logger, connectedStatus: connectionStatus.CONNECTED, getLanguage, notify },
         desktopObservers: {
             electron,
             scheduler,
@@ -132,7 +147,18 @@ function createHomeRuntimeDependencies(dependencies, { getDns, setDns, showPacFe
             keys
         },
         shortcuts: { electron, showMessageBox, getLanguage },
-        network: { yaml, cache, keys, getWlanInterfaces, detectInterface, setDns, isMacOS, lodash, logger },
+        network: {
+            yaml,
+            cache,
+            keys,
+            getWlanInterfaces,
+            detectInterface,
+            restoreDns,
+            hasDnsChange,
+            isMacOS,
+            lodash,
+            logger
+        },
         startup: { connectionStatus, cache, keys, notify, getLanguage }
     };
     return groups;

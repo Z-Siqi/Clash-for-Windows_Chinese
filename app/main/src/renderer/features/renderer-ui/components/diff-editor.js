@@ -6,14 +6,14 @@ const { markRaw, h, resolveComponent } = require("vue");
 const { defineComponent, defineOptions } = require("../component");
 const { useDialogRequest } = require("../dialog-request");
 
-/** @param {Pick<import("../component-dependencies").ComponentDependencies,"monaco"|"escCaptureComponent"|"hintComponent"|"platform"|"utilities"|"preferenceKeys"|"cache"|"getLanguage">} dependencies */
+/** @param {Pick<import("../component-dependencies").ComponentDependencies,"monaco"|"escCaptureComponent"|"hintComponent"|"platform"|"utilities"|"localStorageKeys"|"cache"|"getLanguage">} dependencies */
 function createDiffEditor({
     monaco,
     escCaptureComponent,
     hintComponent,
     platform,
     utilities,
-    preferenceKeys,
+    localStorageKeys,
     cache,
     getLanguage
 }) {
@@ -42,7 +42,7 @@ function createDiffEditor({
             },
             renderSideBySide(isEnabled) {
                 if (this.editor) this.editor.updateOptions({ renderSideBySide: isEnabled });
-                cache.put(preferenceKeys.IS_DIFF_EIDTOR_SEPARATED, isEnabled);
+                cache.put(localStorageKeys.IS_DIFF_EIDTOR_SEPARATED, isEnabled);
             }
         },
         computed: {
@@ -66,7 +66,7 @@ function createDiffEditor({
                 const request = this.beginDialog();
                 this.disposeEditor();
                 this.isShow = true;
-                this.renderSideBySide = !!cache.get(preferenceKeys.IS_DIFF_EIDTOR_SEPARATED);
+                this.renderSideBySide = !!cache.get(localStorageKeys.IS_DIFF_EIDTOR_SEPARATED);
                 this.originalChangeCode = change;
                 this.baseModel = markRaw(monaco.editor.createModel(base, "yaml"));
                 this.changeModel = markRaw(monaco.editor.createModel(change, "yaml"));

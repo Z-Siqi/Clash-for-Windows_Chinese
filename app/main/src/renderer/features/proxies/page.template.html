@@ -5,6 +5,9 @@
         :disabled="homeState.proxyBusy"
         @switch="handleModeSwitch"
     />
+    <div v-if="proxyReadFailed && currentMode !== 'direct'" class="proxy-read-error" role="status">
+        {{ labels.proxyReadFailed() }}
+    </div>
     <div ref="mixin-scroll-content" class="scroll-view" @scroll="handleListScroll">
         <div v-for="(group, groupIndex) in proxyInMode" :key="group.name" :data-proxy-group="group.name">
             <div class="proxy-list">
@@ -75,7 +78,7 @@
                             :class="{ selected: proxy.name === group.data.now, clickable: group.data.type === 'Selector' && !homeState.proxyBusy, flick: proxy.name === group.data.now && groupIndex === proxyBlinkIndex }"
                             :style="{ width: proxyItemWidth }"
                             :aria-disabled="String(group.data.type !== 'Selector' || !!homeState.proxyBusy)"
-                            @click="switchProxy(group.name, proxy.name, group.data.type !== 'Selector')"
+                            @click="switchProxy(group.name, proxy.name, group.data.type !== 'Selector', reportProxySelectionFailure)"
                             @contextmenu="handleProxyRightClick($event, proxy.name)"
                         >
                             <div class="indicator" />
@@ -117,7 +120,7 @@
             :width="navigatorWidth"
             @select="handleNavigateToGroup"
         />
-        <div v-if="proxyInMode.length === 0 && currentMode !== 'direct'" class="empty-hint">
+        <div v-if="!proxyReadFailed && proxyInMode.length === 0 && currentMode !== 'direct'" class="empty-hint">
             <div>{{ labels.noProxyGroupInProfile() }}</div>
             <div>
                 {{ labels.profileDescribeStart() }}

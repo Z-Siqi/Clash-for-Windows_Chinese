@@ -104,8 +104,11 @@ class HomeCoreRunController {
             },
             onCoreReady: async () => {
                 if (!this.current(before)) return;
+                // A concurrent ready() probe can start the initial apply first.
+                // status() then returns a stale sentinel, not an actual outage.
+                const probe = state.read();
                 const status = await actions.status();
-                if (this.current(before)) state.status(status);
+                if (this.current(probe, true)) state.status(status);
             },
             onServiceFallback: async () => {
                 if (!this.current(before)) return;
@@ -124,16 +127,36 @@ class HomeCoreRunController {
         state.mixedPort(result.mixedPort ?? -1);
         return result.connected ? statuses.connected : statuses.disconnected;
     }
-    async ready() {
-        const { time, actions, statuses, state } = this.dependencies;
+    /** @param {() => boolean} [wakeCurrent] */
+    async ready(wakeCurrent) {
+        const { time, actions, statuses, state, transport } = this.dependencies;
         const before = state.read();
+        const current = () => this.current(before, !!wakeCurrent) && (!wakeCurrent || wakeCurrent());
+        const changingMode = () => wakeCurrent && state.read().proxyOperation === "mode";
         const deadline = time.now() + (time.readinessTimeout ?? 30000);
-        while (this.current(before) && time.now() < deadline) {
-            const status = await actions.status();
-            if (!this.current(before)) return false;
-            if (status === statuses.connected) return true;
+        while (current() && time.now() < deadline) {
+            // Starting a profile apply would retire a mode PATCH or its pending
+            // preference write. Let the user's operation finish, then probe afresh.
+            if (changingMode()) {
+                await time.sleep(100);
+                continue;
+            }
+            // Startup publishes the mixed port. A wake probe is read-only, even if
+            // an old controller responds after the user switched profiles.
+            const connected = wakeCurrent
+                ? (
+                      await transport
+                          .create()
+                          .getStatus(transport.api())
+                          .catch(() => null)
+                  )?.connected
+                : (await actions.status()) === statuses.connected;
+            if (!current()) return false;
+            if (connected && !changingMode()) return true;
             await time.sleep(100);
         }
+        // Normal status polling must take over even while the window is hidden.
+        if (wakeCurrent && current() && !changingMode()) state.status(statuses.disconnected);
         return false;
     }
     dispose() {

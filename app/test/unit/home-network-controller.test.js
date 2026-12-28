@@ -133,3 +133,29 @@ test("proxy reset debounce belongs to the Home instance and cannot fire after te
     await queued();
     assert.deepEqual(item.records, []);
 });
+
+test("macOS DNS restoration reports false and exceptions, distinguishes no work, and confirms success", async () => {
+    for (const result of [true, false, Error("private failure")]) {
+        for (const custom of [false, true]) {
+            const item = fixture();
+            const changes = [];
+            item.dependencies.native.dns = async (servers) => {
+                changes.push(servers);
+                if (result instanceof Error) throw result;
+                return result;
+            };
+            item.state.userDns = ["127.0.0.1"];
+            item.state.settings = { isUsingResetDNSServers: custom, resetDNSServers: ["127.0.0.2"] };
+            item.state.dnsChanged = true;
+            assert.equal(await item.owner.resetDns(), undefined);
+            item.dependencies.platform.isMac = () => true;
+            item.state.dnsChanged = false;
+            assert.equal(await item.owner.resetDns(), undefined);
+            assert.deepEqual(changes, []);
+            item.state.dnsChanged = true;
+            assert.equal(await item.owner.resetDns(), result === true);
+            assert.deepEqual(changes, [[custom ? "127.0.0.2" : "127.0.0.1"]]);
+            assert.deepEqual(item.records, result === true ? [] : [["failed", "dns"]]);
+        }
+    }
+});

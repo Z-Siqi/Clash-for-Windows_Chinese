@@ -93,13 +93,17 @@ class ClashCoreProtocol {
         while (index < line.length) {
             while (index < line.length && whitespace(line[index])) index++;
             if (index === line.length) break;
-            const start = index;
-            while (index < line.length && line[index] !== "=" && !whitespace(line[index])) index++;
-            if (index === start || line[index] !== "=") return null;
-            const key = line.slice(start, index++);
+            const separator = line.indexOf("=", index);
+            if (separator <= index) return null;
+            const key = line.slice(index, separator);
+            if (/\s/.test(key)) return null;
+            index = separator + 1;
             let value = "";
             if (line[index] === '"') {
                 index++;
+                // Reject a missing terminator before constructing decoded text.
+                // The scanner still checks which quotes are actually escaped.
+                if (!line.includes('"', index)) return null;
                 let closed = false;
                 while (index < line.length) {
                     const character = line[index++];

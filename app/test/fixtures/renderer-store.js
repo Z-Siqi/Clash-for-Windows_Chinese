@@ -10,7 +10,7 @@ const { createTranslator } = require("../../main/src/shared/core/i18n/language")
 const { createJsonCache } = require("../../main/src/shared/core/storage/json-cache");
 const { createClashApi } = require("../../main/src/shared/core/network/clash-api");
 const { connectionStatus, proxyStatus } = require("../../main/src/renderer/features/application-state/status");
-const { preferenceKeys } = require("../../main/src/renderer/features/settings/preference-keys");
+const { localStorageKeys } = require("../../main/src/renderer/features/settings/local-storage-keys");
 const { createSettingsRepository } = require("../../main/src/shared/features/settings/settings-repository");
 const { createProfilesRepository } = require("../../main/src/shared/features/profiles/profiles-repository");
 const { createRendererAppModule, createRendererStore } = require("../../main/src/renderer/entry/create-renderer-store");
@@ -19,6 +19,7 @@ function buildStore({
     home,
     storage = new Map(),
     fileSystem = fs,
+    profilesRepository = createProfilesRepository({ fs: fileSystem, path, yaml }),
     controllerApi = createClashApi({ getClient: () => null }),
     controllerStreams = () => null,
     systemLanguage = "zh-CN"
@@ -31,7 +32,7 @@ function buildStore({
     const modifyState = Vue.reactive({ language: -1 });
     const app = createRendererAppModule({
         settingsRepository: createSettingsRepository({ fs: fileSystem, path, yaml }),
-        profilesRepository: createProfilesRepository({ fs: fileSystem, path, yaml }),
+        profilesRepository,
         path,
         yaml,
         controllerApi,
@@ -40,7 +41,7 @@ function buildStore({
         platform: process.platform,
         arch: process.arch,
         cache,
-        keys: preferenceKeys,
+        keys: localStorageKeys,
         connectionStatus,
         proxyStatus,
         systemLanguage,
@@ -59,7 +60,7 @@ function buildStore({
     return {
         store,
         cache,
-        keys: preferenceKeys,
+        keys: localStorageKeys,
         storage,
         connectionStatus,
         proxyStatus,

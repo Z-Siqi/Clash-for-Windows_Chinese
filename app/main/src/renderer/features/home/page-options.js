@@ -3,11 +3,12 @@
 
 const { IPC_CHANNELS } = require("../../../shared/core/ipc/contracts");
 
-const { createHomeOperationMethods } = require("./operation-workflow");
+const { createHomeOperationMethods, captureModeTarget } = require("./operation-workflow");
 const { createHomeWorkflowCapabilities } = require("./workflow-capabilities");
 const { createProfileMethods } = require("./profile-methods");
 const { createCoreMethods } = require("./core-methods");
 const { createProfileWatchOptions } = require("./profile-watch-options");
+const { canSavePreferences } = require("./profile-observers-adapter");
 const { createShortcutWatchOptions } = require("./shortcut-adapter");
 const { HomeRuntime } = require("./home-runtime");
 const { createMacDnsHelpers } = require("./mac-dns-client");
@@ -41,24 +42,31 @@ const { supportsScriptMode } = require("../../../shared/core/clash-core/core-cap
  * components: Record<string, import("vue").Component>,
  * keys: {MENU_ITEM_ORDER: string, IS_PIN_ENABLED: string},
  * showMessageBox: (options: Partial<import("electron").MessageBoxOptions>) => Promise<{response: number}>,
- * net: {isIP: (address: string) => number | boolean},
- * runMacCommand: import("./mac-dns-client").MacDnsDependencies["runMacCommand"],
+ * macDns: import("../../core/native/native-admin-client").DnsOperations,
  * createTunRuntime: () => ReturnType<typeof import("../../core/native/tun-client").createTunClient>,
  * createClashCoreRuntime: () => import("./core-run-controller").CoreTransport,
  * createRendererConfiguration: (view: HomeConfigurationHost) => HomeConfigurationRuntime,
  * refreshRendererProfile: (view: import("./page-views").HomePageView, dependencies: HomeRefreshDependencies) => Promise<unknown>,
- * refreshTapRuntime: (view: import("./page-views").HomePageView, installed?: boolean) => Promise<unknown>,
- * persistSelection: (dependencies: {
+ * refreshTapRuntime: (view: import("./page-views").HomePageView, request: {installed?:boolean,rebind?:boolean,current:()=>boolean}) => Promise<{success:boolean, superseded?:boolean}>,
+ * saveProxyGroupSelection: (dependencies: {
  *   getProfiles: () => import("../../../shared/core/ipc/contracts").ProfileList,
  *   clashApi: import("./page-views").HomePageView["clashApi"],
- *   changeProfile: (payload: {index: number, profile: import("../../../shared/core/ipc/contracts").ProfileEntry}) => Promise<unknown>
- * }) => Promise<void>,
+ *   choice?: {name:string,now:string},
+ *   activation: () => import("./page-views").HomePageView["profileActivation"],
+ *   current: () => boolean,
+ *   saveSelected: (selected: {name?:string,now?:string}[]) => Promise<unknown>
+ * }) => Promise<boolean|void>,
+ * pendingProxySelectionTime: (api: object, capture?:(changes:ReadonlyMap<string,string>)=>void) => string|undefined,
  * invalidateRendererProfile?: (view: import("./page-views").HomePageView) => void,
+ * reviewPendingProfile: (view: import("./page-views").HomePageView, readFailure:string, network:boolean, matchesDownload?:import("../../../shared/core/network/profile-refresh-state").ProfileCandidate["matchesDownload"],current?:()=>boolean,reviewFile?:HomePageDependencies["profileFiles"]["reviewProfile"]) => Promise<"reload"|"verified"|"deferred"|"different">|undefined,
+ * verifyProfileSource: (view: import("./page-views").HomePageView,time:string,read:HomeRefreshDependencies["readProfileSource"]) => Promise<false|string>,
+ * recheckRunningProfile: (view: import("./page-views").HomePageView,read:HomeRefreshDependencies["readProfileSource"],review:{current:()=>boolean,message:string}) => Promise<void>,
  * openCoreLog: (folder: boolean) => unknown,
  * startUserProcesses: () => Promise<unknown>,
  * prepareMixin: (settings: {mixinType?: unknown, mixinText?: unknown, mixinCode?: unknown}) => Promise<unknown>,
- * profileNetworkEffects: {hasTap: () => Promise<boolean>, renewDhcp: () => Promise<unknown>, invalidateTap?: () => void},
+ * profileNetworkEffects: {hasTap: () => Promise<boolean|null>, renewDhcp: () => Promise<unknown>, invalidateTap?: () => void},
  * runMixin: (payload: unknown) => Promise<unknown>,
+ * verifySavedMixin: (code: string) => Promise<boolean>,
  * hash: (value: string) => string,
  * yaml: typeof import("yaml"),
  * httpClient: typeof import("axios").default
@@ -66,17 +74,24 @@ const { supportsScriptMode } = require("../../../shared/core/clash-core/core-cap
  */
 /**
  * @typedef {object} HomeRefreshDependencies
+ * @property {import("../../../shared/core/network/profile-refresh-state").ProfileCandidate} [candidate]
+ * @property {string} [pendingProxySelectionTime]
+ * @property {ReadonlyMap<string,string>} [pendingProxyChoices]
+ * @property {()=>{enabled:boolean}|undefined} [wifiTun]
  * @property {NodeJS.Platform} platform
  * @property {HomePageDependencies["yaml"]} yaml
  * @property {HomePageDependencies["hash"]} hash
- * @property {(addresses: string[]) => Promise<unknown>} setDns
+ * @property {(addresses: string[],current?:()=>boolean) => Promise<unknown>} setDns
  * @property {() => Promise<number>} getPort
  * @property {HomePageDependencies["getLanguage"]} getLanguage
  * @property {HomePageDependencies["profileNetworkEffects"]} profileNetworkEffects
  * @property {HomePageDependencies["runMixin"]} runMixin
  * @property {HomePageDependencies["profileFiles"]["readProfile"]} readProfileSource
+ * @property {{load: HomePageDependencies["profileFiles"]["loadAsync"], sleep: HomePageDependencies["sleep"], verifyMixin: HomePageDependencies["verifySavedMixin"], current: () => boolean}} [savedRetry]
+ * @property {{load: HomePageDependencies["profileFiles"]["loadAsync"], sleep: HomePageDependencies["sleep"]}} [disableStartupTun]
  * @property {() => void} onDisconnectCleanupError
  * @property {(stage: string, milliseconds: number) => void} onTiming
+ * @property {(code: unknown) => void} onUnconfirmedPut
  * @property {{axios: HomePageDependencies["httpClient"], yaml: HomePageDependencies["yaml"], notify: (title: string, body?: string, silent?: boolean) => unknown}} mixinHelpers
  * @property {{tunInterface: string, tapInterface: string}} messages
  */
@@ -91,13 +106,12 @@ function createHomePageOptions(dependencies) {
         logger,
         notify,
         showMessageBox,
-        net,
-        runMacCommand,
+        macDns,
         getLanguage,
-        persistSelection,
+        saveProxyGroupSelection,
         isWindows
     } = dependencies;
-    const { setDns, getDns } = createMacDnsHelpers({ runMacCommand, net });
+    const { setDns, getDns, restoreDns, hasDnsChange } = createMacDnsHelpers(macDns);
     const showPacFeedback = createPacFeedback({ getLanguage, showMessageBox });
     const stateOptions = createHomeStateOptions({ getLanguage, connectionStatus });
     const storeBindings = createHomeStoreBindings(Vuex);
@@ -105,18 +119,21 @@ function createHomePageOptions(dependencies) {
     const runtimes = new WeakMap();
     /** @param {import("./home-runtime").HomeRuntimeHost} home */
     function runtime(home) {
-        if (!runtimes.has(home))
-            runtimes.set(
-                home,
-                new HomeRuntime(home, createHomeRuntimeDependencies(dependencies, { getDns, setDns, showPacFeedback }))
-            );
-        return /** @type {HomeRuntime} */ (runtimes.get(home));
+        const existing = runtimes.get(home);
+        if (existing) return existing;
+        const owner = new HomeRuntime(
+            home,
+            createHomeRuntimeDependencies(dependencies, { getDns, restoreDns, hasDnsChange, showPacFeedback })
+        );
+        runtimes.set(home, owner);
+        return owner;
     }
     const desktopWatches = createDesktopWatchOptions(
         (home) => runtime(/** @type {import("./home-runtime").HomeRuntimeHost} */ (home)).desktopObservers
     );
     const profileWatches = createProfileWatchOptions(
-        (home) => runtime(/** @type {import("./home-runtime").HomeRuntimeHost} */ (home)).observers
+        (home) => runtime(/** @type {import("./home-runtime").HomeRuntimeHost} */ (home)).observers,
+        dependencies
     );
 
     return {
@@ -124,7 +141,7 @@ function createHomePageOptions(dependencies) {
         components,
         /** @this {import("./page-views").HomePageView} */
         provide() {
-            return createHomeWorkflowCapabilities(this);
+            return createHomeWorkflowCapabilities(this, () => runtime(this).observers.wakePending);
         },
         /** @this {import("./page-views").HomePageView} */
         beforeUnmount() {
@@ -134,7 +151,7 @@ function createHomePageOptions(dependencies) {
         data: stateOptions.data,
         watch: {
             ...desktopWatches,
-            ...createShortcutWatchOptions(electron, notify),
+            ...createShortcutWatchOptions(electron, notify, dependencies.getLanguage),
             ...profileWatches,
             // Both owners observe controller changes; a spread would silently
             // replace native connection publication with the profile observer.
@@ -146,7 +163,17 @@ function createHomePageOptions(dependencies) {
             ...createHomeRuntimeMethods(runtime),
             ...createProfileMethods(dependencies, runtime, setDns),
             ...createCoreMethods(dependencies),
-            ...createHomeOperationMethods({ electron, getLanguage, notify, prepareMixin: dependencies.prepareMixin }),
+            ...createHomeOperationMethods({
+                electron,
+                getLanguage,
+                notify,
+                prepareMixin: dependencies.prepareMixin,
+                onIdle: (home) => {
+                    const owner = runtimes.get(/** @type {import("./page-views").HomePageView} */ (home));
+                    if (owner?.startup.awaitingConnection && owner.home.clashStatus === connectionStatus.CONNECTED)
+                        owner.events.dispatch(() => owner.resumeStartup(true));
+                }
+            }),
 
             /** @this {import("./page-views").HomePageView} */
             async breakConnections(/** @type {string} */ proxyName) {
@@ -171,12 +198,35 @@ function createHomePageOptions(dependencies) {
                 }
             },
             /** @this {import("./page-views").HomePageView} */
-            persistSelectedProxy() {
-                return persistSelection({
+            async persistSelectedProxy(
+                /** @type {string|undefined} */ group = undefined,
+                /** @type {string|undefined} */ node = undefined
+            ) {
+                const { clashApi, profilesPath, profileApplyRevision, coreRunRevision } = this;
+                const { time, url, headers } = this.pfs.files[this.pfs.index] || {};
+                const current = () =>
+                    !this.stopping &&
+                    canSavePreferences(this, time) &&
+                    !this.profileApplyCount &&
+                    this.clashApi === clashApi &&
+                    this.profilesPath === profilesPath &&
+                    this.coreRunRevision === coreRunRevision &&
+                    this.profileApplyRevision === profileApplyRevision &&
+                    this.pfs.files[this.pfs.index]?.time === time &&
+                    this.pfs.files[this.pfs.index]?.url === url &&
+                    (this.pfs.files[this.pfs.index]?.headers ?? "") === (headers ?? "");
+                if (!time || !current()) return;
+                const saved = await saveProxyGroupSelection({
                     getProfiles: () => this.pfs,
-                    clashApi: this.clashApi,
-                    changeProfile: (payload) => this.changeProfile(payload)
+                    clashApi,
+                    choice: group && node ? { name: group, now: node } : undefined,
+                    activation: () => this.profileActivation,
+                    current,
+                    saveSelected: async (selected) =>
+                        current() && this.patchProfile({ time, patch: { selected }, current })
                 });
+                if (saved === false && current())
+                    notify(getLanguage().error(), getLanguage().profileProxyUnsaved(), { silent: false });
             },
             /** @this {import("./page-views").HomePageView} */
             runTrayScript() {
@@ -206,13 +256,44 @@ function createHomePageOptions(dependencies) {
                 await this.checkMixedPortConflict();
             },
             /** @this {import("./page-views").HomePageView} */
-            async switchMode(/** @type {string} */ mode) {
-                const result = await this.setMode({ mode });
-                await this.$nextTick?.();
-                // Hold the operation through optional connection cleanup and the
-                // saved profile mode, not just the controller's PATCH response.
-                await this.modeChangeTask;
-                return result;
+            async switchMode(/** @type {string} */ mode, persist = true) {
+                // Settings and compatibility changes can call this directly,
+                // outside the tray and proxy page's operation lock.
+                if (this.modeWritePending || (persist && this.profileApplyCount)) return false;
+                const { current, time, selected } = captureModeTarget(this, persist);
+                const previousTask = this.modeChangeTask;
+                this.modeWritePending = true;
+                if (!persist) this.applyingProfileMode = true;
+                try {
+                    const result = await this.setMode({ mode, current });
+                    await this.$nextTick?.();
+                    if (!current() || result === false) return false;
+                    if (persist && this.mode && time && !canSavePreferences(this, time))
+                        throw Error(getLanguage().profileModeUnassigned());
+                    // Vue does not notify the watcher when the confirmed mode
+                    // stays the same. Retry a failed preference, not an old task.
+                    if (this.modeChangeTask !== previousTask) {
+                        if ((await this.modeChangeTask) === false && current())
+                            throw Error(getLanguage().profileModeUnsaved());
+                    } else if (persist && time && this.mode && selected()?.mode !== this.mode) {
+                        try {
+                            if (
+                                (await this.patchProfile({
+                                    time,
+                                    patch: { mode: this.mode },
+                                    current: () => current() && canSavePreferences(this, time)
+                                })) === false
+                            )
+                                throw Error();
+                        } catch {
+                            throw Error(getLanguage().profileModeUnsaved());
+                        }
+                    }
+                    return current() ? result : false;
+                } finally {
+                    this.modeWritePending = false;
+                    if (!persist) this.applyingProfileMode = false;
+                }
             },
             /** @this {import("./page-views").HomePageView} */
             showLogsFolder(openFolder = false) {
@@ -244,10 +325,18 @@ function createHomePageOptions(dependencies) {
             /** @this {import("./page-views").HomePageView} */
             async quit() {
                 logger.info(getLanguage().appExiting());
+                this.invalidateProfileRefresh();
+                if (this.isInitializing) runtime(this).coordination.finish(this, { success: false, message: null });
                 await this.killClashCore().catch(() => {
                     /* Window teardown must continue when the core is already stopped. */
                 });
-                await this.resetDNS();
+                try {
+                    if ((await this.resetDNS()) === false)
+                        notify(getLanguage().error(), getLanguage().profileDnsFailed(), { silent: false });
+                } catch {
+                    // Notification failure must not skip proxy cleanup or the exit acknowledgement.
+                    logger.warn("Could not confirm DNS cleanup on exit");
+                }
                 try {
                     if (this.isSystemProxyOn) await this.$setSystemProxy(false, this.confData);
                 } finally {

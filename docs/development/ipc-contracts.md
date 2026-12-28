@@ -13,13 +13,22 @@ semantic clients or an explicitly scoped dependency contract. The classes under
 `renderer/core/native` own cancellation IDs, subscriptions, activity and cleanup;
 their factories preserve bound methods for existing composition callers.
 
-Main composition passes `createAuthorizedIpcMain` to registrations. It retains
-the dashboard sender and main-frame checks. The isolated indicator retains only
-its existing fixed Show action. Structural validation follows authorization;
-it does not authorize a path, core, service, URL or operation. Invalid invoke
-arguments reject and invalid one-way requests are ignored. Repository reads and
-writes use asynchronous requests; the renderer exposes no synchronous IPC API. No diagnostic includes
-request values or controller credentials.
+## Sender and document lifetime
+
+`main/entry/register-application-capabilities.js` wires the feature
+registrations. `main/core/native/authorized-ipc.js` checks both the sending
+WebContents and its current main frame. The dashboard is the normal requester.
+The speed indicator has one exception. Its own current main frame can invoke
+`WINDOW_CONTROL` with exactly one argument, `"show"`. It cannot hide or toggle
+the dashboard. The same request name is available to the dashboard with its
+own argument set. Check the caller as well as the channel name.
+
+After authorization, invalid invoke arguments reject and invalid one-way
+requests are ignored. No schema authorizes a path, core, service or URL.
+Long-running operations also check whether their original caller still owns
+the work. A frame replacement, a retired core or a new directory can invalidate
+a pending result even if its shape is valid. Keep diagnostics free of request
+values, comparison digests and credentials.
 
 Main event producers call `sendToRenderer`, which validates the event schema
 before sending. Renderer subscriptions validate again before calling feature
@@ -33,6 +42,41 @@ shared catalog. An execution test verifies the channel-specific listener, fixed
 click message, argument guard and absence of a page-world bridge. The indicator
 loads the packaged, script-free `static/indicator.html` with a restrictive CSP.
 Frames travel through the dedicated preload without writing temporary files.
+
+## Conditional writes and notifications
+
+The [reference](ipc-reference.md) lists wire shapes. These fields narrow
+existing operations. They do not grant extra file or network access.
+
+| Request or event | Meaning at the receiver |
+| --- | --- |
+| `CFW_REPOSITORY` | A strict `settings-load` with `requireReadable` distinguishes a verified read from startup defaults. A `settings-save` with `createOnly` needs the host's interrupted first-creation evidence. See [preference recovery](../architecture/electron.md#settings-files-and-background-jobs). |
+| `CORE_CONFIG` | `update-value` accepts `expectedMixedPort` only for a conditional mixed-port change. It checks the saved value, including legacy zero or a missing key. The comparison does not permit entering zero as a manual port. |
+| `PROFILE_DOWNLOAD` | Current callers targeting a saved file pass its `time` and `headersDigest`. The host checks for a changed source before processing. A legacy request without the digest cannot detect a header-only change at that boundary. Keep the check in new code. The digest compares saved header text. It neither authenticates a request nor supplies the outgoing `headersString`. A pasted URL or protocol import does not automatically send saved account headers. |
+| `PROFILES_REPOSITORY` | A conditional `save` includes a `previous` snapshot for the list operation. A source digest can bind it to the expected file contents. A list index alone cannot identify a downloaded file after reordering. |
+| `PROFILE_FILES` and `PROFILE_FILES_CHANGED` | A structured `write-profile` may carry a positive safe-integer `editId`. A matching event identifies that edit, and `"download"` identifies a known download. A `"replaced-edit"` event carries the superseded ID while the replacement still needs a normal reload. A plain filename retains normal observation for older callers and external edits. Origin hints only avoid duplicate refreshes. |
+
+`read-profile` normally returns text. For a failed startup or wake refresh,
+`review: true` requests a stable read with two in-memory comparison values.
+The host checks the frame, directory, saved entry and file on each request.
+Passing the last `version` as `review` returns `null` if the file still matches,
+avoiding a second body read. Otherwise the host verifies the open file and
+its directory entry before returning `source`, `version` and `writeVersion`.
+An access-time change alone does not count as a save. A change in metadata
+alone can require a fresh body check even when `writeVersion` is unchanged.
+If opening or checking the file fails after the initial identity check, the
+host can return only `unavailable`. Pass this value back as `review` to avoid
+reopening the same failed file on access notifications. A new write time,
+size or file identity permits another body check. Keep the failure visible
+until a verified change or an explicit retry. No comparison value grants
+access. Never log or persist them.
+
+Use `app/test/unit/repository-ipc.test.js`, `profile-download-ipc.test.js`
+and `profile-file-watchers.test.js` for host checks. Pair these with
+`app/test/unit/profile-file-monitor.test.js` and the real renderer callers.
+Verify an accepted request and the same arguments from an obsolete or
+unauthorized frame. A rejected case must leave the target and any worker
+launch count unchanged.
 
 ## Adding or changing a contract
 

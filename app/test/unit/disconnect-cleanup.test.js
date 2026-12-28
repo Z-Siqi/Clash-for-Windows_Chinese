@@ -73,6 +73,29 @@ test("unsuccessful proxy disable preserves every connection", async () => {
     assert.deepEqual(h.closed, []);
 });
 
+test("an empty snapshot is valid only on a successful response with an explicit list or null", async () => {
+    for (const scope of ["tunnel", "system"]) {
+        for (const [status, data, errors] of [
+            [200, { connections: null }, 0],
+            [200, { connections: [] }, 0],
+            [403, { connections: null }, 1],
+            [503, { connections: [] }, 1],
+            [200, {}, 1],
+            [200, null, 1],
+            [200, Object.create({ connections: null }), 1],
+            [200, { connections: {} }, 1],
+            [200, { connections: false }, 1]
+        ]) {
+            const h = setup();
+            h.api.getConnections = async () => ({ status, data });
+            const finish = await prepareDisconnectCleanup({ ...h.options, scope });
+            await finish(true);
+            assert.equal(h.errors.length, errors);
+            assert.deepEqual(h.closed, []);
+        }
+    }
+});
+
 test("controller failures do not block proxy disable and never report request credentials", async () => {
     const h = setup();
     h.api.getConnections = async () => {

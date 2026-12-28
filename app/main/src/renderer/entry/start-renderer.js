@@ -50,7 +50,7 @@ function startRenderer({
             electron: runtime.electron,
             platform: runtime.platform,
             utilities: runtime.utilities,
-            preferenceKeys: runtime.keys,
+            localStorageKeys: runtime.keys,
             cache: runtime.cache,
             store: runtime.store,
             publicContent: runtime.publicContent,

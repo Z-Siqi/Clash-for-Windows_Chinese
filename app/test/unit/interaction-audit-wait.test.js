@@ -4,7 +4,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const vm = require("node:vm");
 const { waitForAuditCondition } = require("../fixtures/electron-security-smoke/interaction-audit");
-const { createServerPageWorkflow } = require("../../main/src/renderer/features/profiles/server-page-workflow");
+const { createProfilesPageOptions } = require("../../main/src/renderer/features/profiles/profiles-page-options");
 
 test("the serialized audit waits for the real Diff selector after a delayed repository read", async () => {
     let finishRead, cancelSelector;
@@ -12,7 +12,7 @@ test("the serialized audit waits for the real Diff selector after a delayed repo
     const read = new Promise((resolve) => {
         finishRead = resolve;
     });
-    const workflow = createServerPageWorkflow({
+    const workflow = createProfilesPageOptions({
         profileFiles: { readDiff: () => read },
         getLanguage: () => ({
             initDiffFiles: () => "Initialize",

@@ -38,7 +38,7 @@ const { getMonacoRuntime } = require("./monaco-runtime");
  * > & {
  *     windowObject: import("./runtime-types").RendererWindow;
  *     documentObject: Document;
- *     preferenceKeys: import("./runtime-types").Runtime["keys"];
+ *     localStorageKeys: import("./runtime-types").Runtime["keys"];
  *     editorLanguagesOverride?: ReturnType<typeof installEditorLanguage>;
  * }} options
  */
@@ -49,7 +49,7 @@ function createSharedComponents({
     electron,
     platform,
     utilities,
-    preferenceKeys,
+    localStorageKeys,
     cache,
     store,
     publicContent,
@@ -88,7 +88,7 @@ function createSharedComponents({
             utilities,
             escCaptureComponent: EscCapture,
             hintComponent: Hint,
-            preferenceKeys,
+            localStorageKeys,
             cache,
             electron,
             getLanguage,
@@ -107,7 +107,7 @@ function createSharedComponents({
             }),
             diff: createDiffEditor({
                 ...editorCommon,
-                preferenceKeys
+                localStorageKeys
             }),
             dns: createDns({
                 ...common,

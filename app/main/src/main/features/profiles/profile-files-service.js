@@ -3,16 +3,18 @@
 const { FileOperationQueue } = require("../../core/storage/file-operation-queue");
 const { DashboardDocumentLifetime } = require("../../core/native/dashboard-document-lifetime");
 const { writeAtomicAsync } = require("../../../shared/core/storage/atomic-file");
+const { profileSourceDigest } = require("../../../shared/core/storage/profile-source-digest");
 const { readBoundedTextAsync } = require("../../core/storage/read-bounded-text");
 
 /** @typedef {import('../../../shared/features/profiles/profiles-repository').ProfileList} ProfileList */
 /** @typedef {import('../../core/native/authorized-ipc').MainIpcEvent & {sender:import('./profile-file-watchers').WatchSender & import('../../core/native/dashboard-document-lifetime').DocumentOwner & {mainFrame:unknown}}} ProfileEvent */
-/** @typedef {{home:string,profilesPath:string,time:string,source?:string,sourceTime?:string}} ProfileFileRequest */
+/** @typedef {{home:string,profilesPath:string,time:string,source?:string,sourceTime?:string,editId?:number,review?:true|string}} ProfileFileRequest */
+/** @typedef {{stat:import("node:fs").BigIntStats,digest:string}} PublishedDownload */
 /**
  * @typedef {{fs:typeof import('node:fs'),path:typeof import('node:path'),
- * directories:import('../../core/storage/repository-directories').RepositoryDirectories,
+ * platform:string,directories:import('../../core/storage/repository-directories').RepositoryDirectories,
  * profiles:{loadAsync:(folder:string)=>Promise<ProfileList>,cleanup:(folder:string,action:(profiles:ProfileList,
- * canDelete:()=>boolean)=>Promise<number>)=>Promise<number>},
+ * canDelete:()=>boolean,unchanged:()=>Promise<boolean>)=>Promise<number>)=>Promise<number>},
  * watchers:import('./profile-file-watchers').ProfileFileWatchers,uuid:()=>string,
  * getMainWindow:()=>{webContents:ProfileEvent['sender']}|null|undefined,
  * shell:{openPath:(file:string)=>Promise<string>,showItemInFolder:(file:string)=>unknown},
@@ -27,11 +29,50 @@ function isDownloadedProfileTime(time) {
     );
 }
 
+/** @param {import("node:fs").BigIntStats} stat @param {PublishedDownload} published */
+function sameDownload(stat, published) {
+    const original = published.stat;
+    return (
+        stat.isFile() &&
+        !stat.isSymbolicLink() &&
+        stat.nlink === 1n &&
+        stat.ino !== 0n &&
+        stat.dev === original.dev &&
+        stat.ino === original.ino &&
+        stat.size === original.size &&
+        stat.mtimeNs === original.mtimeNs &&
+        stat.birthtimeNs === original.birthtimeNs
+    );
+}
+
+// Access times can change as a result of this read. A change in ctime alone
+// calls for another body comparison, but does not establish a new save.
+/** @param {import("node:fs").BigIntStats} stat */
+function fileStamp(stat) {
+    const identity = [stat.ino, stat.birthtimeNs, stat.mtimeNs];
+    if (
+        !stat.isFile() ||
+        stat.isSymbolicLink() ||
+        stat.nlink !== 1n ||
+        ![...identity, stat.ctimeNs].every((value) => typeof value === "bigint" && value > 0n) ||
+        typeof stat.size !== "bigint" ||
+        stat.size < 0n
+    )
+        throw Error("Unavailable profile file identity");
+    return [...identity, stat.size].join("/");
+}
+
+/** @param {import("node:fs").BigIntStats} stat */
+function writeIdentity(stat) {
+    if (typeof stat.dev !== "bigint" || stat.dev <= 0n) throw Error("Unavailable profile volume");
+    return stat.dev + "/" + fileStamp(stat);
+}
+
 /** Owns profile content, diff files and watcher lifetimes within authorized roots. */
 class ProfileFilesService {
     #content = new FileOperationQueue();
     #indexGeneration = 0;
-    /** @type {Map<string,{sender:ProfileEvent["sender"],file:string,expires:number,dev:bigint,ino:bigint,size:bigint,mtimeNs:bigint}>} */
+    /** @type {Map<string,PublishedDownload & {sender:ProfileEvent["sender"],expires:number,current:()=>void}>} */
     #downloads = new Map();
     indexWriteAccepted() {
         this.#indexGeneration++;
@@ -46,22 +87,25 @@ class ProfileFilesService {
      * Called only by the download job owner with the name minted for that job.
      * A failed identity check leaves the file untouched.
      * @param {ProfileEvent} event @param {string} home @param {string} profilesPath @param {string} time
+     * @param {PublishedDownload} publication
      */
-    async authorizeDownload(event, home, profilesPath, time) {
+    async authorizeDownload(event, home, profilesPath, time, publication) {
         const current = this.#request(event);
-        if (!isDownloadedProfileTime(time)) return;
+        if (!isDownloadedProfileTime(time) || !publication?.stat || !publication.digest) return;
         const { directories, fs, path } = this.dependencies;
         const folder = await directories.profiles(await directories.home(home), profilesPath);
         const file = await this.#file(folder, time);
         const stat = await fs.promises.lstat(file, { bigint: true });
         const resolved = await fs.promises.realpath(file);
-        current();
+        // A later occupant can already be at this name before authorization.
+        // Only the checked temporary file was ever owned by the download job.
         if (
-            !stat.isFile() ||
-            stat.isSymbolicLink() ||
-            directories.normalize(resolved) !== directories.normalize(path.resolve(file))
+            !sameDownload(stat, publication) ||
+            directories.normalize(resolved) !== directories.normalize(path.resolve(file)) ||
+            (await profileSourceDigest(await readBoundedTextAsync({ fs, file }))) !== publication.digest
         )
             return;
+        current();
         const now = Date.now();
         for (const [key, value] of this.#downloads) if (value.expires <= now) this.#downloads.delete(key);
         while (this.#downloads.size >= 64) {
@@ -71,12 +115,10 @@ class ProfileFilesService {
         }
         this.#downloads.set(directories.normalize(file), {
             sender: event.sender,
-            file,
+            current,
             expires: now + 120000,
-            dev: stat.dev,
-            ino: stat.ino,
-            size: stat.size,
-            mtimeNs: stat.mtimeNs
+            stat,
+            digest: publication.digest
         });
     }
     /** @param {ProfileEvent} event */
@@ -134,13 +176,14 @@ class ProfileFilesService {
                 key,
                 action: () =>
                     profiles
-                        .cleanup(folder, async (list, canDelete) => {
+                        .cleanup(folder, async (list, canDelete, unchanged) => {
                             const grant = this.#downloads.get(key);
                             if (!grant || grant.sender !== sender || grant.expires <= Date.now()) {
                                 if (grant?.expires && grant.expires <= Date.now()) this.#downloads.delete(key);
                                 return 0;
                             }
-                            if (list.files.some((profile) => profile.time === time)) {
+                            // A case variant can also refer to this file.
+                            if (list.files.some((profile) => profile.time.toLowerCase() === time.toLowerCase())) {
                                 this.#downloads.delete(key);
                                 return 0;
                             }
@@ -152,26 +195,34 @@ class ProfileFilesService {
                                 throw error;
                             }
                             if (
-                                !stat.isFile() ||
-                                stat.isSymbolicLink() ||
-                                stat.dev !== grant.dev ||
-                                stat.ino !== grant.ino ||
-                                stat.size !== grant.size ||
-                                stat.mtimeNs !== grant.mtimeNs ||
+                                !sameDownload(stat, grant) ||
+                                stat.ctimeNs !== grant.stat.ctimeNs ||
                                 !canDelete() ||
                                 generation !== this.#indexGeneration
                             )
                                 return 0;
-                            // The grant covers one directory entry. Profile names exclude
-                            // short-name aliases, but case variants can refer to this file.
+                            if ((await profileSourceDigest(await readBoundedTextAsync({ fs, file }))) !== grant.digest)
+                                return 0;
+                            if (!(await unchanged())) {
+                                if (this.#downloads.get(key) === grant) this.#downloads.delete(key);
+                                return 0;
+                            }
+                            const final = await fs.promises.lstat(file, { bigint: true });
                             if (
-                                stat.nlink !== 1n ||
-                                stat.ino === 0n ||
-                                list.files.some((entry) => entry.time.toLowerCase() === time.toLowerCase())
+                                !sameDownload(final, grant) ||
+                                final.ctimeNs !== grant.stat.ctimeNs ||
+                                this.#downloads.get(key) !== grant ||
+                                grant.expires <= Date.now()
                             )
                                 return 0;
                             if (!canDelete() || generation !== this.#indexGeneration) return 0;
                             assertCurrent();
+                            try {
+                                grant.current();
+                            } catch {
+                                this.#downloads.delete(key);
+                                return 0;
+                            }
                             await fs.promises.unlink(file);
                             this.#downloads.delete(key);
                             return 1;
@@ -180,32 +231,144 @@ class ProfileFilesService {
             };
         });
     }
-    /** @param {'read-profile'|'write-profile'} operation @param {ProfileFileRequest} request @param {()=>void} assertCurrent */
-    #profileContent(operation, request, assertCurrent) {
+    /** @param {string} folder @param {string} time */
+    async #contentTarget(folder, time) {
+        const { fs, path, directories } = this.dependencies;
+        const file = await this.#file(folder, time);
+        let canonical = file;
+        try {
+            canonical = await fs.promises.realpath(file);
+        } catch (error) {
+            if (!(error instanceof Error) || !("code" in error) || error.code !== "ENOENT") throw error;
+        }
+        return { file, key: directories.normalize(path.resolve(canonical)) };
+    }
+    /** @param {string} file @param {true|string} previous @param {()=>void} assertCurrent */
+    async #reviewFile(file, previous, assertCurrent) {
+        const { fs, platform } = this.dependencies;
+        const open = () => fs.promises.open(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+        // Windows Node 22.12 can omit the volume in lstat. A fresh handle
+        // must identify the path each time, including before a cached return.
+        let volumeFromHandle = false;
+        const pathStat = async () => {
+            const path = await fs.promises.lstat(file, { bigint: true });
+            if (platform !== "win32" || path.dev !== 0n) return path;
+            const stamp = fileStamp(path);
+            volumeFromHandle = true;
+            assertCurrent();
+            const probe = await open();
+            try {
+                const stat = await probe.stat({ bigint: true });
+                if (fileStamp(stat) !== stamp || stat.ctimeNs !== path.ctimeNs)
+                    throw Error("Profile changed during review");
+                return stat;
+            } finally {
+                await probe.close();
+                assertCurrent();
+            }
+        };
+        const before = await pathStat();
+        const identity = writeIdentity(before);
+        const version = await profileSourceDigest(`${identity}/${before.ctimeNs}`);
+        const writeVersion = await profileSourceDigest(identity);
+        const verify = (/** @type {import("node:fs").BigIntStats} */ stat) => {
+            if (writeIdentity(stat) !== identity || stat.ctimeNs !== before.ctimeNs)
+                throw Error("Profile changed during review");
+            assertCurrent();
+        };
+        assertCurrent();
+        if (version === previous || writeVersion === previous) {
+            if (volumeFromHandle) verify(await pathStat());
+            return null;
+        }
+        try {
+            const handle = await open();
+            try {
+                verify(await handle.stat({ bigint: true }));
+                const source = await handle.readFile("utf8");
+                verify(await handle.stat({ bigint: true }));
+                verify(await pathStat());
+                return { source, version, writeVersion };
+            } finally {
+                await handle.close();
+                assertCurrent();
+            }
+        } catch {
+            // A failed read can itself trigger more access notifications.
+            // Skip this attempt's file only. A replacement needs a fresh check.
+            assertCurrent();
+            return { unavailable: writeVersion };
+        }
+    }
+    /** @param {'read-profile'|'write-profile'} operation @param {ProfileFileRequest} request @param {()=>void} assertCurrent @param {ProfileEvent["sender"]} sender */
+    #profileContent(operation, request, assertCurrent, sender) {
         const { fs, path, directories, profiles } = this.dependencies;
         const source = operation === "write-profile" ? this.#source(request.source) : undefined;
+        const { editId } = request;
+        if (editId !== undefined && (source === undefined || !Number.isSafeInteger(editId) || editId < 1))
+            throw Error("Invalid profile edit");
         return this.#content.run(async () => {
             const home = await directories.home(request.home),
                 folder = await directories.profiles(home, request.profilesPath);
             const list = await profiles.loadAsync(folder);
             if (!list.files.some((profile) => profile.time === request.time)) throw Error("Unknown profile");
-            const file = await this.#file(folder, request.time);
-            let canonical = file;
-            try {
-                canonical = await fs.promises.realpath(file);
-            } catch (error) {
-                if (!(error instanceof Error) || !("code" in error) || error.code !== "ENOENT") throw error;
-            }
+            // On Windows even realpath can deny a concurrent rename. Queue a
+            // known name first, then authorize it after its previous writer.
+            const requested = directories.normalize(path.resolve(folder, request.time));
+            const target = this.#content.hasPending(requested)
+                ? undefined
+                : await this.#contentTarget(folder, request.time);
+            const key = target?.key ?? requested;
+            const authorized = this.#content.hasPending(key) ? undefined : target;
             assertCurrent();
             return {
-                key: directories.normalize(path.resolve(canonical)),
+                key,
                 action: async () => {
                     assertCurrent();
-                    if (source === undefined) return fs.promises.readFile(file, "utf8");
-                    const current = await profiles.loadAsync(folder);
-                    if (!current.files.some((profile) => profile.time === request.time)) throw Error("Unknown profile");
+                    // A settings edit or list removal can finish while this
+                    // operation waits behind another writer to the same file.
+                    if (!authorized) {
+                        const active = await directories.profiles(
+                            await directories.home(request.home),
+                            request.profilesPath
+                        );
+                        if (directories.normalize(active) !== directories.normalize(folder))
+                            throw Error("Profile directory changed");
+                    }
+                    if (!authorized || source !== undefined) {
+                        const current = await profiles.loadAsync(folder);
+                        if (!current.files.some((profile) => profile.time === request.time))
+                            throw Error("Unknown profile");
+                    }
+                    const resolved = authorized ?? (await this.#contentTarget(folder, request.time));
+                    if (resolved.key !== key) throw Error("Profile target changed");
                     assertCurrent();
-                    await writeAtomicAsync({ fs, path, file, content: source });
+                    const { file } = resolved;
+                    if (request.review !== undefined) return this.#reviewFile(file, request.review, assertCurrent);
+                    if (source === undefined) return fs.promises.readFile(file, "utf8");
+                    const digest = editId === undefined ? undefined : await profileSourceDigest(source);
+                    // The watcher sees the temporary file before rename, but
+                    // cannot attribute a replacement until publication succeeds.
+                    const receipt = { committed: false };
+                    await writeAtomicAsync({
+                        fs,
+                        path,
+                        file,
+                        content: source,
+                        onPublishing:
+                            editId !== undefined && digest
+                                ? (stat) => {
+                                      assertCurrent();
+                                      this.dependencies.watchers.capture(sender)?.(folder, request.time, {
+                                          stat,
+                                          digest,
+                                          kind: editId,
+                                          receipt
+                                      });
+                                  }
+                                : undefined
+                    });
+                    receipt.committed = true;
                     return undefined;
                 }
             };
@@ -214,6 +377,14 @@ class ProfileFilesService {
     /** @param {ProfileEvent} event @param {string} operation @param {ProfileFileRequest} request */
     async execute(event, operation, request) {
         const assertCurrent = this.#request(event);
+        const { review } = request;
+        if (
+            review !== undefined &&
+            (operation !== "read-profile" ||
+                request.source !== undefined ||
+                (review !== true && !(typeof review === "string" && /^[0-9a-f]{64}$/.test(review))))
+        )
+            throw Error("Invalid profile review");
         const { fs, path, directories, profiles, watchers, shell, dialog, getLanguage } = this.dependencies;
         if (operation === "stop-watch") {
             await watchers.stop(event.sender);
@@ -240,7 +411,7 @@ class ProfileFilesService {
         )
             throw Error("Unsupported profile file operation");
         if (operation === "read-profile" || operation === "write-profile")
-            return this.#profileContent(operation, request, assertCurrent);
+            return this.#profileContent(operation, request, assertCurrent, event.sender);
         const home = await directories.home(request.home);
         const folder = await directories.profiles(home, request.profilesPath);
         assertCurrent();

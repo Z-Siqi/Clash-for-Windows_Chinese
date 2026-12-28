@@ -1,5 +1,6 @@
 // @ts-check
 "use strict";
+const { registerQuitCleanup } = require("../../core/native/quit-cleanup");
 
 const { IPC_CHANNELS } = require("../../../shared/core/ipc/contracts");
 const { sendToRenderer } = require("../../core/native/ipc-sender");
@@ -38,7 +39,7 @@ class PowerEventRelay {
 /** @param {PowerMonitorDependencies} dependencies */
 function registerPowerMonitor(dependencies) {
     const relay = new PowerEventRelay(dependencies);
-    dependencies.app?.once("will-quit", () => relay.dispose());
+    if (dependencies.app) registerQuitCleanup(dependencies.app, () => relay.dispose());
     return relay;
 }
 module.exports = { registerPowerMonitor, PowerEventRelay };

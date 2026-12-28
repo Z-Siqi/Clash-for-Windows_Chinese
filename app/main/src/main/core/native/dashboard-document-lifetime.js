@@ -19,7 +19,16 @@ class DashboardDocumentLifetime {
     }
     /** @param {...unknown} args */
     #navigation = (...args) => {
-        if (args[2] === false && args[3] === true) this.#retire();
+        const [details] = args;
+        // Electron 44 supplies details and the deprecated positional flags.
+        const replacement =
+            details &&
+            typeof details === "object" &&
+            "isSameDocument" in details &&
+            details.isSameDocument === false &&
+            "isMainFrame" in details &&
+            details.isMainFrame === true;
+        if (replacement || (args[2] === false && args[3] === true)) this.#retire();
     };
     #retire = () => {
         if (this.#disposed) return;

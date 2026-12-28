@@ -114,3 +114,48 @@ test("only the TAP multicast operation owner may change compatibility while busy
         assert.equal(saved.legacyTapMode, name === "landing-page" && operation === "tap" ? "enabled" : "mixin");
     }
 });
+
+test("a live Settings proxy restricts each busy owner to exactly its own writes", () => {
+    const mixin = createGlobalMixin({ Vuex, cloneDeep: structuredClone });
+    const operation = { busy: true, operation: "" };
+    const written = [];
+    const context = {
+        $options: { name: "settings-page" },
+        $store: { state: { app: { proxyOperationState: operation } } },
+        sts: {},
+        async patchSettings({ obj }) {
+            written.push(...Object.keys(obj));
+        }
+    };
+    const proxy = mixin.computed.settings.call(context);
+    const edits = {
+        mixinType: 1,
+        mixinText: "{}",
+        mixinCode: "",
+        legacyTapMode: "mixin",
+        tapAllowMulticast: true,
+        proxyCore: "clash",
+        randomMixedPort: false,
+        profilePath: "fixture",
+        editorFontSize: 15
+    };
+    for (const [name, kind, allowed] of [
+        ["landing-page", "mixin", ["mixinType", "mixinText", "mixinCode"]],
+        ["landing-page", "tap", ["legacyTapMode"]],
+        ["landing-page", "tapMulticast", ["tapAllowMulticast"]],
+        ["landing-page", "profile", []],
+        ["settings-page", "mixin", []],
+        ["other", "tapMulticast", []],
+        [undefined, "tap", []]
+    ]) {
+        context.$options.name = name;
+        operation.operation = kind;
+        written.length = 0;
+        Object.assign(proxy, edits);
+        assert.deepEqual(written, [...allowed, "editorFontSize"]);
+    }
+    operation.busy = false;
+    written.length = 0;
+    Object.assign(proxy, edits);
+    assert.deepEqual(written, Object.keys(edits));
+});

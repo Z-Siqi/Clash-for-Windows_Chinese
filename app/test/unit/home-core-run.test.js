@@ -94,6 +94,45 @@ function fixture() {
     };
 }
 
+test("a startup readiness event cannot publish a false disconnect after a newer profile apply", async () => {
+    const h = fixture();
+    const spawned = h.owner.spawn();
+    h.complete({});
+    await spawned;
+    let release;
+    const first = new Promise((resolve) => (release = resolve));
+    const replies = [
+        first,
+        { connected: true, mixedPort: 7000 },
+        { connected: false },
+        { connected: true, mixedPort: 7001 }
+    ];
+    h.dependencies.transport.create = () => ({ getStatus: async () => replies.shift() });
+    h.dependencies.actions.status = () => h.owner.status();
+    const late = h.launch.onCoreReady();
+    assert.equal(await h.owner.ready(), true);
+    h.dependencies.state.status("connected");
+    h.state.applyRevision++;
+    release({ connected: true, mixedPort: 6000 });
+    await late;
+    assert.deepEqual(h.events, [
+        ["port", 7000],
+        ["status", "connected"]
+    ]);
+
+    // Ready events initiated after that apply still report an actual outage and recovery.
+    h.events.length = 0;
+    await h.launch.onCoreReady();
+    await h.launch.onCoreReady();
+    assert.deepEqual(h.events, [
+        ["port", -1],
+        ["status", "disconnected"],
+        ["port", 7001],
+        ["status", "connected"]
+    ]);
+    assert.equal(replies.length, 0);
+});
+
 test("a disposed Home run cannot publish a late process, log, ready event or service fallback", async () => {
     const h = fixture();
     const pending = h.owner.spawn();
@@ -140,6 +179,26 @@ test("core readiness has a bounded deadline and cancellation retires the pending
     assert.equal(await h.owner.ready(), false);
     h.owner.dispose();
     assert.equal(await h.owner.ready(), false);
+});
+
+test("a wake deadline hands off to normal polling without publishing a port or retiring a new session", async () => {
+    for (const change of ["timeout", "switch", "suspend"]) {
+        const h = fixture();
+        let probes = 0,
+            awake = true;
+        h.dependencies.transport.create = () => ({
+            async getStatus() {
+                probes++;
+                if (change === "switch") h.state.applyRevision++;
+                if (change === "suspend") awake = false;
+                if (probes === 1) throw Error("interrupted");
+                return { connected: false, mixedPort: 0 };
+            }
+        });
+        assert.equal(await h.owner.ready(() => awake), false);
+        assert.equal(probes, change === "timeout" ? 3 : 1);
+        assert.deepEqual(h.events, change === "timeout" ? [["status", "disconnected"]] : []);
+    }
 });
 
 test("restart holds its guard while settings persist and does not stop Core on a failed write", async () => {

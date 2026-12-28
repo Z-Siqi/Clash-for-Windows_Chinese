@@ -5,12 +5,20 @@ const { IPC_CHANNELS } = require("../../../shared/core/ipc/contracts");
 /** @typedef {{status:()=>Promise<boolean>,add:()=>Promise<unknown>,remove:()=>Promise<unknown>}} FirewallOperations */
 /** @typedef {{set:(options:{enabled:boolean,mixedPort?:number,innerServerPort?:number})=>Promise<boolean>,getStatus:()=>Promise<boolean>}} SystemProxyOperations */
 /** @typedef {{success:boolean,output:string}} DnsResult */
+/** @typedef {{success:boolean,changed:boolean}} DnsWrite */
+/** @typedef {{
+ * query:()=>Promise<DnsResult>,reset:()=>Promise<DnsResult>,set:(addresses:string[])=>Promise<DnsResult>,
+ * inspect:()=>Promise<DnsWrite & {addresses?:string[]}>,
+ * prepare:(previous?:string)=>Promise<{changed:boolean,prepared?:string}>,
+ * apply:(addresses:string[],prepared:string)=>Promise<DnsWrite>,
+ * restore:(custom?:string[])=>Promise<DnsWrite>
+ * }} DnsOperations */
 class NativeAdminClient {
     #deps;
     /** @type {FirewallOperations} */ firewall;
     /** @type {SystemProxyOperations} */ systemProxy;
-    /** @type {{query:()=>Promise<DnsResult>,reset:()=>Promise<DnsResult>,set:(addresses:string[])=>Promise<DnsResult>}} */ dns;
-    /** @type {{hasTap:()=>Promise<boolean>,renewDhcp:()=>Promise<unknown>}} */ profileNetworkEffects;
+    /** @type {DnsOperations} */ dns;
+    /** @type {{hasTap:()=>Promise<boolean|null>,renewDhcp:()=>Promise<unknown>}} */ profileNetworkEffects;
     /** @type {{open:(selection:number,elevated:boolean,port:number)=>Promise<unknown>,loopback:()=>Promise<unknown>}} */ terminal;
     /** @type {import("./tun-client").TunOperations} */ tun;
     /** @type {import("./service-mode-client").ServiceOperations} */ service;
@@ -30,7 +38,23 @@ class NativeAdminClient {
         this.dns = {
             query: () => this.#invoke("dns", "query"),
             reset: () => this.#invoke("dns", "reset"),
-            set: (addresses) => this.#invoke("dns", "set", { addresses })
+            set: (addresses) => this.#invoke("dns", "set", { addresses }),
+            inspect: () => this.#invoke("dns", "query", { purpose: "inspect" }),
+            prepare: (previous) =>
+                this.#invoke("dns", "query", {
+                    purpose: "prepare",
+                    ...(previous === undefined ? {} : { prepared: previous })
+                }),
+            apply: (addresses, prepared) => this.#invoke("dns", "set", { addresses, prepared }),
+            restore: async (custom) => {
+                if (custom === undefined) return this.#invoke("dns", "reset", { purpose: "restore" });
+                // Only an empty server list can request DHCP. A malformed
+                // setting must not discard the application's saved baseline.
+                if (!Array.isArray(custom)) throw Error("Invalid DNS server list");
+                return custom.length
+                    ? this.#invoke("dns", "set", { addresses: custom, purpose: "custom" })
+                    : this.#invoke("dns", "reset", { purpose: "custom" });
+            }
         };
         this.profileNetworkEffects = {
             hasTap: () => this.#invoke("profile-network", "has-tap"),

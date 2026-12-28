@@ -1,30 +1,64 @@
 // @ts-check
 "use strict";
 
-/** @typedef {{runMacCommand: (argumentsList: string[]) => Promise<{success: boolean, output: string}>, net: {isIP: (address: string) => number | boolean}}} MacDnsDependencies */
-
-class MacDnsClient {
-    /** @param {MacDnsDependencies} dependencies */
-    constructor({ runMacCommand, net }) {
-        this.runMacCommand = runMacCommand;
-        this.net = net;
+/** @param {import("../../core/native/native-admin-client").DnsOperations} dns */
+function createMacDnsHelpers(dns) {
+    let changed = false;
+    /** @type {Promise<unknown>|undefined} */
+    let pending;
+    // Serialize a page's preflight and write. A redirect or quit during a
+    // write must wait for it before trying to restore the original DNS.
+    /** @template T @param {()=>Promise<T>} action */
+    function enqueue(action) {
+        const task = (pending || Promise.resolve())
+            .catch(() => undefined)
+            .then(action)
+            .finally(() => {
+                if (pending === task) pending = undefined;
+            });
+        pending = task;
+        return task;
     }
-    /** @param {string[]} addresses */
-    async set(addresses) {
-        const result = await this.runMacCommand(["-dns", addresses.length ? addresses.join(",") : "reset"]);
+    /** @param {()=>Promise<import("../../core/native/native-admin-client").DnsWrite>} action */
+    async function write(action) {
+        // A lost response is not evidence that nothing was changed.
+        changed = true;
+        const result = await action();
+        changed = result.changed;
         return result.success;
     }
-    async get() {
-        const result = await this.runMacCommand(["-dns", "query"]);
-        const match = result.success ? /.+?=(.+?);/.exec(result.output) : null;
-        return match ? match[1].split(",").filter((address) => this.net.isIP(address)) : [];
-    }
+    return {
+        getDns: () =>
+            enqueue(async () => {
+                changed = true;
+                const result = await dns.inspect();
+                changed = result.changed;
+                if (!result.success || !result.addresses) throw Error("DNS query unavailable");
+                return result.addresses;
+            }),
+        setDns: (
+            /** @type {string[]} */ addresses,
+            /** @type {()=>boolean} */ current = () => true,
+            /** @type {(()=>Promise<boolean>)|undefined} */ waitForReview = undefined
+        ) =>
+            enqueue(async () => {
+                let previous;
+                for (;;) {
+                    const { changed: owned, prepared } = await dns.prepare(previous);
+                    changed = owned;
+                    const reviewed = await waitForReview?.();
+                    if (!prepared || !current()) return false;
+                    if (!reviewed) return write(() => dns.apply(addresses, prepared));
+                    previous = prepared;
+                }
+            }).catch(() => false),
+        restoreDns: (/** @type {string[]|null} */ addresses, /** @type {boolean} */ custom) =>
+            enqueue(async () => {
+                if (custom && !addresses) return false;
+                return write(() => dns.restore(custom ? addresses || [] : undefined));
+            }).catch(() => false),
+        hasDnsChange: () => !!pending || changed
+    };
 }
 
-/** @param {MacDnsDependencies} dependencies */
-function createMacDnsHelpers(dependencies) {
-    const client = new MacDnsClient(dependencies);
-    return { setDns: (/** @type {string[]} */ addresses) => client.set(addresses), getDns: () => client.get() };
-}
-
-module.exports = { MacDnsClient, createMacDnsHelpers };
+module.exports = { createMacDnsHelpers };

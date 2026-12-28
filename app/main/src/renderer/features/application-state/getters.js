@@ -81,14 +81,15 @@ class ApplicationGetters {
     }
     bindings() {
         const { controllerApi, controllerStreams } = this.#deps;
+        // Both legacy keys depend on the configured port. The semantic API below is always available.
+        const configuredClient = (/** @type {AppState} */ _state, /** @type {GetterValues} */ getters) =>
+            getters.controllerPort > 0 ? controllerApi : null;
         return {
             mixedPort: this.mixedPort.bind(this),
             controllerPort: this.controllerPort.bind(this),
             secret: this.secret.bind(this),
-            clashAxiosClient: (/** @type {AppState} */ _state, /** @type {GetterValues} */ getters) =>
-                getters.controllerPort > 0 ? controllerApi : null,
-            clashGotClient: (/** @type {AppState} */ _state, /** @type {GetterValues} */ getters) =>
-                getters.controllerPort > 0 ? controllerApi : null,
+            clashAxiosClient: configuredClient,
+            clashGotClient: configuredClient,
             clashWSClient: () => controllerStreams,
             clashApi: () => controllerApi,
             resourcesPath: this.resourcesPath.bind(this),

@@ -1,12 +1,13 @@
 "use strict";
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+if (!globalThis.crypto) globalThis.crypto = require("node:crypto").webcrypto;
 const { createProfileDownloadClient } = require("../../main/src/renderer/core/native/profile-download-client");
 const {
     ProfileStateTransitions
 } = require("../../main/src/renderer/features/application-state/profile-state-transitions");
 const url = "https://example.invalid/same";
-function fixture(change = () => {}) {
+function fixture(change = () => {}, receipt = { sourceDigest: "1".repeat(64) }) {
     const files = [
         { time: "a.yml", url },
         { time: "b.yml", url }
@@ -30,6 +31,7 @@ function fixture(change = () => {}) {
                 const profile = { ...files[1], homeWeb: "updated" };
                 change(app, profile);
                 return {
+                    ...receipt,
                     result: { success: true, targetIndex: 1 },
                     mutations: [{ type: "CHANGE_PROFILE", payload: { profile } }]
                 };
@@ -38,6 +40,16 @@ function fixture(change = () => {}) {
     });
     return { client, calls, app };
 }
+test("an existing download without a usable body receipt cannot publish or claim activation", async () => {
+    for (const receipt of [{}, { sourceDigest: "unexpected" }, { sourceDigest: 0 }]) {
+        const { client, calls } = fixture(undefined, receipt);
+        const result = await client.downloadProfile({ url, time: "b.yml" });
+        assert.equal(result.code, "CFW_PROFILE_METADATA_UNCONFIRMED");
+        assert.equal(result.success, false);
+        assert.deepEqual(calls, []);
+        assert.equal(result.message.includes("unexpected"), false);
+    }
+});
 test("duplicate URL metadata follows the returned identity, never the first URL", async () => {
     const { client, calls, app } = fixture();
     const result = await client.downloadProfile({ url, time: "b.yml" });
@@ -68,6 +80,13 @@ test("queued download patches recheck URL after a pending edit", () => {
     const { app } = fixture();
     const original = app.profiles;
     new ProfileStateTransitions().patch(app, { time: "b.yml", expectedUrl: "changed", patch: { homeWeb: "stale" } });
+    assert.equal(app.profiles, original);
+    new ProfileStateTransitions().patch(app, {
+        time: "b.yml",
+        expectedUrl: url,
+        matchesSource: () => false,
+        patch: { homeWeb: "stale" }
+    });
     assert.equal(app.profiles, original);
 });
 

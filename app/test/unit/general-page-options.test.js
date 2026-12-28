@@ -4,7 +4,7 @@ const { homeWorkflow } = require("../fixtures/home-workflow");
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { createGeneralPageWorkflow } = require("../../main/src/renderer/features/clash-core/general-page-workflow");
+const { createGeneralPageOptions } = require("../../main/src/renderer/features/clash-core/general-page-options");
 const { createTranslator } = require("../../main/src/shared/core/i18n/language");
 
 function createWorkflow(overrides = {}) {
@@ -39,6 +39,7 @@ function createWorkflow(overrides = {}) {
             GEOIP_URL: "url"
         },
         getNetworkInterfaces: () => [],
+        coreConfigRepository: { load: async () => ({ "mixed-port": 7890 }) },
         checkMixedPort: async () => true,
         platform: { isMacOS: () => false, isWindows: () => false, isLinux: () => true },
         updateApplication: async () => "update.exe",
@@ -62,8 +63,68 @@ function createWorkflow(overrides = {}) {
         repeat() {},
         ...overrides
     };
-    return { workflow: createGeneralPageWorkflow(dependencies), calls, cacheValues };
+    return { workflow: createGeneralPageOptions(dependencies), calls, cacheValues };
 }
+
+test("General hides old diagnostics while the current profile is unconfirmed, applying or partially applied", () => {
+    const { workflow } = createWorkflow();
+    for (const phase of ["unknown", "applying", "partial", "failed", "applied", "unsaved", "unconfirmed"]) {
+        const vm = {
+            clashStatus: "connected",
+            currentProfilePayload: { tun: { enable: true } },
+            homeState: { profileActivation: { phase, runningTime: phase === "failed" ? undefined : "a.yml" } }
+        };
+        assert.equal(
+            workflow.computed.networkStateKnown.call(vm),
+            ["applied", "unsaved", "unconfirmed"].includes(phase)
+        );
+    }
+});
+
+test("Home Directory reports a nonempty native error or rejection once and ignores stale results", async () => {
+    require("../fixtures/compiled-templates");
+    const { pageOptions } = require("../fixtures/renderer-pages");
+    for (const language of [0, 1]) {
+        const labels = createTranslator(language),
+            alerts = [],
+            requests = [];
+        let resolve, reject;
+        const { general } = pageOptions(labels, {
+            electron: {
+                ipcRenderer: {
+                    invoke: (...args) => {
+                        requests.push(args);
+                        return new Promise((done, fail) => {
+                            resolve = done;
+                            reject = fail;
+                        });
+                    }
+                }
+            }
+        });
+        const view = {
+            settings: { proxyCore: "mihomo" },
+            clashPath: "home",
+            $alert: async (value) => alerts.push(value)
+        };
+        for (const outcome of ["success", "error", "rejection", "path", "core"]) {
+            const path = view.clashPath;
+            const action = general.methods.handleHomeDirectoryOpen.call(view);
+            assert.deepEqual(alerts, []);
+            if (outcome === "path") view.clashPath = "portable";
+            if (outcome === "core") view.settings.proxyCore = "clash";
+            if (outcome === "rejection") reject(Error("private path"));
+            else resolve(outcome === "success" ? "" : "private path");
+            await action;
+            assert.deepEqual(requests.at(-1), ["application-folder", "home", path]);
+            const expected =
+                outcome === "error" || outcome === "rejection"
+                    ? [{ title: labels.homeDirectory(), content: labels.homeDirectoryOpenFailed() }]
+                    : [];
+            assert.deepEqual(alerts.splice(0), expected);
+        }
+    }
+});
 
 test("the legacy Script tester is available only for Clash, including direct action calls", async () => {
     const { workflow } = createWorkflow();
@@ -172,7 +233,7 @@ test("General dialogs localize service status, later/copy buttons, port validati
         await page.handleEditMixedPort();
         assert.equal(inputs.at(-1).data[0].validate("0"), labels.invalidPort());
         assert.equal(inputs.at(-1).data[0].validate("7890"), "");
-        await page.handlePortClick();
+        await page.copyProxyCommands();
         assert.equal(inputs.at(-1).confirmText, labels.copy());
         await page.updateGeoipDB();
         assert.equal(inputs.at(-1).data[0].name, labels.maxMindLicenseKey());
@@ -242,25 +303,94 @@ test("disconnect invalidates pending core versions and reconnect refreshes the p
     assert.equal(refreshes, 1);
 });
 
-test("the Mihomo version action opens an HTTPS dashboard accepted by navigation policy", async () => {
-    let opened;
+test("the version action explains manual connection and opens only the fixed HTTPS root after approval", async () => {
+    const { normalizeExternalUrl } = require("../../main/src/shared/core/network/external-url-policy");
+    for (const [proxyCore, language] of [
+        ["mihomo", 0],
+        ["clash", 1]
+    ]) {
+        const opened = [],
+            prompts = [];
+        let response = 0,
+            reads = 0,
+            copies = 0;
+        const { workflow } = createWorkflow({
+            getLanguage: () => createTranslator(language),
+            utilities: {
+                showMessageBox: async (options) => {
+                    prompts.push(options);
+                    return { response };
+                }
+            },
+            electron: {
+                shell: { openExternal: async (url) => opened.push(url) },
+                clipboard: { writeText: () => copies++ }
+            }
+        });
+        const view = {
+            controllerPort: 9090,
+            settings: { proxyCore },
+            get secret() {
+                reads++;
+                return "";
+            }
+        };
+        for (response of [0, -1, undefined, 2]) {
+            await workflow.methods.openExternalDashboard.call(view);
+            assert.equal(opened.length, 0);
+        }
+        response = 1;
+        await workflow.methods.openExternalDashboard.call(view);
+        assert.equal(prompts.length, 5);
+        const { message, detail, buttons, defaultId, cancelId } = prompts.at(-1);
+        assert.equal(buttons[0], createTranslator(language).cancel());
+        assert.equal(defaultId, 0);
+        assert.equal(cancelId, 0);
+        assert.ok(message.includes("yacd.haishan.me"));
+        assert.ok(detail.includes("127.0.0.1:9090") && detail.includes("config.yaml"));
+        assert.ok(detail.includes("http://127.0.0.1:9090") && detail.includes("API Base URL"));
+        assert.ok(
+            detail.includes(
+                language === 0 ? "添加后，在列表中选中该条连接" : "After adding the connection, select it in the list"
+            )
+        );
+        assert.ok(message === createTranslator(language).confirmDashboard({ url: "https://yacd.haishan.me/" }));
+        assert.ok(detail === createTranslator(language).dashboardPrivacy({ address: "http://127.0.0.1:9090" }));
+        assert.ok(!detail.includes("https://127.0.0.1") && !detail.includes("?") && !detail.includes("#"));
+        assert.ok(/第三方|third.party/i.test(detail));
+        assert.equal(reads, 0);
+        assert.equal(copies, 0);
+        assert.equal(opened.length, 1);
+        assert.ok(opened[0] === "https://yacd.haishan.me/");
+        assert.ok(normalizeExternalUrl(opened[0], { allowLoopbackHttp: true }));
+    }
+});
+
+test("dashboard launch errors and invalid controller ports are reported without native details", async () => {
+    let prompts = 0,
+        opens = 0;
+    const alerts = [],
+        labels = createTranslator(1);
     const { workflow } = createWorkflow({
+        getLanguage: () => labels,
+        utilities: { showMessageBox: async () => ({ response: ++prompts }) },
         electron: {
             shell: {
-                openExternal: async (url) => {
-                    opened = url;
+                openExternal: async () => {
+                    opens++;
+                    throw Error("private native detail");
                 }
             }
         }
     });
-    await workflow.methods.handleCopyControllerURL.call({
-        controllerPort: 9090,
-        secret: "",
-        settings: { proxyCore: "mihomo" }
-    });
-    const { normalizeExternalUrl } = require("../../main/src/shared/core/network/external-url-policy");
-    assert.ok(normalizeExternalUrl(opened, { allowLoopbackHttp: true }));
-    assert.equal(new URL(opened).searchParams.get("port"), "9090");
+    const view = { settings: {}, controllerPort: 0, $alert: async ({ content }) => alerts.push(content) };
+    await workflow.methods.openExternalDashboard.call(view);
+    assert.equal(prompts, 0);
+    assert.equal(opens, 0);
+    view.controllerPort = 9090;
+    await workflow.methods.openExternalDashboard.call(view);
+    assert.equal(opens, 1);
+    assert.deepEqual(alerts, [labels.dashboardPortUnavailable(), labels.dashboardLaunchFailed()]);
 });
 
 test("general page mixed-port edit validates, patches and persists one integer value", async () => {
@@ -304,7 +434,7 @@ test("general page mixed-port edit validates, patches and persists one integer v
     assert.equal(page.settings.randomMixedPort, false);
     assert.deepEqual(patches, [{ "mixed-port": 65535 }]);
     assert.deepEqual(commits, [{ data: { mode: "rule", "mixed-port": 65535 } }]);
-    assert.deepEqual(calls, [["yaml", "profile/config.yaml", "mixed-port", 65535], ["setup"]]);
+    assert.deepEqual(calls, [["yaml", "profile/config.yaml", "mixed-port", 65535, 7890], ["setup"]]);
 });
 
 test("general page system proxy switch delegates to the shared operation owner", async () => {
@@ -462,6 +592,79 @@ test("general page route entry loads version, service status and initializes the
     assert.equal(page.version, "v1.2.3");
     assert.equal(page.serviceNeedUpdate, true);
     assert.deepEqual(calls, [["invoke", "app", "getVersion"], ["service"], ["setup"], ["schedule", 1], ["switches"]]);
+});
+
+test("General route setup retires pending version, service and scheduled switch work per view", async () => {
+    for (const pause of ["version", "service", "switches"]) {
+        const calls = [];
+        let release, scheduled, entered;
+        const wait = new Promise((resolve) => {
+            release = resolve;
+        });
+        const { workflow } = createWorkflow({
+            electron: {
+                ipcRenderer: {
+                    invoke: async (...args) => {
+                        assert.deepEqual(args, ["app", "getVersion"]);
+                        calls.push("version");
+                        if (pause === "version") await wait;
+                        return "1";
+                    }
+                }
+            },
+            schedule(callback, delay) {
+                assert.equal(delay, 1);
+                scheduled = callback;
+            }
+        });
+        const view = {
+            ...workflow.data(),
+            settings: { proxyCore: "mihomo" },
+            clashPath: "sample",
+            refreshFirewallStatus() {
+                calls.push("firewall");
+            },
+            async refreshServiceStatus() {
+                calls.push("service");
+                if (pause === "service") await wait;
+            },
+            setupComponent() {
+                calls.push("setup");
+            },
+            setupSwitches() {
+                calls.push("switches");
+            }
+        };
+        workflow.beforeRouteEnter({}, {}, (callback) => {
+            entered = callback(view);
+        });
+        await new Promise(setImmediate);
+        let left = 0;
+        workflow.beforeRouteLeave.call(view, {}, {}, () => left++);
+        assert.equal(left, 1);
+        release();
+        await entered;
+        if (pause === "switches") scheduled();
+        else assert.equal(scheduled, undefined);
+        assert.deepEqual(
+            calls,
+            pause === "version"
+                ? ["version"]
+                : pause === "service"
+                  ? ["version", "firewall", "service"]
+                  : ["version", "firewall", "service", "setup"]
+        );
+        calls.length = 0;
+        workflow.beforeRouteEnter({}, {}, (callback) => {
+            entered = callback(view);
+        });
+        await entered;
+        scheduled();
+        assert.deepEqual(calls, ["version", "firewall", "service", "setup", "switches"]);
+        workflow.beforeUnmount.call(view);
+        scheduled();
+        assert.equal(calls.filter((x) => x === "switches").length, 1);
+    }
 });
 
 test("service install, update and uninstall keep the blocker through relaunch", async () => {
@@ -851,12 +1054,187 @@ test("unreachable helper status appears once in each locale and keeps its diagno
     }
 });
 
+test("General validates port text before taking the lock and accepts both TCP boundaries", async () => {
+    for (const input of ["", " ", "0", "-1", "65536", "1.5", "2e2", "7890x", "1", "65535"]) {
+        const valid = input === "1" || input === "65535";
+        const trace = [];
+        let actual = 7890;
+        const { workflow } = createWorkflow({
+            checkMixedPort: async (port) => {
+                trace.push(["probe", port]);
+                return true;
+            },
+            utilities: { updateYaml: async (_file, _key, value) => trace.push(["save", value]) }
+        });
+        const page = {
+            settings: { randomMixedPort: true },
+            port: actual,
+            clashPath: "isolated",
+            confData: { "mixed-port": actual },
+            ...homeWorkflow({
+                async runProxyOperation(name, action) {
+                    trace.push(["lock", name]);
+                    return action();
+                }
+            }),
+            clashApi: {
+                async getConfig() {
+                    trace.push(["read", actual]);
+                    return { status: 200, data: { "mixed-port": actual } };
+                },
+                async patchConfig(value) {
+                    actual = value["mixed-port"];
+                    trace.push(["patch", actual]);
+                    return { status: 204 };
+                }
+            },
+            async $input({ data }) {
+                trace.push(["validate", data[0].validate(input)]);
+                return { port: input };
+            },
+            patchSettings: async ({ obj }) => trace.push(["random", obj.randomMixedPort]),
+            setConfData: ({ data }) => trace.push(["publish", data["mixed-port"]]),
+            setupComponent: () => trace.push(["refresh"])
+        };
+        assert.equal(await workflow.methods.handleEditMixedPort.call(page), valid);
+        const port = Number(input);
+        assert.deepEqual(
+            trace,
+            valid
+                ? [
+                      ["validate", ""],
+                      ["lock", "port"],
+                      ["read", 7890],
+                      ["probe", port],
+                      ["patch", port],
+                      ["read", port],
+                      ["save", port],
+                      ["random", false],
+                      ["read", port],
+                      ["publish", port],
+                      ["refresh"]
+                  ]
+                : [["validate", "invalidPort"]]
+        );
+        assert.equal(page.port, valid ? port : 7890);
+    }
+});
+test("manual edits cannot publish a stale listener when the core changes during a save", async (t) => {
+    for (const fault of ["changed", "zero", "own", "observed", "offline", "invalid", "status"])
+        await t.test(fault, async () => {
+            const initial = fault === "own" ? 24001 : 7890;
+            const writes = [],
+                patches = [],
+                alerts = [],
+                commits = [];
+            let actual = initial,
+                readsAfterSave = 0;
+            const { workflow } = createWorkflow({
+                utilities: {
+                    async updateYaml(_file, _key, value) {
+                        writes.push(value);
+                        if (["changed", "own"].includes(fault)) actual = 31002;
+                        if (fault === "zero") actual = 0;
+                    }
+                }
+            });
+            const page = {
+                settings: { randomMixedPort: true },
+                port: initial,
+                clashPath: "isolated",
+                confData: { "mixed-port": 7890 },
+                ...homeWorkflow({ runProxyOperation: async (_name, action) => action() }),
+                clashApi: {
+                    async getConfig(options) {
+                        if (writes.length) {
+                            readsAfterSave++;
+                            assert.equal(options.timeout, 1000);
+                            if (fault === "offline") throw Error("private core failure");
+                            if (fault === "invalid") return { status: 200, data: { "mixed-port": 65536 } };
+                            if (fault === "status") return { status: 500, data: { "mixed-port": actual } };
+                            if (fault === "observed") page.port = 31002;
+                        }
+                        return { status: 200, data: { "mixed-port": actual } };
+                    },
+                    async patchConfig(value) {
+                        actual = value["mixed-port"];
+                        patches.push(actual);
+                        return { status: 204 };
+                    }
+                },
+                $input: async () => ({ port: "24001" }),
+                patchSettings: async ({ obj }) => Object.assign(page.settings, obj),
+                setConfData: (value) => commits.push(value),
+                $alert: async ({ content }) => alerts.push(content),
+                setupComponent() {}
+            };
+            assert.equal(await workflow.methods.handleEditMixedPort.call(page), false);
+            assert.deepEqual(commits, []);
+            assert.deepEqual(patches, fault === "own" ? [] : [24001]);
+            assert.deepEqual(writes, [24001]);
+            assert.equal(readsAfterSave, 1);
+            assert.deepEqual(alerts, ["mixedPortVerifyFailed"]);
+            assert.equal(page.settings.randomMixedPort, false);
+            assert.equal(
+                page.port,
+                ["offline", "invalid", "status"].includes(fault) ? -1 : fault === "zero" ? 0 : 31002
+            );
+        });
+});
+test("General leaves an inconclusive port untouched and reports why in each language", async () => {
+    for (const locale of ["zh-CN", "en-US"])
+        for (const failure of [false, true]) {
+            const events = [];
+            const { workflow } = createWorkflow({
+                getLanguage: () => createTranslator(locale),
+                checkMixedPort: async () => {
+                    events.push("probe");
+                    if (failure) throw Error("private probe failure");
+                    return null;
+                },
+                utilities: { updateYaml: async () => events.push("write") }
+            });
+            const page = {
+                port: 7890,
+                clashPath: "fixture",
+                confData: { "mixed-port": 7890 },
+                settings: { randomMixedPort: true },
+                ...homeWorkflow({ runProxyOperation: async (_name, action) => action() }),
+                clashApi: {
+                    getConfig: async () => ({ status: 200, data: { "mixed-port": 7890 } }),
+                    patchConfig: async () => {
+                        events.push("patch");
+                        return { status: 400 };
+                    }
+                },
+                $input: async () => ({ port: "24001" }),
+                patchSettings: async () => events.push("persist"),
+                setConfData: () => events.push("publish"),
+                $alert: async ({ content }) => events.push(content),
+                setupComponent() {}
+            };
+            assert.equal(await workflow.methods.handleEditMixedPort.call(page), false);
+            assert.equal(events.length, 2);
+            assert.equal(events[0], "probe");
+            if (failure) {
+                assert.match(events[1], locale === "zh-CN" ? /端口检测失败.*内核/ : /port check failed.*core/i);
+                assert.doesNotMatch(events[1], /private|24001/);
+            } else
+                assert.match(
+                    events[1],
+                    locale === "zh-CN" ? /无法确认.*权限.*绑定地址/ : /cannot verify.*permissions.*bind address/i
+                );
+            assert.equal(page.port, 7890);
+            assert.equal(page.settings.randomMixedPort, true);
+        }
+});
 test("manual port restores config and core if persisting fixed-port intent fails", async () => {
     let actual = 7890;
     const writes = [],
         alerts = [],
         commits = [];
     const { workflow } = createWorkflow({
+        coreConfigRepository: { load: async () => ({ "mixed-port": writes.at(-1) ?? 7890 }) },
         utilities: { updateYaml: async (_file, _key, value) => writes.push(value) }
     });
     const page = {

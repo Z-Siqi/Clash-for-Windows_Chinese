@@ -1,6 +1,7 @@
 // @ts-check
 "use strict";
 const { DashboardDocumentLifetime } = require("./dashboard-document-lifetime");
+const { applicationConsole } = require("./application-console");
 /**
  * @typedef {{fs:Pick<typeof import('node:fs'),'promises'>,path:typeof import('node:path'),
  * crypto:Pick<typeof import('node:crypto'),'createHash'>,pathToFileURL:typeof import('node:url').pathToFileURL,
@@ -8,7 +9,8 @@ const { DashboardDocumentLifetime } = require("./dashboard-document-lifetime");
  * systemLanguage?:string}} RendererAssetDependencies
  */
 /** @typedef {import('./dashboard-document-lifetime').DocumentOwner & {on:(name:string,listener:(...args:unknown[])=>void)=>unknown,mainFrame?:unknown,isDestroyed?:()=>boolean,executeJavaScriptInIsolatedWorld:(world:number,scripts:{code:string}[])=>Promise<unknown>}} RendererOwner */
-/** @typedef {RendererAssetDependencies & {window:{webContents:RendererOwner},logger?:{error:(message:string)=>void}}} SandboxedRendererDependencies */
+/** @typedef {RendererAssetDependencies & {window:{webContents:RendererOwner},logger?:{error:(message:string)=>void},
+ * isolationTimeoutMs?:number,onIsolationFailure:(current:()=>boolean)=>unknown}} SandboxedRendererDependencies */
 
 /** Reads one fixed build snapshot and checks every renderer manifest digest. */
 class SandboxedRendererAssets {
@@ -87,45 +89,100 @@ class SandboxedRendererLoader {
     #document;
     #attempt = 0;
     #closed = false;
+    /** @type {unknown} */
+    #verifiedFrame;
+    /** @type {(()=>void)|undefined} */
+    #cancelVerification;
     /** @param {SandboxedRendererDependencies} dependencies */
     constructor(dependencies) {
         this.#dependencies = dependencies;
         this.#assets = new SandboxedRendererAssets(dependencies);
         const owner = dependencies.window.webContents;
-        this.#document = new DashboardDocumentLifetime(owner, () => {
-            this.#attempt++;
-        });
+        this.#document = new DashboardDocumentLifetime(owner, () => this.#retire());
         owner.on("destroyed", this.close);
         owner.on("dom-ready", this.load);
     }
+    #retire() {
+        this.#attempt++;
+        this.#verifiedFrame = undefined;
+        this.#cancelVerification?.();
+    }
+    /** @param {RendererOwner} owner */
+    authorizes(owner) {
+        return (
+            owner === this.#dependencies.window.webContents &&
+            !this.#closed &&
+            !!this.#verifiedFrame &&
+            !owner.isDestroyed?.() &&
+            owner.mainFrame === this.#verifiedFrame
+        );
+    }
+    /** @param {RendererOwner} owner @param {number} attempt */
+    async #verify(owner, attempt) {
+        // Stamp only the checked private context. Electron can replace a document
+        // between dispatch and execution of the later bundle on the same window.
+        const code = `(async () => {
+            const host = globalThis.__CFW_HOST__;
+            if (host?.rendererSandboxed !== true || await host.verified !== true || !host.electron?.ipcRenderer) return false;
+            Object.defineProperty(globalThis, '__CFW_DOCUMENT__', { value: ${attempt} });
+            return true;
+        })()`;
+        /** @type {ReturnType<typeof setTimeout>|undefined} */
+        let timer;
+        const deadline = new Promise((resolve) => {
+            this.#cancelVerification = () => resolve(false);
+            timer = setTimeout(this.#cancelVerification, this.#dependencies.isolationTimeoutMs ?? 10000);
+        });
+        try {
+            return (await Promise.race([owner.executeJavaScriptInIsolatedWorld(999, [{ code }]), deadline])) === true;
+        } catch {
+            return false;
+        } finally {
+            clearTimeout(timer);
+            if (attempt === this.#attempt) this.#cancelVerification = undefined;
+        }
+    }
     load = async () => {
         if (this.#closed) return;
-        const attempt = ++this.#attempt,
+        this.#retire();
+        const attempt = this.#attempt,
             generation = this.#document.generation;
         const owner = this.#dependencies.window.webContents,
             frame = owner.mainFrame;
+        const current = () =>
+            !this.#closed &&
+            attempt === this.#attempt &&
+            generation === this.#document.generation &&
+            !owner.isDestroyed?.() &&
+            owner.mainFrame === frame;
+        const verified = frame && (await this.#verify(owner, attempt));
+        if (!current()) return;
+        const logger = this.#dependencies.logger || applicationConsole;
+        if (!verified) {
+            logger.error("CFW_DASHBOARD_ISOLATION_UNVERIFIED");
+            await this.#dependencies.onIsolationFailure(current);
+            return;
+        }
         try {
-            const code = await this.#assets.load();
-            if (
-                this.#closed ||
-                attempt !== this.#attempt ||
-                generation !== this.#document.generation ||
-                owner.mainFrame !== frame ||
-                owner.isDestroyed?.()
-            )
-                return;
+            const assets = await this.#assets.load();
+            if (!current()) return;
+            const code =
+                `if (globalThis.__CFW_DOCUMENT__ !== ${attempt} || !globalThis.__CFW_HOST__?.electron) throw Error('Dashboard document retired');\n` +
+                assets;
             // Fixed local assets execute only in the preload's private world.
             // Renderer messages cannot submit source code or choose script paths.
+            this.#verifiedFrame = frame;
             await owner.executeJavaScriptInIsolatedWorld(999, [{ code }]);
         } catch (_failure) {
-            if (!this.#closed && attempt === this.#attempt)
-                (this.#dependencies.logger || console).error("CFW_RENDERER_ASSETS_UNAVAILABLE");
+            if (!current()) return;
+            this.#verifiedFrame = undefined;
+            logger.error("CFW_RENDERER_ASSETS_UNAVAILABLE");
         }
     };
     close = () => {
         if (this.#closed) return;
         this.#closed = true;
-        this.#attempt++;
+        this.#retire();
         this.#document.dispose();
         const owner = this.#dependencies.window.webContents;
         owner.removeListener?.("dom-ready", this.load);

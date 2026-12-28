@@ -105,7 +105,7 @@ test("Renderer utilities: value helpers and version cache use a restricted confi
         store: { state: { app: { settings: {}, clashPath: home } } },
         storage,
         ipcRenderer: { invoke: async () => "current" },
-        updateConfig: (key, value) => writes.push([key, value])
+        updateConfig: (...args) => writes.push(args)
     });
     assert.equal(await api.isNewVersion(), true);
     assert.equal(await api.isNewVersion(), true);
@@ -119,6 +119,15 @@ test("Renderer utilities: value helpers and version cache use a restricted confi
     await api.updateYaml(file, "mixed-port", 12345);
     assert.deepEqual(writes, [["mixed-port", 12345]]);
     await assert.rejects(() => api.updateYaml(path.join(home, "arbitrary.yaml"), "mixed-port", 12345), /Unsupported/);
+    await api.updateYaml(file, "mixed-port", 23456, 12345);
+    await assert.rejects(
+        () => api.updateYaml(path.join(home, "other", "config.yaml"), "mixed-port", 23456, 12345),
+        /Unsupported/
+    );
+    assert.deepEqual(writes, [
+        ["mixed-port", 12345],
+        ["mixed-port", 23456, 12345]
+    ]);
     assert.equal(api.removeDirectory, undefined);
 });
 

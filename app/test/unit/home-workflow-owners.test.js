@@ -74,7 +74,7 @@ test("operation rollback publishes confirmed state and releases the tray request
         get proxyBusy() {
             return !!this.proxyOperation;
         },
-        chagneIsTunEnable({ isTun }) {
+        changeIsTunEnable({ isTun }) {
             this.isTunEnable = isTun;
             changes.push(isTun);
         },

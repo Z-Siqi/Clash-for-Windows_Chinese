@@ -11,7 +11,7 @@ const { createRendererRouter } = require("../../main/src/renderer/features/rende
 const { mountRendererApplication } = require("../../main/src/renderer/entry/mount-application");
 const { createGlobalMixin } = require("../../main/src/renderer/entry/global-mixin");
 const { useRouteScroll } = require("../../main/src/renderer/core/ui/use-route-scroll");
-const { renderHomePage } = require("../../main/src/renderer/features/home/page-render");
+const { render: renderHomePage } = require("../../main/src/renderer/features/home/page.template.html");
 const { createIpcTransport } = require("../../main/src/renderer/core/native/ipc-transport");
 const { rendererPath } = require("../fixtures/renderer-harness");
 const { h, nextTick } = Vue;
@@ -175,6 +175,43 @@ test("mounted applications isolate dialogs, inherit the app store and update the
     assert.deepEqual(first.actions.$alert(), [2, "dark", first.store]);
     assert.deepEqual(second.actions.$alert(), [1, "light", second.store]);
     assert.equal(second.actions.$toast("saved"), "saved");
+});
+
+test("the renderer preserves a host's inconclusive mixed-port probe and rejects malformed replies", async (t) => {
+    const { EventEmitter } = require("node:events");
+    const { createRendererRuntime } = require("../../main/src/renderer/entry/create-renderer-runtime");
+    const { LoopbackPorts } = require("../../main/src/main/features/network/register-port-ipc");
+    const owner = { mainFrame: {} },
+        event = { sender: owner, senderFrame: owner.mainFrame };
+    const host = new EventEmitter();
+    const ports = new LoopbackPorts({
+        getMainWindow: () => ({ webContents: owner }),
+        net: { isIP: require("node:net").isIP, createServer: () => assert.fail("unexpected TCP bind") },
+        dgram: { createSocket: () => assert.fail("unexpected UDP bind") },
+        clashApi: {
+            getConfig: async () => ({ status: 200, data: { "allow-lan": true, "bind-address": "fixture.invalid" } })
+        }
+    });
+    let reply = "host";
+    host.send = () => {};
+    host.invoke = async (channel, operation, port) => {
+        if (channel !== "loopback-port") return;
+        assert.equal(operation, "mixed-available");
+        assert.equal(port, 24001);
+        return reply === "host" ? ports.execute(event, operation, port) : reply;
+    };
+    const runtime = createRendererRuntime({
+        Vuex,
+        modifyState: Vue.reactive({ language: 1 }),
+        staticRoot: "fixture",
+        windowObject: window,
+        processObject: { platform: "linux", arch: "x64" },
+        electronHost: { ipcRenderer: host }
+    });
+    t.after(() => runtime.dispose());
+    assert.equal(await runtime.checkMixedPort(24001), null);
+    for (reply of [true, false]) assert.equal(await runtime.checkMixedPort(24001), reply);
+    for (reply of [1, 0, "true", {}, undefined]) await assert.rejects(runtime.checkMixedPort(24001));
 });
 
 test("unmount retires runtime listeners, streams and pending host callbacks before a dashboard remount", async () => {

@@ -6,7 +6,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { Worker } = require("node:worker_threads");
 const { createConnectionPipeline } = require("../../main/src/renderer/features/connections/connection-pipeline");
-const { largeConnections } = require("../fixtures/large-connections");
+const { largeConnectionsPayload } = require("../fixtures/large-connections");
 
 test(
     "built browser worker processes 100k raw connections off-thread and returns bounded views",
@@ -32,7 +32,7 @@ test(
             });
         const pipeline = createConnectionPipeline({ worker, onView: (view) => resolveView(view) });
         t.after(() => pipeline.dispose());
-        const payload = JSON.stringify({ connections: largeConnections(), uploadTotal: 123 });
+        const payload = largeConnectionsPayload();
         let ticks = 0;
         const timer = setInterval(() => ticks++, 5);
         t.after(() => clearInterval(timer));

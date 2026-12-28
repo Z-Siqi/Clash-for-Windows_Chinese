@@ -19,7 +19,7 @@ const DEFAULT_TEST_SCRIPT = `def main(ctx, metadata):
 const SCRIPT_DOCUMENTATION_URL =
     "https://web.archive.org/web/20230521134903/dreamacro.github.io/clash/premium/script.html";
 
-/** @param {Pick<import("../component-dependencies").ComponentDependencies,"monaco"|"Vuex"|"hintComponent"|"platform"|"utilities"|"escCaptureComponent"|"preferenceKeys"|"cache"|"selectViewComponent"|"electron"|"getLanguage">} dependencies */
+/** @param {Pick<import("../component-dependencies").ComponentDependencies,"monaco"|"Vuex"|"hintComponent"|"platform"|"utilities"|"escCaptureComponent"|"localStorageKeys"|"cache"|"selectViewComponent"|"electron"|"getLanguage">} dependencies */
 function createScriptEditor({
     monaco,
     Vuex,
@@ -27,7 +27,7 @@ function createScriptEditor({
     platform,
     utilities,
     escCaptureComponent,
-    preferenceKeys,
+    localStorageKeys,
     cache,
     selectViewComponent,
     electron,
@@ -47,7 +47,7 @@ function createScriptEditor({
                 scriptTestSession: markRaw(
                     new ScriptTestSession({
                         cache,
-                        key: preferenceKeys.TEST_SCRIPT_CONTENT,
+                        key: localStorageKeys.TEST_SCRIPT_CONTENT,
                         showMessageBox: (options) => utilities.showMessageBox(options),
                         labels: getLanguage
                     })
@@ -124,7 +124,7 @@ function createScriptEditor({
                     quickSuggestions: { other: true, strings: true },
                     smoothScrolling: true
                 };
-                const script = String(cache.get(preferenceKeys.TEST_SCRIPT_CONTENT) || DEFAULT_TEST_SCRIPT);
+                const script = String(cache.get(localStorageKeys.TEST_SCRIPT_CONTENT) || DEFAULT_TEST_SCRIPT);
                 this.$nextTick(() => {
                     if (request !== this.currentDialog()) return;
                     this.editorCode = markRaw(

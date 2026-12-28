@@ -18,7 +18,11 @@ const axios = require("../../main/node_modules/axios/dist/node/axios.cjs");
 const yaml = require("../../main/node_modules/yaml");
 const { HttpsProxyAgent } = require("../../main/node_modules/hpagent");
 const { ProfileDownloadPlanner } = require("../../main/src/workers/utility/features/profiles/profile-download-plan");
-const { homePage } = require("../fixtures/home-page");
+const { ProfileDownloadCommit } = require("../../main/src/main/features/profiles/profile-download-commit");
+const { createProfileDownloadClient } = require("../../main/src/renderer/core/native/profile-download-client");
+const { createProfilesPageOptions } = require("../../main/src/renderer/features/profiles/profiles-page-options");
+const { createTranslator } = require("../../main/src/shared/core/i18n/language");
+const { homePage, homeRuntime } = require("../fixtures/home-page");
 
 async function downloadResult(planner, options) {
     return (await planner.downloadProfile(options)).result;
@@ -49,7 +53,7 @@ async function listen(t, server) {
     return server.address().port;
 }
 
-async function connectProxy(t) {
+async function connectProxy(t, connected = () => {}) {
     const proxy = http.createServer();
     proxy.on("connect", (request, socket, head) => {
         const destination = new URL(`http://${request.url}`);
@@ -58,6 +62,7 @@ async function connectProxy(t) {
             return;
         }
         const target = net.connect(Number(destination.port), "127.0.0.1", () => {
+            connected();
             socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
             target.write(head);
             socket.pipe(target);
@@ -91,15 +96,60 @@ function profile(t, settings, confData = {}) {
         HttpsProxyAgent,
         createProfileTime: () => `${randomUUID()}.yml`,
         parseContentDisposition: () => null,
-        getLanguage: () => ({
-            downloadProfile: () => "Download",
-            failedWithError: () => " failed: ",
-            unknowErr: () => "Unknown"
-        })
+        getLanguage: () => createTranslator(1)
     });
 }
 
 for (const throughProxy of [false, true]) {
+    test(`real loopback HTTPS 404 reaches the subscription card without private content (${throughProxy ? "CONNECT proxy" : "direct"})`, async (t) => {
+        const marker = randomUUID();
+        let received = 0,
+            connections = 0;
+        const port = await listen(
+            t,
+            https.createServer(tls, (request, response) => {
+                received++;
+                assert.ok(request.url.includes(marker) && request.headers["x-private"] === marker);
+                response.writeHead(404, { "X-Private": marker });
+                response.end(`proxies: []\n# ${marker}`);
+            })
+        );
+        const url = `https://127.0.0.1:${port}/${marker}?key=${marker}`;
+        const proxyPort = throughProxy ? await connectProxy(t, () => connections++) : undefined;
+        const parser = profile(
+            t,
+            { updateProfileThroughClashProxy: throughProxy, unsafeURLsText: yaml.stringify({ urls: [url] }) },
+            { "mixed-port": proxyPort }
+        );
+        const { store } = parser.dependencies;
+        const commit = new ProfileDownloadCommit({});
+        const alerts = [];
+        const language = throughProxy ? 0 : 1;
+        const client = createProfileDownloadClient({
+            store,
+            getLanguage: () => language,
+            ipcRenderer: {
+                async invoke(_channel, request) {
+                    const plan = await parser.downloadProfile(request);
+                    assert.deepEqual([plan.writes, plan.mutations, plan.checks], [[], [], []]);
+                    return commit.commit(request, store.state.app.profilesPath, "new.yml", plan, () => true);
+                }
+            }
+        });
+        const labels = createTranslator(language);
+        const workflow = createProfilesPageOptions({
+            getLanguage: () => labels,
+            downloadProfile: client.downloadProfile
+        });
+        const view = { $alert: ({ content }) => alerts.push(content) };
+        assert.equal(await workflow.methods.updateConfig.call(view, { url, headers: `X-Private: ${marker}` }), false);
+        assert.equal(received, 1);
+        assert.equal(connections, throughProxy ? 1 : 0);
+        assert.equal(alerts.length, 1);
+        assert.ok(!alerts[0].includes(marker) && !alerts[0].includes("127.0.0.1"));
+        assert.ok(alerts[0].includes(labels.failedErrorHTTP()) && alerts[0].includes("404"));
+        assert.deepEqual(fs.readdirSync(store.state.app.profilesPath), []);
+    });
     test(`saved certificate exceptions reach subscription downloads (${throughProxy ? "CONNECT proxy" : "direct"})`, async (t) => {
         let received = 0;
         const port = await listen(
@@ -218,7 +268,7 @@ test("disabling advertisements blocks new requests and discards an in-flight res
     let complete,
         requests = 0;
     const saved = [];
-    const page = homePage({
+    const options = {
         keys: { AD_IMAGES: "ads" },
         runtimeState: { adImages: "enabled-before-startup" },
         cache: { get: () => ["cached"], put: (...args) => saved.push(args) },
@@ -230,14 +280,16 @@ test("disabling advertisements blocks new requests and discards an in-flight res
                 });
             }
         }
-    });
+    };
+    const page = homePage(options);
     const model = { settings: { disableLoadingAdsLink: false } };
-    const pending = page.methods.preDownloadAds.call(model);
+    const { content } = homeRuntime(model, options);
+    const pending = content.ads();
     model.settings.disableLoadingAdsLink = true;
     complete({ status: 200, data: { feedback: ["late response"] } });
     await pending;
     assert.equal(saved.length, 0);
-    await page.methods.preDownloadAds.call(model);
+    await content.ads();
     assert.equal(requests, 1);
     const watch = page.watch["settings.disableLoadingAdsLink"];
     (watch.handler || watch).call(model, true);

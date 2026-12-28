@@ -9,12 +9,15 @@ const net = require("node:net");
 const childProcess = require("node:child_process");
 const { createTunRuntime } = require("../../main/src/main/features/tun/tun-runtime");
 const { createProfileNetworkEffects } = require("../../main/src/shared/features/network/profile-network-effects");
-const { registerNativeAdminIpc } = require("../../main/src/main/entry/register-native-admin-ipc");
+const { nativeHarness } = require("../fixtures/windows-native-admin");
 const { registerNetworkInfoIpc } = require("../../main/src/main/features/network/register-network-info-ipc");
 const { execFileAsync } = require("../../main/src/shared/core/process/commands");
-const { createGeneralPageWorkflow } = require("../../main/src/renderer/features/clash-core/general-page-workflow");
+const { createGeneralPageOptions } = require("../../main/src/renderer/features/clash-core/general-page-options");
 const { createTranslator } = require("../../main/src/shared/core/i18n/language");
 const { homePage } = require("../fixtures/home-page");
+const { createTunClient } = require("../../main/src/renderer/core/native/tun-client");
+const { refreshProfile, refreshTapAfterSetup } = require("../../main/src/renderer/entry/refresh-profile");
+const yaml = require("../../main/node_modules/yaml");
 
 function deferred() {
     let resolve;
@@ -154,56 +157,60 @@ test("cancellation during an asynchronous route query stops TAP without adding a
     assert.deepEqual(calls.at(-1), ["taskkill", "/F", "/PID", "123"]);
 });
 
-function nativeHarness(runtime, overrides = {}) {
-    const webContents = { mainFrame: {} },
-        handlers = {};
-    let quits = 0;
-    let handle;
-    registerNativeAdminIpc({
-        ipcMain: {
-            handle(_channel, callback) {
-                handle = callback;
+test("lightweight close protects PAC until a confirmed switch or disable, including pending requests", async () => {
+    let type = 1;
+    let fail = false;
+    const calls = [];
+    const h = nativeHarness(null, {
+        fs: {
+            promises: {
+                realpath: async (file) => file,
+                readFile: async () => "systemProxyTypeIndex: " + type
             }
         },
-        app: {
-            isPackaged: true,
-            quit: () => {
-                quits++;
-            },
-            once: (event, callback) => {
-                handlers[event] = callback;
-            },
-            getPath: (name) => (name === "home" ? "C:\\user" : "C:\\app\\app.exe")
-        },
-        getMainWindow: () => ({ webContents }),
-        fs: {},
-        path: path.win32,
-        platform: "win32",
-        arch: "x64",
-        resourcesPath: "C:\\app\\resources",
-        sudoPrompt: { exec() {} },
-        createTapRuntime: runtime && (() => runtime),
-        ...overrides
+        childProcess: {
+            execFile(_file, args, _options, done) {
+                calls.push(args[0]);
+                done(fail ? Error("refused") : null, "");
+            }
+        }
     });
-    const event = { sender: webContents, senderFrame: webContents.mainFrame };
-    return {
-        handlers,
-        get quits() {
-            return quits;
-        },
-        networkStatus: () =>
-            handle(event, "profile-network", "has-tap", {
-                filesPath: "C:\\app\\resources\\static\\files",
-                clashPath: "C:\\user\\.config\\clash"
-            }),
-        call: (action, extra = {}) =>
-            handle(event, "tun", action, {
-                filesPath: "C:\\app\\resources\\static\\files",
-                clashPath: "C:\\user\\.config\\clash",
-                ...extra
-            })
-    };
-}
+    assert.equal(h.requiresDesktop(), false);
+    const enabling = h.setSystemProxy(true);
+    assert.equal(h.requiresDesktop(), true);
+    assert.equal(await enabling, true);
+    assert.equal(h.requiresDesktop(), true);
+    type = 0;
+    fail = true;
+    assert.equal(await h.setSystemProxy(true), false);
+    assert.equal(await h.setSystemProxy(false), false);
+    assert.equal(h.requiresDesktop(), true);
+    fail = false;
+    assert.equal(await h.setSystemProxy(true), true);
+    assert.equal(h.requiresDesktop(), false);
+    type = 1;
+    assert.equal(await h.setSystemProxy(true), true);
+    assert.equal(h.requiresDesktop(), true);
+    assert.equal(await h.setSystemProxy(false), true);
+    assert.equal(h.requiresDesktop(), false);
+    assert.deepEqual(calls, ["pac", "global", "set", "global", "pac", "set"]);
+});
+
+test("lightweight close keeps a starting or active TAP process alive until it stops", async () => {
+    const child = deferred();
+    const h = nativeHarness({
+        spawnTun2socks: () => child.promise,
+        killSpawned: async () => {}
+    });
+    assert.equal(h.requiresDesktop(), false);
+    const starting = h.call("start", { mixedPort: 7890 });
+    assert.equal(h.requiresDesktop(), true);
+    child.resolve({ pid: 4 });
+    await starting;
+    assert.equal(h.requiresDesktop(), true);
+    await h.call("stop");
+    assert.equal(h.requiresDesktop(), false);
+});
 
 test("TAP installation status is unknown during native setup and confirmed only after enumeration", async () => {
     const setup = deferred();
@@ -250,6 +257,229 @@ test("native TAP stop failure retains process ownership for a retry and blocks d
     assert.equal(await harness.call("setup", { install: false }), true);
     assert.equal(stopped, 2);
     assert.equal(setups, 1);
+});
+
+test("only known installer reasons can accompany a confirmed native stop", async () => {
+    const reasons = ["CFW_TAP_TIMEOUT", "CFW_TAP_ARCH", "CFW_TAP_RESTART", "CFW_TAP_INCOMPLETE", "CFW_TAP_MISSING"];
+    for (const code of [...reasons, "untrusted output", "__proto__", null]) {
+        const native = nativeHarness({
+            async setupTapDevice() {
+                throw Object.assign(Error("private diagnosis"), { code });
+            }
+        });
+        assert.deepEqual(await native.call("setup", { install: true }), {
+            tapStopped: true,
+            setupFailed: reasons.includes(code) ? code : "CFW_TAP_SETUP"
+        });
+    }
+});
+
+test("late installer results cannot retire a replacement process", async () => {
+    for (const result of [true, false, { tapStopped: true, setupFailed: "CFW_TAP_TIMEOUT" }]) {
+        const setup = deferred();
+        const web = homePage({ createTunRuntime: () => ({ setupTapDevice: () => setup.promise }) });
+        const home = { ...web.methods, tun2socks: { pid: 56 } };
+        const pending = home.setupTapDevice();
+        const replacement = { pid: 56 };
+        home.tun2socks = replacement;
+        setup.resolve(result);
+        assert.deepEqual(await pending, { superseded: true });
+        assert.equal(home.tun2socks, replacement);
+    }
+});
+
+test("an installer reply cannot refresh an obsolete Home, General page or profile generation", async () => {
+    for (const fault of [
+        "home",
+        "page",
+        "api",
+        "core",
+        "directory",
+        "refresh",
+        "pending",
+        "handle",
+        "handoff-core",
+        "handoff-directory",
+        "handoff-refresh",
+        "handoff-handle",
+        "current"
+    ]) {
+        for (const reply of [true, { tapStopped: true, setupFailed: "CFW_TAP_TIMEOUT" }]) {
+            const setup = deferred(),
+                effects = [],
+                alerts = [],
+                notices = [];
+            const page = homePage({ createTunRuntime: () => ({ setupTapDevice: () => setup.promise }) });
+            const home = {
+                ...page.data(),
+                ...page.methods,
+                profilesPath: "A",
+                clashApi: {},
+                settings: {},
+                tun2socks: { pid: 56 },
+                refreshTapAfterSetup: async () => {
+                    effects.push("reapply");
+                    return { success: true };
+                },
+                publishProxyState() {},
+                publishProxyOperation() {},
+                $alert: async () => alerts.push("failure")
+            };
+            if (fault === "pending") home.tun2socks = null;
+            const workflow = createGeneralPageOptions({
+                cache: { get() {} },
+                keys: {},
+                platform: { isWindows: () => true },
+                getLanguage: () => createTranslator(1),
+                utilities: { notify: () => notices.push("done") }
+            });
+            const vm = {
+                ...workflow.data(),
+                ...workflow.methods,
+                ...homeWorkflow(home),
+                clashPath: "A",
+                refreshTapStatus: async () => effects.push("status")
+            };
+            const pending = vm.handleTapManagementAction(0);
+            if (fault === "home") home.stopping = true;
+            if (fault === "page") workflow.beforeUnmount.call(vm);
+            if (fault === "api") home.clashApi = {};
+            if (fault === "core") home.coreRunRevision++;
+            if (fault === "directory") home.profilesPath = "B";
+            if (fault === "refresh" || fault === "pending") home.profileApplyRevision++;
+            if (fault === "handle") home.tun2socks = { pid: 67 };
+            setup.resolve(reply);
+            if (fault.startsWith("handoff-"))
+                queueMicrotask(() => {
+                    assert.equal(home.tun2socks, null);
+                    if (fault === "handoff-core") home.coreRunRevision++;
+                    if (fault === "handoff-directory") home.profilesPath = "B";
+                    if (fault === "handoff-refresh") home.profileApplyRevision++;
+                    if (fault === "handoff-handle") home.tun2socks = { pid: 56 };
+                });
+            assert.equal(await pending, fault === "current" && reply === true, fault);
+            assert.equal(effects.includes("reapply"), fault === "current", fault);
+            assert.equal(effects.includes("status"), fault !== "page", fault);
+            assert.equal(
+                home.tun2socks?.pid,
+                fault === "handle" ? 67 : fault === "handoff-handle" ? 56 : undefined,
+                fault
+            );
+            assert.equal(alerts.length, Number(fault === "current" && reply !== true), fault);
+            assert.equal(notices.length, Number(fault === "current" && reply === true), fault);
+        }
+    }
+});
+
+test("driver setup failure distinguishes an unconfirmed stop from a stopped process with unconfirmed installation", async () => {
+    for (const state of ["unadopted", "known", "rejected", "unknown"]) {
+        for (const refusal of [true, false]) {
+            const events = [],
+                alerts = [],
+                notifications = [];
+            let alive = false;
+            const native = nativeHarness({
+                spawnTun2socks: async () => {
+                    alive = true;
+                    return { pid: 56 };
+                },
+                killSpawned: async () => {
+                    events.push("stop");
+                    if (refusal && events.length === 1) throw Error("private stop");
+                    alive = false;
+                },
+                setupTapDevice: async () => {
+                    events.push("installer");
+                    throw Error("private cancelled");
+                }
+            });
+            const client = createTunClient({
+                getTapInfo: () => ({}),
+                tun: {
+                    start: (mixedPort, tapInfo, requestId, allowMulticast) =>
+                        native.call("start", { mixedPort, tapInfo, requestId, allowMulticast }),
+                    cancel: (requestId) => native.call("cancel", { requestId }),
+                    setup: (install, tapInfo) => native.call("setup", { install, tapInfo }),
+                    stop: () => native.call("stop")
+                }
+            });
+            const web = homePage({ createTunRuntime: () => client, getLanguage: () => createTranslator(1) });
+            const home = {
+                ...web.data(),
+                ...web.methods,
+                mixedPort: 7890,
+                profileApplyCount: 0,
+                isInitializing: false,
+                isLaunching: false,
+                settings: { legacyTapMode: "enabled" },
+                profilesPath: "fixture",
+                profiles: { index: 0, files: [{ time: "a.yml" }] },
+                clashStatus: "connected",
+                clashApi: { putConfig: async () => ({ status: 204 }) },
+                menuItems: [],
+                setCurrentProfilePayload({ payload }) {
+                    this.currentProfilePayload = payload;
+                },
+                setMenuItems() {},
+                resetDNS() {},
+                $alert: async (value) => alerts.push(value),
+                publishProxyOperation() {},
+                publishProxyState() {},
+                refreshTapAfterSetup(installed) {
+                    return refreshTapAfterSetup(
+                        home,
+                        {
+                            connectedStatus: "connected",
+                            hasTap: async () => {
+                                events.push("observe");
+                                return null;
+                            }
+                        },
+                        installed
+                    );
+                }
+            };
+            const deps = {
+                platform: "win32",
+                yaml,
+                messages: {},
+                profileNetworkEffects: { hasTap: async () => true },
+                readProfileSource: async () => "interface-name: Ethernet\ndns: {enable: true, listen: ':53'}"
+            };
+            assert.equal((await refreshProfile(home, deps)).success, true);
+            assert.equal(home.tun2socks.pid, 56);
+            if (state === "unadopted") {
+                // Main may still own a process after renderer cancellation failed.
+                home.tun2socks = null;
+            } else if (state !== "known") {
+                home.clashApi.putConfig = async () => {
+                    if (state === "unknown") throw Error("no reply");
+                    return { status: 400 };
+                };
+                assert.equal((await refreshProfile(home, deps)).coreState, state);
+            }
+            const workflow = createGeneralPageOptions({
+                getLanguage: () => createTranslator(1),
+                platform: { isWindows: () => true },
+                utilities: { notify: (...args) => notifications.push(args) }
+            });
+            const page = {
+                ...workflow.methods,
+                ...homeWorkflow(home),
+                clashPath: "fixture",
+                refreshTapStatus: async () => events.push("status")
+            };
+            assert.equal(await page.handleTapManagementAction(0), false);
+            assert.equal(alive, refusal);
+            assert.equal(home.tun2socks?.pid, refusal && state !== "unadopted" ? 56 : undefined);
+            assert.equal(events.filter((event) => event === "stop").length, 1);
+            if (refusal) assert.deepEqual(events, ["stop", "status"]);
+            assert.equal(alerts.length, 1);
+            assert.equal(notifications.length, 0);
+            assert.ok(!JSON.stringify(alerts).includes("private"));
+            await native.call("stop");
+        }
+    }
 });
 
 test("native TAP IPC validates compatibility booleans and passes only the accepted choice", async () => {
@@ -435,12 +665,12 @@ test("quitting waits asynchronously for the managed TAP process cleanup", async 
     assert.equal(harness.quits, 1);
 });
 
-test("cancelled or failed TAP removal restores profile policy, reports failure and releases the UI lock", async () => {
-    for (const failure of [false, Error("UAC cancelled")]) {
+test("TAP removal only reapplies after a confirmed stop, always reports failure and releases the UI lock", async () => {
+    for (const failure of [false, { tapStopped: true, setupFailed: "CFW_TAP_SETUP" }, Error("stop refused")]) {
         const calls = [],
             errors = [],
             notifications = [];
-        const workflow = createGeneralPageWorkflow({
+        const workflow = createGeneralPageOptions({
             cache: { get() {} },
             keys: {},
             getLanguage: () => createTranslator(1),
@@ -460,7 +690,7 @@ test("cancelled or failed TAP removal restores profile policy, reports failure a
             setupTapDevice: async () => {
                 calls.push("remove");
                 if (failure instanceof Error) throw failure;
-                return failure;
+                return { result: failure, canRefresh: () => true };
             },
             refreshTapAfterSetup: async () => {
                 calls.push("reapply");
@@ -470,7 +700,7 @@ test("cancelled or failed TAP removal restores profile policy, reports failure a
         Object.defineProperty(home, "proxyBusy", { get: () => !!home.proxyOperation });
         const vm = { ...workflow.data(), ...workflow.methods, ...homeWorkflow(home), clashPath: "temporary-profile" };
         assert.equal(await vm.handleTapManagementAction(1), false);
-        assert.deepEqual(calls, ["remove", "reapply", "status"]);
+        assert.deepEqual(calls, failure instanceof Error ? ["remove", "status"] : ["remove", "reapply", "status"]);
         assert.equal(home.proxyBusy, false);
         assert.equal(errors.length, 1);
         assert.deepEqual(notifications, []);

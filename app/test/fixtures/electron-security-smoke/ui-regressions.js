@@ -343,14 +343,31 @@ async function verifyUiRegressions(platform, captureViewportStage, screenshotCap
     globalThis.__cfwUiOperation = "general-controls";
     await navigate(/General|主页/i);
     await wait(700);
-    const general = findComponent((component) => typeof component.handleCopyControllerURL === "function");
+    const general = findComponent((component) => typeof component.openExternalDashboard === "function");
     if (!general) throw Error("General page component was not rendered");
     const version = Array.from(general.$el.querySelectorAll(".clickable")).find(
         (element) => element.textContent.includes(general.clashCoreVersion) && /Mihomo/i.test(element.textContent)
     );
     if (!version) throw Error("Mihomo version action was not rendered");
-    version.click();
-    await wait(100);
+    // Observe, without replacing, the action dispatched by the rendered button.
+    // Wait for its real native round trip before clicking a second time.
+    const openDashboard = general.openExternalDashboard;
+    let handoff;
+    general.openExternalDashboard = (...args) => (handoff = openDashboard(...args));
+    try {
+        general.$forceUpdate();
+        await general.$nextTick();
+        for (const expected of [false, true]) {
+            handoff = undefined;
+            version.click();
+            if (!handoff || (await complete(handoff, "dashboard navigation")) !== expected)
+                throw Error("Dashboard button did not finish the expected cancel or confirmation");
+        }
+    } finally {
+        general.openExternalDashboard = openDashboard;
+        general.$forceUpdate();
+        await general.$nextTick();
+    }
     const home = globalThis.__CFW_PROBE__.components().find((vm) => vm.$options.name === "landing-page");
     await home.refreshProfile();
     let roundedDialogs = true;
@@ -770,9 +787,10 @@ async function verifyUiRegressions(platform, captureViewportStage, screenshotCap
     }
     globalThis.__cfwUiOperation = "profiles-locks";
     const originalRefresh = home.refreshProfile;
-    const originalSelectionWrite = profileView.changeProfilesIndex;
+    const originalSelectionWrite = home.changeProfileIndex;
+    const savedIndex = home.profiles.index;
     const selectionWrites = { started: 0, completed: 0, failedCode: "" };
-    profileView.changeProfilesIndex = async (payload) => {
+    home.changeProfileIndex = async (payload) => {
         selectionWrites.started++;
         try {
             const result = await originalSelectionWrite(payload);
@@ -788,9 +806,10 @@ async function verifyUiRegressions(platform, captureViewportStage, screenshotCap
         releaseProfile = resolve;
     });
     let profileWrites = 0;
-    home.refreshProfile = () => {
+    home.refreshProfile = async (options) => {
         profileWrites++;
-        return heldRefresh;
+        await heldRefresh;
+        return originalRefresh(options);
     };
     let profileSwitchLock = false;
     let profileSwitchFade = false;
@@ -808,16 +827,16 @@ async function verifyUiRegressions(platform, captureViewportStage, screenshotCap
             throw Error("Profile click did not reserve its operation before Vue's first update");
         if ((await Promise.all(competing)).some((accepted) => accepted !== false))
             throw Error("Another profile click entered the reserved operation");
-        // Saving selection is asynchronous; the first controller write follows
-        // the durable index commit, while the click reservation stays immediate.
+        // A pending candidate cannot replace the startup selection. Exercise
+        // the actual application and checked save after releasing this hold.
         const selectionDeadline = performance.now() + 5000;
         while (profileWrites === 0 && performance.now() < selectionDeadline) await wait(10);
-        if (profileWrites !== 1 || home.profiles.index !== 0)
+        if (profileWrites !== 1 || home.profiles.index !== savedIndex || selectionWrites.started !== 0)
             throw Error(
-                `Reserved profile selection did not produce exactly one write after persistence: ${JSON.stringify({ profileWrites, index: home.profiles.index, ...selectionWrites })}`
+                `Reserved profile selection must not save before Core: ${JSON.stringify({ profileWrites, index: home.profiles.index, ...selectionWrites })}`
             );
         await home.$nextTick();
-        const other = cards.find((card) => !card.classList.contains("item-cur"));
+        let other = cards.find((card) => !card.classList.contains("item-cur"));
         if (!other) throw Error("Profile fade regression requires an unselected profile");
         const opacity = () => Number(getComputedStyle(other).opacity);
         const fadeSamples = [];
@@ -853,7 +872,8 @@ async function verifyUiRegressions(platform, captureViewportStage, screenshotCap
             home.proxyOperation === "profile" &&
             cards.every((card) => card.getAttribute("aria-disabled") === "true") &&
             profileView.loadingProfileIndex.length === count &&
-            home.profiles.index === 0 &&
+            home.profiles.index === savedIndex &&
+            selectionWrites.started === 0 &&
             profileWrites === 1;
         await wait(300);
         profileSwitchFade = sample("fast-pending") === 1 && profileSwitchFade;
@@ -863,11 +883,17 @@ async function verifyUiRegressions(platform, captureViewportStage, screenshotCap
         profileSwitchLock =
             profileSwitchLock &&
             !home.proxyBusy &&
+            home.profiles.index === 0 &&
+            home.profileActivation?.runningTime === home.profiles.files[0].time &&
+            selectionWrites.started === 1 &&
+            selectionWrites.completed === 1 &&
             cards.every((card) => card.getAttribute("aria-disabled") === "false");
         await wait(350);
         profileSwitchFade = sample("fast-complete") === 1 && profileSwitchFade;
 
         let releaseSlow;
+        other = cards.find((card) => !card.classList.contains("item-cur"));
+        if (!other) throw Error("Slow profile fade regression requires an unselected profile");
         const slowRefresh = new Promise((resolve) => {
             releaseSlow = resolve;
         });
@@ -903,7 +929,7 @@ async function verifyUiRegressions(platform, captureViewportStage, screenshotCap
             });
     } finally {
         home.refreshProfile = originalRefresh;
-        profileView.changeProfilesIndex = originalSelectionWrite;
+        home.changeProfileIndex = originalSelectionWrite;
         releaseProfile?.({ success: true });
     }
     if (!profileSwitchLock) throw Error("Profile switching controls did not lock for mouse and keyboard input");

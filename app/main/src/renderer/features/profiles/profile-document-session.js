@@ -3,7 +3,7 @@
 
 /** @typedef {Record<string, unknown>} ProfileDocument */
 /** @typedef {{profilesPath: string, profileName: string}} DocumentView */
-/** @typedef {{readProfile: (folder: string, name: string) => Promise<string> | string, writeProfile: (folder: string, name: string, source: string) => Promise<unknown> | unknown}} DocumentRepository */
+/** @typedef {{readProfile: (folder: string, name: string) => Promise<string> | string, writeProfile: (folder: string, name: string, source: string,editor?:"editor") => Promise<unknown> | unknown}} DocumentRepository */
 /** @typedef {{repository: DocumentRepository, codec: {parse: (source: string) => unknown, stringify: (document: ProfileDocument) => string}}} DocumentDependencies */
 /** @typedef {{active: boolean, read: number}} DocumentLifetime */
 /** @typedef {{folder: string, name: string, current: () => boolean}} DocumentOperation */
@@ -122,7 +122,7 @@ class ProfileDocumentSession {
         // Capture text at the Save click, before later edits mutate the form.
         const source = this.#codec.stringify(document);
         return this.#enqueue(operation, async () => {
-            await this.#repository.writeProfile(operation.folder, operation.name, source);
+            await this.#repository.writeProfile(operation.folder, operation.name, source, "editor");
             return operation.current();
         });
     }
@@ -135,7 +135,7 @@ class ProfileDocumentSession {
             const document = this.#parse(source);
             change(document);
             const output = this.#codec.stringify(document);
-            await this.#repository.writeProfile(operation.folder, operation.name, output);
+            await this.#repository.writeProfile(operation.folder, operation.name, output, "editor");
             return operation.current();
         });
     }

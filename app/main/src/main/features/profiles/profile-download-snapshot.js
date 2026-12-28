@@ -1,14 +1,15 @@
 // @ts-check
 "use strict";
+const { profileSourceDigest } = require("../../../shared/core/storage/profile-source-digest");
 
 /** @typedef {import("../../../shared/features/profiles/profiles-repository").ProfileList} ProfileList */
 /** @typedef {Record<string, unknown>} SavedSettings */
-/** @typedef {{home: string, url: string, headersString: string, language: 0 | 1, time?:string}} SnapshotRequest */
+/** @typedef {{home: string, url: string, headersString: string, language: 0 | 1, time?:string, headersDigest?:string}} SnapshotRequest */
 /**
  * @typedef {{payload: {type: "download", url: string, headersString: string, profileTime?:string,
  * targetTime?:string, app: {clashPath: string, profilesPath: string, profiles: ProfileList,
  * settings: SavedSettings, confData: unknown}, language: 0 | 1, logPath: string}, workerTimeout: number,
- * notifications: boolean, timeoutResult: {result: {success: false, message: string},
+ * notifications: boolean, timeoutResult: {result: {success: false, message: string, code:string},
  * mutations: unknown[]}}} WorkerProfileSnapshot
  */
 /** @typedef {{realpath: (file: string) => Promise<string>, settings: {loadAsync: (home: string) => Promise<SavedSettings>}, profiles: {loadAsync: (folder: string) => Promise<ProfileList>}, readText: (file: string) => Promise<string>}} SnapshotStorage */
@@ -35,7 +36,7 @@ class ProfileDownloadSnapshot {
     validate(input) {
         if (!input || typeof input !== "object") throw Error("Unsupported profile download request");
         const request = /** @type {Record<string, unknown>} */ (input);
-        const { home, url, headersString, time } = request;
+        const { home, url, headersString, time, headersDigest } = request;
         if (
             typeof home !== "string" ||
             !this.#dependencies.environment.homes.some(
@@ -46,6 +47,8 @@ class ProfileDownloadSnapshot {
         if (
             typeof url !== "string" ||
             typeof headersString !== "string" ||
+            (headersDigest !== undefined &&
+                (time === undefined || typeof headersDigest !== "string" || !/^[0-9a-f]{64}$/.test(headersDigest))) ||
             (time !== undefined &&
                 (typeof time !== "string" || !/^[\w-]+\.ya?ml$/.test(time) || time.toLowerCase() === "list.yml"))
         )
@@ -61,6 +64,7 @@ class ProfileDownloadSnapshot {
             home,
             url,
             headersString,
+            ...(typeof headersDigest === "string" ? { headersDigest } : {}),
             language: request.language === 1 ? 1 : 0,
             ...(typeof time === "string" ? { time } : {})
         };
@@ -113,11 +117,19 @@ class ProfileDownloadSnapshot {
         await this.#localFile(profilesPath, "list.yml");
         const profiles = await storage.profiles.loadAsync(profilesPath);
         live();
-        if (
-            request.time &&
-            !profiles.files.some((profile) => profile.time === request.time && profile.url === request.url)
-        )
-            throw Object.assign(Error("Profile target changed"), { code: "CFW_PROFILE_TARGET_CHANGED" });
+        if (request.time) {
+            const source = profiles.files.find(
+                (profile) => profile.time === request.time && profile.url === request.url
+            );
+            const headers = source?.headers ?? "";
+            if (
+                !source ||
+                (request.headersDigest &&
+                    (typeof headers !== "string" || request.headersDigest !== (await profileSourceDigest(headers))))
+            )
+                throw Object.assign(Error("Profile target changed"), { code: "CFW_PROFILE_TARGET_CHANGED" });
+            live();
+        }
         for (const profile of profiles.files) {
             live();
             if (profile.time.toLowerCase() === "list.yml" || !/^[\w-]+\.ya?ml$/.test(profile.time))
@@ -152,7 +164,11 @@ class ProfileDownloadSnapshot {
             workerTimeout: policy.timeout(settings, request.url),
             notifications: Boolean(settings.showNotifications),
             timeoutResult: {
-                result: { success: false, message: policy.timeoutMessage(request.language) },
+                result: {
+                    success: false,
+                    code: "CFW_PROFILE_TIMEOUT",
+                    message: policy.timeoutMessage(request.language)
+                },
                 mutations: []
             }
         };

@@ -88,6 +88,73 @@ test("Logs page: stream lifecycle normalizes messages and terminates the active 
     assert.equal(parsed.length, 1);
 });
 
+test("hiding Logs keeps its history but prevents late preload, reconnect and level changes reopening the stream", async () => {
+    const clients = [];
+    let finishRead;
+    const page = createPage({
+        readCoreLog: () =>
+            new Promise((done) => {
+                finishRead = done;
+            }),
+        parseCoreLogLine: (message) => ({ level: "info", message, fields: [] })
+    });
+    const store = Vuex.createStore({
+        state: { app: { isWindowShow: true, clashStatus: "connected", mode: "rule", settings: {} } },
+        getters: {
+            clashWSClient: () => () => {
+                const client = {
+                    readyState: 1,
+                    on() {},
+                    terminate() {
+                        this.readyState = 3;
+                    }
+                };
+                clients.push(client);
+                return client;
+            }
+        },
+        actions: { getMode() {} }
+    });
+    const { vm } = mountView(
+        { mixins: [{ computed: { theme: () => "dark" } }, page] },
+        { store, globals: { settings: store.state.app.settings } }
+    );
+    let entered;
+    page.beforeRouteEnter({}, {}, (callback) => {
+        entered = callback(vm);
+    });
+    store.state.app.isWindowShow = false;
+    await Vue.nextTick();
+    finishRead("retained");
+    await entered;
+    assert.equal(clients.length, 0);
+    store.state.app.clashStatus = "disconnected";
+    await Vue.nextTick();
+    store.state.app.clashStatus = "connected";
+    await Vue.nextTick();
+    vm.logLevel = 1;
+    await Vue.nextTick();
+    assert.equal(clients.length, 0);
+    store.state.app.isWindowShow = true;
+    await Vue.nextTick();
+    assert.equal(clients.length, 1);
+    store.state.app.isWindowShow = false;
+    await Vue.nextTick();
+    assert.equal(clients[0].readyState, 3);
+    vm.handleBtnClick();
+    store.state.app.isWindowShow = true;
+    await Vue.nextTick();
+    assert.equal(clients.length, 1);
+    vm.handleBtnClick();
+    assert.equal(clients.length, 2);
+    vm.searchText = "retained";
+    await Vue.nextTick();
+    assert.deepEqual(
+        vm.logList.map((row) => row.msg),
+        ["retained"]
+    );
+});
+
 test("Logs details retain a different routing mode and nodes named like a mode", () => {
     const page = createPage();
     const context = { listData: [], mode: "rule" };

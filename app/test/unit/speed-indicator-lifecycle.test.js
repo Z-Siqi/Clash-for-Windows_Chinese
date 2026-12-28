@@ -1,8 +1,15 @@
 "use strict";
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+const { EventEmitter } = require("node:events");
 const path = require("node:path");
-const { SpeedIndicator } = require("../../main/src/main/features/tray/register-speed-indicator");
+const { ApplicationCommands } = require("../../main/src/main/features/application/register-application-ipc");
+const { registerCoreShutdown } = require("../../main/src/main/features/clash-core/register-core-shutdown");
+const { registerMainWindowLifecycle } = require("../../main/src/main/features/window/register-main-window-lifecycle");
+const {
+    SpeedIndicator,
+    registerSpeedIndicator
+} = require("../../main/src/main/features/tray/register-speed-indicator");
 
 function deferred() {
     let resolve;
@@ -11,7 +18,7 @@ function deferred() {
     });
     return { promise, resolve };
 }
-function fixture({ load = async () => {} } = {}) {
+function fixture({ load = async () => {}, app } = {}) {
     const windows = [],
         loads = [];
     class Window {
@@ -47,7 +54,7 @@ function fixture({ load = async () => {} } = {}) {
         })
     };
     let tray = { setImage() {} };
-    const owner = new SpeedIndicator({
+    const dependencies = {
         BrowserWindow: Window,
         nativeImage,
         path,
@@ -55,7 +62,10 @@ function fixture({ load = async () => {} } = {}) {
         preloadPath: "isolated-preload",
         getTray: () => tray,
         platform: "win32"
-    });
+    };
+    const owner = app
+        ? registerSpeedIndicator({ ...dependencies, app, ipcMain: new EventEmitter() })
+        : new SpeedIndicator(dependencies);
     return {
         owner,
         windows,
@@ -65,6 +75,89 @@ function fixture({ load = async () => {} } = {}) {
         }
     };
 }
+
+test("an explicit quit waits for the core, then retires the non-closable indicator before window closure", async () => {
+    const app = new EventEmitter();
+    const order = [];
+    const dashboard = Object.assign(new EventEmitter(), {
+        webContents: { mainFrame: {}, send() {} },
+        isMaximized: () => false,
+        blur() {},
+        hide: () => order.push("hide")
+    });
+    registerMainWindowLifecycle({
+        mainWindow: dashboard,
+        app,
+        platform: "win32",
+        getTray: () => ({}),
+        globalShortcut: { unregisterAll: () => order.push("shortcuts") }
+    });
+    const gate = deferred();
+    const shutdown = registerCoreShutdown({
+        app,
+        lifecycle: {
+            shutdown() {
+                order.push("stop");
+                return gate.promise;
+            }
+        },
+        logger: { error: assert.fail }
+    });
+    const previous = app.listenerCount("before-quit");
+    const h = fixture({ app });
+    await h.owner.update("traffic", 90);
+    const indicator = h.owner.getWindow();
+    assert.equal(indicator.options.closable, false);
+    app.quit = () => {
+        const event = new Event("before-quit", { cancelable: true });
+        app.emit("before-quit", event);
+        if (event.defaultPrevented) return;
+        const close = new Event("close", { cancelable: true });
+        dashboard.emit("close", close);
+        if (close.defaultPrevented) return;
+        dashboard.emit("closed");
+        // Electron emits will-quit only after every native window has closed.
+        if (!indicator.destroyed) return;
+        app.emit("will-quit", new Event("will-quit", { cancelable: true }));
+    };
+    app.on("will-quit", () => order.push("quit"));
+    app.quit();
+    assert.deepEqual(order, ["hide"]);
+    assert.equal(h.owner.getWindow(), indicator);
+    const commands = new ApplicationCommands({ app, getMainWindow: () => dashboard });
+    commands.cleanupDone({ sender: dashboard.webContents, senderFrame: dashboard.webContents.mainFrame });
+    assert.deepEqual(order, ["hide", "stop"]);
+    assert.equal(indicator.destroyed, false);
+    gate.resolve();
+    await shutdown.stopCore();
+    await new Promise(setImmediate);
+    assert.deepEqual(order, ["hide", "stop", "shortcuts", "quit"]);
+    assert.equal(indicator.destroyed, true);
+    assert.equal(h.owner.getWindow(), null);
+    assert.equal(app.listenerCount("before-quit"), previous);
+    await h.owner.update("late", 90);
+    assert.equal(h.windows.length, 1);
+});
+
+test("a veto keeps the indicator alive, while a confirmed quit during load blocks pending frames", async () => {
+    const app = new EventEmitter();
+    const gate = deferred();
+    app.isQuiting = true;
+    app.once("before-quit", (event) => event.preventDefault());
+    const h = fixture({ app, load: () => gate.promise });
+    const pending = h.owner.update("pending", 90);
+    const indicator = h.owner.getWindow();
+    app.emit("before-quit", new Event("before-quit", { cancelable: true }));
+    assert.equal(indicator.destroyed, false);
+    const last = h.owner.update("late", 90);
+    app.emit("before-quit", new Event("before-quit", { cancelable: true }));
+    assert.equal(indicator.destroyed, true);
+    gate.resolve();
+    await Promise.all([pending, last]);
+    assert.deepEqual(indicator.sent, []);
+    assert.equal(h.owner.getWindow(), null);
+    assert.equal(h.windows.length, 1);
+});
 
 test("frames coalesce while the packaged shell loads and subsequent updates never reload it", async () => {
     const entered = deferred(),

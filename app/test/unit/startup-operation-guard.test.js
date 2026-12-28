@@ -19,7 +19,7 @@ test("startup keeps TUN actions blocked before and after an old controller answe
         },
         publishProxyState() {},
         publishProxyOperation() {},
-        chagneIsTunEnable() {
+        changeIsTunEnable() {
             commits++;
         }
     };

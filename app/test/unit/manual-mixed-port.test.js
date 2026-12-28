@@ -4,9 +4,31 @@ const { homeWorkflow } = require("../fixtures/home-workflow");
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { setManualMixedPort } = require("../../main/src/shared/core/network/manual-mixed-port");
-const { createGeneralPageWorkflow } = require("../../main/src/renderer/features/clash-core/general-page-workflow");
+const { setManualMixedPort, saveManualMixedPort } = require("../../main/src/shared/core/network/manual-mixed-port");
+const { createGeneralPageOptions } = require("../../main/src/renderer/features/clash-core/general-page-options");
 const { createHomePageOptions } = require("../../main/src/renderer/features/home/page-options");
+
+test("invalid manual targets cannot reach the controller, the startup file or fixed-port preferences", async () => {
+    for (const port of [null, 0, 65536, -1, 0.5, [1], {}, false, NaN]) {
+        let count = 0;
+        const action = async () => {
+            count++;
+        };
+        await assert.rejects(saveManualMixedPort({ port, read: action, write: action, fix: action }), {
+            reason: "unavailable"
+        });
+        await assert.rejects(
+            setManualMixedPort({
+                port,
+                clashApi: { getConfig: action, patchConfig: action },
+                persist: action,
+                checkAvailable: action
+            }),
+            { reason: "unavailable" }
+        );
+        assert.equal(count, 0);
+    }
+});
 
 function harness() {
     const calls = [];
@@ -65,7 +87,21 @@ test("manual port rejects collisions before PATCH, including transport failures 
     host.options.checkAvailable = async () => {
         throw Error("unavailable core");
     };
-    await assert.rejects(setManualMixedPort(host.options), /unavailable core/);
+    await assert.rejects(setManualMixedPort(host.options), { reason: "check", message: "check", actualPort: 24000 });
+    host.options.clashApi.getConfig = async () => ({ status: 500, data: {} });
+    await assert.rejects(setManualMixedPort(host.options), {
+        reason: "check",
+        message: "check",
+        actualPort: undefined
+    });
+    host.options.clashApi.getConfig = async () => {
+        throw Error("private transport failure");
+    };
+    await assert.rejects(setManualMixedPort(host.options), {
+        reason: "check",
+        message: "check",
+        actualPort: undefined
+    });
     assert.deepEqual(host.calls, []);
     assert.equal(host.saved, 24000);
 });
@@ -107,16 +143,30 @@ test("manual port reports rollback failure with actual state and does not persis
     assert.equal(host.saved, 24000);
 });
 
-test("manual port keeps custom hostname preflight inconclusive without blocking an existing core configuration", async () => {
+test("an inconclusive preflight blocks a new port but preserves choosing the actual listener", async () => {
     const host = harness();
-    host.options.checkAvailable = async () => null;
-    assert.equal(await setManualMixedPort(host.options), 24001);
-    assert.equal(host.saved, 24001);
+    let checks = 0;
+    host.options.checkAvailable = async () => {
+        checks++;
+        return null;
+    };
+    await assert.rejects(setManualMixedPort(host.options), { reason: "unknown", actualPort: 24000 });
+    assert.equal(host.saved, 24000);
+    assert.deepEqual(host.calls, []);
+    host.options.port = host.actual;
+    let fixed;
+    host.options.persist = async (value) => {
+        fixed = value;
+    };
+    assert.equal(await setManualMixedPort(host.options), 24000);
+    assert.equal(fixed, 24000);
+    assert.equal(checks, 1);
+    assert.deepEqual(host.calls, []);
 });
 
 test("General manual port reacquires the shared lock after the dialog and never publishes a failed save", async () => {
     const labels = new Proxy({}, { get: (_target, key) => () => key });
-    const workflow = createGeneralPageWorkflow({
+    const workflow = createGeneralPageOptions({
         getLanguage: () => labels,
         cache: { get() {} },
         keys: {},

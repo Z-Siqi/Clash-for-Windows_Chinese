@@ -16,7 +16,7 @@ const { assertSourceBoundaries } = require("../helpers/source-boundaries");
 for (const file of jsFiles(electronRoot)) {
     assertSourceBoundaries(electronRoot, file, fs.readFileSync(file, "utf8"));
 }
-assert.ok(fs.existsSync(path.join(electronRoot, "main/entry/register-core-ipc.js")));
+assert.ok(fs.existsSync(path.join(electronRoot, "main/entry/register-application-capabilities.js")));
 assert.ok(
     fs.readFileSync(path.join(electronRoot, "main/index.js"), "utf8").includes('require("./entry/start-application")')
 );
@@ -55,15 +55,15 @@ assert.doesNotMatch(
     "renderer features must not invoke Axios transport directly"
 );
 
+// integration/profile-switch-races.test.js checks Home profile refresh and proxy
+// selection through renderer composition, from the core request to the saved preference.
 for (const call of [
-    "refreshRendererProfile(this,",
     "createRendererAppModule({",
     "createRendererStore({",
     "createRendererConfiguration(this)",
     "mountRendererApplication({",
     "createRendererRouter({",
-    "createRendererCapabilities({",
-    "persistSelection({"
+    "createRendererCapabilities({"
 ]) {
     assert.equal(rendererDelegationSource.includes(call), true, `renderer composition must delegate via ${call}`);
 }
@@ -72,13 +72,13 @@ for (const factory of [
     "createUserScriptClient",
     "createFeedbackPage",
     "createIntervalScheduler",
-    "createServerPageWorkflow",
+    // The Profiles route, subscription button and preference are exercised in integration/profiles-page.test.js.
     "createProfileEditor",
     "createRuleEditor",
-    "createServerPage",
+    "createProfilesPage",
     "createProvidersPage",
     "createRouterPage",
-    "createGeneralPageWorkflow",
+    // The routed General template and its real actions are checked in integration/general-page.test.js.
     "createGeneralPage",
     "createHomePage",
     "createSettingsPage",
@@ -204,7 +204,7 @@ for (const relative of [
     "router/page.js",
     "profiles/profile-editor-page.js",
     "profiles/rule-editor-page.js",
-    "profiles/server-page.js",
+    "profiles/profiles-page.js",
     "home/page.js",
     "settings/page.js",
     "proxies/page.js",

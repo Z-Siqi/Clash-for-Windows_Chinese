@@ -4,7 +4,7 @@
 /** @typedef {import("../../../shared/core/ipc/contracts").ProfileList} ProfileList */
 /** @typedef {import("./profile-selection-controller").SelectionOperations} SelectionOperations */
 /** @typedef {{key: string, name: string, value?: string | number, required?: boolean, placeholder?: string, validate?: (value: string) => string}} MetadataField */
-/** @typedef {{name: () => string, headers: () => string, updateInterval: () => string, updateIntervalMustBeInteger: () => string, updateCron: () => string, editProfileInformation: () => string, askDelete: () => string, no: () => string, yes: () => string}} ListLabels */
+/** @typedef {{name: () => string, headers: () => string, updateInterval: () => string, updateIntervalMustBeInteger: () => string, updateCron: () => string, editProfileInformation: () => string, askDelete: () => string, no: () => string, yes: () => string, profileUpdateFail: () => string, profileStartupUnknown: () => string, ok: () => string}} ListLabels */
 /** @typedef {import("./profile-view-contracts").ProfileListView} ProfileListView */
 /** @typedef {{feedback: {labels: () => ListLabels, dialog: (options: {type: "warning", message: string, buttons: string[]}) => Promise<{response: number}>}, guard: {selectionPending: (operations: SelectionOperations) => boolean}}} ListDependencies */
 
@@ -82,8 +82,20 @@ class ProfileListController {
                     headers: result.headers || ""
                 }
             });
-        } catch (_cancelled) {
-            // Dismissal or failed persistence retains the confirmed metadata.
+        } catch (error) {
+            if (
+                view.profilesPath === folder &&
+                error &&
+                typeof error === "object" &&
+                "code" in error &&
+                error.code === "CFW_PROFILE_SELECTION_UNKNOWN"
+            )
+                await this.#feedback.dialog({
+                    type: "warning",
+                    message: [language.profileUpdateFail(), language.profileStartupUnknown()].join("\n"),
+                    buttons: [language.ok()]
+                });
+            // Dismissal retains the confirmed metadata.
         }
     }
     /** @param {ProfileListView} view @param {number} index */

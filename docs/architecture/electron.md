@@ -54,9 +54,11 @@ Suppose a user selects port 7891 in General. The value appears to change, but
 the next launch uses a random port. Follow the value across these boundaries.
 Paths below are relative to `app/main/src`.
 
-1. Start at `renderer/features/clash-core/general-page.js` and the adjacent
-   `general-page-workflow.js`. Check the submitted value and any error shown
-   after editing. A displayed draft alone cannot prove that the core accepted it.
+1. Find `handleEditMixedPort` in `renderer/features/clash-core/general-page.template.html`.
+   Clicking the port number opens the editor. The adjacent terminal icon
+   calls `openCmdWithProxy`, which can copy a command via `copyProxyCommands`.
+   `general-configuration-actions.js` validates the number again after the
+   dialog returns, before taking the lock or calling `general-config-controller.js`.
 2. Check `shared/core/network/tcp-port.js` and `manual-mixed-port.js`. A manual
    choice must be an integer from 1 through 65535. Zero has a separate meaning
    in core status and cannot be entered as a port.
@@ -73,12 +75,13 @@ Paths below are relative to `app/main/src`.
    repositories under `shared/features/settings/`. Reopen with the same
    temporary data directory to catch a value that survived only in memory.
 
-Run `npm run test:unit` for parsing, availability and recovery cases. Look for
+Start with `app/test/unit/general-page-options.test.js`. It exercises the
+page action even when the dialog passes back an invalid value. See
 `manual-mixed-port.test.js`, `mixed-port-availability.test.js` and
-`mixed-port-recovery.test.js`. Run `npm run test:integration` for the General
-page and startup scenarios. Include an occupied port and a rejected change
-when modifying this path. See the [runtime invariants](invariants.md) for the
-rules shared by both cores.
+`mixed-port-recovery.test.js` for the lower-level checks. Under
+`app/test/integration/`, `general-page.test.js` tests the controls and
+`mixed-port-persistence.test.js` checks the files. Include an occupied port
+and a rejected change. See the [runtime invariants](invariants.md) for both cores.
 
 ## Runtime model
 
@@ -105,11 +108,15 @@ feature. Entries compose dependencies without numeric webpack tables or loaders.
 
 The dashboard keeps `sandbox: true`, `nodeIntegration: false`,
 `contextIsolation: true` and normal Chromium web security. Its preload requires
-only Electron and keeps IPC private to isolated world 999. The main process loads
-fixed local Monaco and browser bundles into that world after DOM readiness,
-checking renderer, worker, stylesheet and HTML hashes. The page main world has no generic Node/IPC
-bridge; CSP disallows string evaluation. Native transports and operating-system
-operations stay in the host; profile parsers and scripts run in utility workers.
+only Electron and keeps IPC private to isolated world 999. On every document,
+the preload checks that the page cannot access Node or the private host and
+that the isolated world rejects dynamic code. The main process waits for that
+document's confirmation and verifies renderer, worker, stylesheet and HTML hashes
+before authorizing dashboard IPC and loading the local Monaco and browser bundles.
+A full navigation or renderer exit retires that authorization. Hash routes keep
+the same document. Native transports and operating-system
+operations stay in the host. Download parsers and user scripts run in utility
+workers. The renderer also parses local YAML when applying a profile.
 
 ## Module layers and asset layout
 
@@ -145,7 +152,8 @@ Connections snapshots are parsed, indexed, sorted and filtered in
 updates and receives visible rows/filter labels, totals and selected detail. The
 full dataset stays outside Vue observation. A retained Connections page
 keeps its paused snapshot. Its page lifecycle owns stream and worker cleanup.
-The Home shell releases its IPC, keyboard and timer subscriptions on unmount.
+The Home shell releases IPC listeners, keyboard bindings and timers on
+unmount through `renderer/features/home/event-subscriptions.js`.
 Monaco editors retain their opaque editor handles and dispose them on unmount.
 
 ## Localization
@@ -171,24 +179,102 @@ content remains the caller's text.
 
 ## Applying a profile and refreshing pages
 
-When someone clicks profile A and then B, three operations can finish at
-different times. The host saves the selection, the renderer prepares the
-configuration, and the core accepts the configuration. A successful save
-alone tells the UI nothing about which rules the core has accepted.
+Follow the selected **file**, the **running configuration** and the **next
+startup selection** separately. The list position is only a view into the
+current order. Paths in the first three steps are relative to `renderer/features/`.
 
-`ProfileSelectionController` records the new choice and invalidates the
-previous preparation before awaiting the save. Each dashboard has a
-`ProfileRefreshSession`. It cancels obsolete preparation and keeps controller
-writes in order, including a write that was already submitted when the user
-clicked B. When investigating a wrong selection after rapid clicks, follow
-the saved index, the last accepted controller payload and the live TAP state
-through [the asynchronous switching tests](../../app/test/integration/profile-switch-races.test.js).
+1. A click in `profiles/profiles-page.template.html` reaches
+   `profiles/profile-selection-controller.js`. The controller captures the
+   requested file before asynchronous work. Home owns the operation lock
+   and exposes only current capabilities to the page.
+2. `profiles/profile-application-session.js` orders core writes and recovery.
+   `profiles/profile-target.js` checks the directory, file, source, controller
+   and core generation. A newer action can retire pending work but cannot
+   recall a request already sent.
+3. `profiles/profile-application.js` tracks submission and the core response.
+   A 204 acknowledges the submitted payload. The session saves a manual
+   startup choice only after the required effects succeed, while the explicit
+   selection is still current and the source and contents can be verified.
+   A refresh-only request never selects a new startup file. Optional group
+   restoration can leave a warning even when the selection succeeds.
+   `application-state/profiles-state-controller.js` serializes list writes.
+   `profile-state-transitions.js` computes list edits.
+4. `renderer/core/native/profile-download-client.js` sends the request to
+   the main process. For subscription downloads, direct and proxied requests
+   may return HTTP errors as responses. In `workers/utility/features/profiles/`,
+   `profile-download-plan.js` checks for HTTP 200 before parsing.
+   `main/features/profiles/profile-download-commit.js` handles publication.
+   HTTP failure leaves no file writes. A merge conflict has its own rules.
+   Use `shared/core/network/profile-download-failure.js` to reconstruct safe
+   messages from known codes and valid status values. The downloaded
+   content, metadata and application outcome can differ. A late result
+   for the same URL cannot prove which bytes were applied. Automatic
+   refresh uses `profileRefreshTarget` in
+   `shared/core/network/profile-refresh-state.js` to distinguish a pending
+   explicit choice from a running file whose startup choice was never saved.
 
-Successful configuration application advances the profile refresh revision;
-updating an active subscription also reapplies its downloaded file. Proxy-provider
-updates advance a separate proxy revision so retained proxy pages refresh without
-resetting concurrent provider operations. Reads wait for pending configuration
-application, and an older fetch cannot replace a newer proxy snapshot.
+For local files, `profiles/prepare-profile.js` requires a YAML mapping.
+An empty mapping (`{}`) passes this check. Blank documents, comments alone,
+scalars and lists fail before the core request (`not-submitted`). In the
+session's final decision, a failed attempt can keep the previous running
+identity only while the previously accepted source is still verifiable.
+Rejecting another file does not settle an earlier startup save. A lost core
+reply can leave the running state unknown. If a required effect fails after
+acceptance, check the actual recovery result before assuming the old file runs.
+
+When the active request targets the saved startup entry and loses its reply,
+`profiles/profile-application.js` can send the same prepared configuration up
+to three more times. `ProfileTarget` checks the session, controller, switches,
+saved selection, preferences and file contents before each attempt and after
+acknowledgement. An enabled JavaScript Mixin must still match its saved source.
+The app reuses its output without running the script again. A rejected first
+request, cancellation, superseding action or unverifiable input stops recovery.
+An HTTP 401 or 403 also stops further submissions. A rejection after a lost
+reply remains visible alongside the uncertainty about the earlier request.
+Startup TUN recovery and Wi-Fi correction keep their own rules. Once attempts
+are exhausted, reconnecting or visiting Profiles cannot restart them. The user
+can inspect the selected file and explicitly choose **Apply saved profile**.
+
+The running file can differ from the next startup file. An unconfirmed write
+requires a verified read before asserting the startup choice. For a known
+failed save, the save-only action rechecks the running file and retries just
+the selection. It does not rerun scripts or reapply the profile.
+
+A current card identifies the last accepted file. `runningTime` holds the
+entry's `time` (its filename). It cannot certify the latest bytes after an
+external edit. The Profiles view can close before a file event arrives.
+On entry, including the first visit after startup, `recheckRunningProfile`
+checks the accepted source when a running file is known and no application
+is in progress. If the source changed or cannot be read, the current
+session marks the running state unknown and asks the user to check the file.
+This check never applies a file, reruns scripts or saves a startup choice.
+To apply current disk contents, explicitly select the intended file and
+check the result.
+
+When a file event or a completed download overlaps a refresh, the Profiles
+session waits for the pending result before comparing the file. A network
+event can interrupt preparation or network effects earlier. It checks both
+the source and the effective interface. Matching inputs share the in-flight
+apply. A changed input cannot authorize a retry after a lost controller reply.
+If the first PUT succeeded but the replacement was rejected, the session can
+still identify the accepted file. Incomplete effects do not authorize a TAP
+restart, rollback or save-only retry. A subsequent refresh targets that file
+even if the next startup selection is different.
+
+Profile and proxy-provider refresh counters serve different consumers.
+Provider updates can refresh retained proxy pages independently. A late
+fetch must not replace a newer snapshot. Proxy-group preferences live in
+`renderer/features/profiles/proxy-group-preferences.js`, separate from the startup choice.
+Proxies and the tray identify the group and node the user selected. A save
+checks that choice against the same core and updates the matching profile.
+Keep the saved preferences for other groups, even when the core is using
+fallback nodes. A later explicit selection can resolve an interrupted save
+for that group once both the live choice and the published list agree.
+The read-only check in Profiles can resolve a restoration warning without
+writing the list. It cannot resolve a separate save failure.
+Exercise [switch races](../../app/test/integration/profile-switch-races.test.js)
+and [group preferences](../../app/test/unit/proxy-group-preferences.test.js)
+when changing these paths.
 
 ## Core startup and ownership
 
@@ -198,6 +284,10 @@ IPC operations; callers cannot supply controller endpoints, transport overrides,
 core executable paths or process IDs. These handlers authorize the dashboard's
 main frame. Core startup resolves the packaged binary locally and accepts only
 the standard or portable application data directory.
+
+If the initial readiness wait expires, Home keeps polling. A late connection
+can finish loading the profile list and start the remaining background tasks
+once, without launching another core or overriding a manual selection.
 
 The renderer's semantic controller client owns request activity and cancellation;
 Home publishes controller port and secret changes without creating a second HTTP
@@ -218,6 +308,13 @@ shutdown waits for cleanup through `register-core-shutdown.js`. The renderer
 receives a request ID with readiness and log events so a previous start cannot
 overwrite the current dashboard state.
 
+For fallback, check `main/features/clash-core/managed-core-session.js`
+before following `renderer/features/home/core-run-controller.js` back to
+local startup. Failed helper health checks before sending a launch can
+request fallback. A timeout after dispatch requires reconciliation and
+confirmed termination before another start. Home checks that the request
+is still current.
+
 The main process restores dashboard bounds asynchronously before showing the
 window. Only rectangles with a reachable title bar are reused. Window changes
 are serialized to the existing bounds file. The application logger also owns
@@ -225,17 +322,43 @@ an ordered queue, rotates main.log and reports overflow without blocking the
 main thread on disk writes. After stopping the core, shutdown gives both queues
 up to three seconds to flush before resuming the native quit.
 
+Use `main/core/native/quit-cleanup.js` for synchronous, one-time cleanup
+registered during startup. `groupQuitCleanups` keeps adjacent callbacks
+together only while a synchronous installation is in progress. Keep
+handlers that veto shutdown or return a promise directly on the native
+event. A callback registered during shutdown belongs to the next event.
+
 ## Settings, files and background jobs
 
-Settings and profile-list repositories also run in the main process. Profile
-actions wait for the host to save the updated index before changing the visible
-selection. This ordering lets a failed write leave the previous selection intact.
+The renderer queues GUI preference edits in
+`renderer/features/application-state/settings-state-controller.js`. The host
+writes through `shared/features/settings/settings-repository.js`. A normal
+save publishes a confirmed snapshot. When a fixed-port save loses its reply,
+verify the stored preference before later edits can reinstate an old random
+port policy. The recovery path preserves unrelated on-disk top-level fields
+without applying them to the current session. An explicit reload adopts
+the disk snapshot. Ordinary whole-object writes do not merge arbitrary
+concurrent changes.
+
+The first edit can precede the creation of `cfw-settings.yaml`. A normal
+first save checks the previously observed absence and directory before
+renaming a complete temporary file. A new dashboard must make its own
+observation. A protected retry after an interrupted creation requires a
+strict read and current document and directory identity. It publishes by a
+hard link without replacing a new arrival. On a volume without hard links,
+a protected retry may fail. Reopen the application and verify the file
+before retrying. If publication succeeds but cleanup cannot be confirmed,
+the current dashboard warns that a temporary copy may remain. Check the
+directory and permissions before sharing or backing it up. Never infer
+ownership from a temporary filename alone. Ordinary rename cannot exclude
+a concurrent change after the last check.
+
 Core configuration initialization and port randomization use asynchronous IPC.
 The PAC listener runs
 in the main process and binds only to loopback. Profile reads, modification times,
 and explicit deletion are restricted to the configured profile folder. Background
-updates never sweep that directory. A failed import can discard only its own
-unpublished download using a short-lived grant and matching file identity.
+updates never sweep that directory. For an unsuccessful import, see the [cleanup checks and remaining
+external-write race](invariants.md#dual-core-behavior).
 Service Mode, system proxy, TAP, DHCP renewal, fixed terminal choices and current
 core log reads are owned by the main process. Saved Profile and Proxy action
 scripts execute in a separate Electron utility process, with notification, dialog
@@ -256,10 +379,15 @@ owns the fixed UDP port 67 listener and its power-save blocker, and releases bot
 on dashboard navigation, destruction or application shutdown. Tests use fake
 servers and never send DHCP packets to the developer's network.
 
-Port availability checks and random candidate selection use a named main-process
-interface bound to loopback. Mixed-port changes still require confirmation from
-the core that it activated the requested port. Settings opens parser, script and
-GUI logs by fixed identity rather than supplying a filesystem target.
+The controller and PAC listener normally use loopback. The mixed-port
+probe follows the proxy's actual bind scope over TCP and UDP. With LAN
+access off it uses IPv4 loopback. With LAN access on, a wildcard can
+require a dual-stack listener and a supported literal IP can select one
+interface. The preflight has three outcomes. A clear port still needs
+live confirmation, a conflict blocks the candidate, and an unresolved
+hostname or possible service permission difference can leave availability
+unknown. A probe error must not be reported as an occupied port.
+Settings opens parser, script and GUI logs by fixed identity.
 
 External editors receive only a private temporary document. The host loads the
 editor command from saved settings and spawns it without a shell; shell pipelines
@@ -292,10 +420,10 @@ tests are documented in `scripts/native/tap-forwarder/README.md`.
 
 - `shared/core/clash-core/` owns core selection and routing-mode policy; `shared/core/network/clash-api.js` owns semantic controller operations.
 - `main/features/clash-core/`, `service-mode/`, `network/` and `tun/` own native lifecycle, service management, firewall and TAP operations. Their renderer views never import these host modules.
-- `main/entry/register-core-ipc.js` composes authorized IPC across capabilities; renderer clients under `renderer/core/native` expose narrow operations.
-- `renderer/features/home/` owns the application shell and startup/profile orchestration; renderer composition injects its dependencies.
+- `main/entry/register-application-capabilities.js` composes authorized IPC across capabilities; renderer clients under `renderer/core/native` expose narrow operations.
+- `renderer/features/home/` owns the shell, operation locks and startup coordination. After the initial profile attempt, `startup-adapter.js` schedules an immediate subscription check and a one-minute interval. Both use the same `profile-update-controller.js` to check due times, retries and in-flight requests. Manual refresh starts in Profiles. Explicit startup preparations have a separate lifetime from ordinary downloads waiting for the startup result.
 - `renderer/features/settings/` owns Settings controls, settings proxies and workflow; `shared/features/settings/` owns reusable defaults/repositories, with host-only file operations adapted by main.
-- `renderer/features/profiles/` owns profile application and editing; `workers/utility/features/profiles/` owns parsing and worker lifecycle. `shared/features/profiles/` owns shared persistence policy.
+- `renderer/features/profiles/` owns local profile preparation, application and editing. `workers/utility/features/profiles/` plans downloads and parses subscriptions. `main/features/profiles/` owns the jobs and file commits. `shared/features/profiles/` holds shared persistence policy.
 - `renderer/features/{proxies,providers,connections,logs,router,feedback}/` own their routed capabilities. Shared connection indexing and core compatibility are under the matching `shared/features` capability.
 - `renderer/entry/` composes pages, shared components, configuration, language, semantic APIs and Vuex; it owns cross-feature wiring.
 - `shared/core/i18n/` owns translated catalogs and language policy. `renderer/core/i18n/moment.js` owns the browser locale adapter.
@@ -351,8 +479,16 @@ A changed input, missing file or mismatched output hash triggers a rebuild.
 Packaging forces fresh local builds. See [incremental browser assets](../development/quality-gates.md#incremental-browser-assets)
 for the commands and cache checks.
 
-Settings and profile-list writes use same-directory atomic replacement. Queued store actions publish the new state only after the asynchronous write succeeds. Local-storage preferences keep their existing keys, and SSID overrides do not replace permanent TUN, mixin, or system-proxy preferences. Renderer refreshes are serialized per component instance to prevent asynchronous mixins from applying configurations out of order.
+Browser preferences keep their persisted string keys in
+`renderer/features/settings/local-storage-keys.js`. SSID overrides do not
+replace permanent TUN, Mixin or system-proxy preferences.
 
 ## How to trace runtime behavior
 
-Start from `src/main/index.js` or `src/renderer/index.js`, follow the named composition, and then open the owning feature. Architecture tests enforce dependency direction and named delegation, reject numeric webpack loaders and regenerator state machines, and require descriptive production bindings.
+For startup, follow `app/main/src/main/index.js` or
+`app/main/src/renderer/index.js` into the appropriate entry directory. For
+a UI change, start with the visible action in a feature template. The
+[feature guide](../development/extending-electron.md) explains how to
+follow handlers, injected operations and their tests. Static import and
+IPC checks protect the boundaries. Exercise both the allowed and refused
+paths with the actual caller to verify runtime behavior.

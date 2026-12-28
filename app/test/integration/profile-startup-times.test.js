@@ -11,8 +11,7 @@ const Vuex = require("vuex");
 const moment = require("../../main/src/renderer/core/i18n/moment");
 const { createTranslator } = require("../../main/src/shared/core/i18n/language");
 const { defineComponent } = require("../../main/src/renderer/features/renderer-ui/component");
-const { createServerPage } = require("../../main/src/renderer/features/profiles/server-page");
-const { createServerPageWorkflow } = require("../../main/src/renderer/features/profiles/server-page-workflow");
+const { createProfilesPage } = require("../../main/src/renderer/features/profiles/profiles-page");
 
 const settle = async () => {
     await Vue.nextTick();
@@ -35,8 +34,7 @@ function fixture(t, readTimes) {
         state: { app: { profilesPath: "", profiles: {} } },
         getters: { clashAxiosClient: () => ({}) }
     });
-    const workflow = createServerPageWorkflow({
-        labels,
+    const options = {
         getLanguage: () => labels,
         moment,
         lodash: { debounce: (callback) => callback },
@@ -66,17 +64,16 @@ function fixture(t, readTimes) {
             },
             stop: (key) => timers.delete(key)
         }
-    });
+    };
     const Empty = {
         render() {
             return require("vue").h("div", this.$slots.default?.());
         }
     };
-    const Page = createServerPage({
+    const Page = createProfilesPage({
         defineComponent,
         Vuex,
-        getLanguage: () => labels,
-        workflow,
+        ...options,
         draggable: Empty,
         ProfileEditor: Empty,
         RuleEditor: Empty,
@@ -84,8 +81,8 @@ function fixture(t, readTimes) {
     });
     const pageView = mountView(Page, { store, provide: homeProvider() });
     const page = pageView.vm;
-    const enter = () => workflow.beforeRouteEnter({}, {}, (callback) => callback(page));
-    const leave = () => workflow.beforeRouteLeave.call(page, {}, {}, () => {});
+    const enter = () => Page.beforeRouteEnter({}, {}, (callback) => callback(page));
+    const leave = () => Page.beforeRouteLeave.call(page, {}, {}, () => {});
     t.after(() => pageView.unmount());
     function ready(folder = "virtual-profiles") {
         store.state.app.profilesPath = folder;
@@ -123,6 +120,42 @@ test("leaving during the initial metadata read cannot restart monitoring or publ
     assert.equal(f.timers.size, 0);
     assert.equal(f.watches.filter((watch) => !watch.closed).length, 0);
     assert.deepEqual(f.page.profileModificationTimes, {});
+});
+
+test("two power cycles retire old file callbacks and do not resume a cached route after leaving", async (t) => {
+    const read = pending();
+    let sequence = 0;
+    const f = fixture(t, async () => (++sequence === 2 ? read.promise : { "local.yml": sequence }));
+    f.ready();
+    f.enter();
+    await settle();
+    const old = f.watches[0];
+    let claims = 0;
+    const reading = old.onChange("local.yml", () => ++claims === 1);
+    assert.equal(sequence, 2);
+    f.store.state.app.isAppSuspend = true;
+    await settle();
+    assert.equal(old.closed, true);
+    await old.onChange("local.yml");
+    for (const tick of f.timers.values()) await tick();
+    assert.equal(sequence, 2);
+    f.store.state.app.isAppSuspend = false;
+    await settle();
+    read.resolve({ "local.yml": 99 });
+    await reading;
+    assert.equal(claims, 0);
+    assert.deepEqual(f.page.profileModificationTimes, { "local.yml": 3 });
+    assert.equal(f.watches.length, 2);
+    assert.equal(f.watches[1].closed, false);
+    f.store.state.app.isAppSuspend = true;
+    await settle();
+    assert.equal(f.watches[1].closed, true);
+    f.leave();
+    f.store.state.app.isAppSuspend = false;
+    await settle();
+    assert.equal(f.watches.length, 2);
+    assert.equal(sequence, 3);
+    assert.equal(f.timers.size, 0);
 });
 
 test("unmounting an active Profiles page closes its host watcher and ignores pending metadata", async (t) => {

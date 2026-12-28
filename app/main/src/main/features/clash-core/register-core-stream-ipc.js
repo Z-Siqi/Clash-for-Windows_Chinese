@@ -1,5 +1,6 @@
 // @ts-check
 "use strict";
+const { registerQuitCleanup } = require("../../core/native/quit-cleanup");
 
 const { IPC_CHANNELS } = require("../../../shared/core/ipc/contracts");
 const { sendToRenderer } = require("../../core/native/ipc-sender");
@@ -200,7 +201,7 @@ function registerCoreStreamIpc(dependencies) {
     dependencies.ipcMain.handle(IPC_CHANNELS.CLASH_STREAM, (event, operation, request) =>
         streams.execute(event, operation, request)
     );
-    dependencies.app?.once("will-quit", () => streams.close());
+    if (dependencies.app) registerQuitCleanup(dependencies.app, () => streams.close());
     return streams;
 }
 module.exports = { registerCoreStreamIpc, ControllerStreams, ControllerStreamSubscription, ControllerStreamPolicy };

@@ -3,6 +3,7 @@
 const { mountView } = require("../fixtures/mount-view");
 
 const { homeWorkflow, homeProvider } = require("../fixtures/home-workflow");
+const { homePage } = require("../fixtures/home-page");
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
@@ -130,6 +131,326 @@ test("retained Proxies instances refresh after configuration apply and provider 
     api.updateProxyProvider = async () => ({ status: 500, data: {} });
     await providerPage.methods.handleProviderUpdate.call(providers, 0);
     assert.equal(store.state.app.proxyRefreshTimes, 1);
+});
+
+test("Proxies polling across suspend and the Home wake probe defers only the transient read warning", async (t) => {
+    for (const scenario of [
+        "suspended",
+        "checking",
+        "in flight",
+        "in flight during apply",
+        "long outage",
+        "still failing",
+        "previous failure"
+    ])
+        await t.test(scenario, async (t) => {
+            const duringApply = scenario === "in flight during apply";
+            const inFlight = scenario === "in flight" || duringApply;
+            const labels = createTranslator(1);
+            const store = Vuex.createStore({
+                modules: {
+                    app: {
+                        state: {
+                            profileRefreshTimes: 0,
+                            proxyRefreshTimes: 0,
+                            clashAxiosFlyingRequestCount: 0,
+                            settings: {},
+                            mode: "rule"
+                        }
+                    }
+                }
+            });
+            let poll,
+                release,
+                finishApply,
+                interrupt,
+                entered,
+                reads = 0,
+                writes = 0,
+                offline = false;
+            const probe = new Promise((resolve) => {
+                release = resolve;
+            });
+            const applying = new Promise((resolve) => {
+                finishApply = resolve;
+            });
+            const start = new Promise((resolve) => {
+                entered = resolve;
+            });
+            const api = {
+                isReady: () => true,
+                async getProxies() {
+                    reads++;
+                    if (reads === 2 && inFlight) {
+                        entered();
+                        await new Promise((_, reject) => {
+                            interrupt = reject;
+                        });
+                    }
+                    if (offline) throw Error("offline");
+                    return {
+                        data: {
+                            proxies: { Auto: { type: "Selector", now: writes ? "new" : "old", all: ["old", "new"] } }
+                        }
+                    };
+                },
+                getProxyProviders: async () => ({ data: {} })
+            };
+            const home = homePage();
+            const parent = {
+                proxyBusy: false,
+                clashStatus: "connected",
+                clashApi: api,
+                createClashCoreRuntime: () => ({ getStatus: () => probe }),
+                async refreshProfile() {
+                    writes++;
+                    if (duringApply) await applying;
+                    store.state.app.profileRefreshTimes++;
+                }
+            };
+            const page = createPage({
+                getLanguage: () => labels,
+                scheduler: {
+                    add(fn, delay) {
+                        assert.equal(delay, 5000);
+                        poll = fn;
+                        return "proxies";
+                    },
+                    stop() {}
+                }
+            });
+            const view = mountView(
+                {
+                    ...page,
+                    computed: { ...page.computed, clashApi: () => api, settings: () => store.state.app.settings },
+                    methods: { ...page.methods, getMode: async () => {} }
+                },
+                { provide: home.provide.call(parent), store }
+            );
+            t.after(() => view.unmount());
+            let entering;
+            page.beforeRouteEnter({}, {}, (hook) => {
+                entering = hook(view.vm);
+            });
+            await entering;
+            view.vm.showSecIdxs = [0];
+            await Vue.nextTick();
+            assert.equal(view.get(".proxy-hint").text(), "old");
+            const pending = inFlight ? poll() : undefined;
+            if (pending) await start;
+            offline = true;
+            const prior = scenario === "previous failure";
+            if (prior) {
+                await poll();
+                assert.equal(view.get('[role="status"]').text(), labels.proxyReadFailed());
+            }
+            parent.isAppSuspend = true;
+            await home.watch.isAppSuspend.call(parent, true);
+            if (scenario === "suspended") await poll();
+            parent.isAppSuspend = false;
+            const waking = home.watch.isAppSuspend.call(parent, false);
+            if (duringApply) {
+                release({ connected: true });
+                await new Promise(setImmediate);
+                assert.equal(writes, 1);
+                assert.equal(store.state.app.profileRefreshTimes, 0);
+            }
+            if (pending) {
+                interrupt(Error("interrupted"));
+                await pending;
+                assert.equal(view.findAll(".proxy-item.selected, .proxy-hint").length, 0);
+            } else if (scenario !== "suspended") await poll();
+            assert.equal(view.find('[role="status"]').exists(), prior);
+            assert.equal(writes, duringApply ? 1 : 0);
+            assert.equal(reads, pending || prior ? 2 : 1);
+            if (scenario === "long outage") {
+                await poll();
+                assert.equal(reads, 2);
+                assert.equal(view.get('[role="status"]').text(), labels.proxyReadFailed());
+                assert.equal(view.findAll(".proxy-item.selected, .proxy-hint").length, 0);
+            }
+            offline = scenario === "still failing";
+            const before = reads;
+            if (duringApply) finishApply();
+            else release({ connected: true });
+            await waking;
+            await new Promise(setImmediate);
+            assert.equal(writes, 1);
+            assert.equal(reads, before + 1);
+            if (offline) {
+                assert.equal(view.get('[role="status"]').text(), labels.proxyReadFailed());
+                assert.equal(view.findAll(".proxy-item.selected, .proxy-hint").length, 0);
+                offline = false;
+                await poll();
+            }
+            assert.equal(view.find('[role="status"]').exists(), false);
+            assert.equal(view.get(".proxy-hint").text(), "new");
+            assert.equal(writes, 1);
+        });
+});
+
+async function mountProxySelection(locale, selectProxy) {
+    const alerts = [];
+    const errors = [];
+    const effects = [];
+    const home = {
+        proxyBusy: false,
+        coreRunRevision: 1,
+        profileApplyRevision: 1,
+        profilesPath: "first",
+        profileActivation: { directory: "first", coreRevision: 1 },
+        persistSelectedProxy: (...choice) => effects.push(["persist", ...choice]),
+        breakConnections: (group) => effects.push(["disconnect", group])
+    };
+    const store = Vuex.createStore({
+        modules: { app: { state: { profileRefreshTimes: 0, proxyRefreshTimes: 0, settings: {}, mode: "rule" } } }
+    });
+    const api = {
+        isReady: () => true,
+        getProxies: async () => ({
+            data: { proxies: { Auto: { type: "Selector", now: "selected", all: ["selected", "other"] } } }
+        }),
+        getProxyProviders: async () => ({ data: { providers: {} } }),
+        selectProxy
+    };
+    const page = createPage({ getLanguage: () => createTranslator(locale) });
+    const view = mountView(
+        {
+            ...page,
+            computed: { ...page.computed, clashApi: () => api, settings: () => store.state.app.settings }
+        },
+        {
+            provide: homeProvider(home),
+            store,
+            plugins: [(app) => (app.config.errorHandler = () => errors.push("vue"))],
+            globals: {
+                async $alert(options) {
+                    alerts.push(options);
+                    throw Error("dismissed");
+                }
+            }
+        }
+    );
+    view.vm.showSecIdxs = [0];
+    await view.vm.fetchData();
+    const click = () => view.findAll(".proxy-item")[1].trigger("click");
+    return { view, home, page, click, alerts, errors, effects };
+}
+
+test("a proxy click reports only the unconfirmed choice in the active language, without changing selection", async () => {
+    for (const locale of [0, 1]) {
+        const labels = createTranslator(locale);
+        let attempt = 0;
+        const { view, click, alerts, errors, effects } = await mountProxySelection(locale, async () => {
+            if (++attempt === 1) return { status: 400 };
+            if (attempt === 2) throw Object.assign(Error("private rejection"), { response: { status: 400 } });
+            if (attempt === 3) throw Error("private transport failure");
+            return { status: 204 };
+        });
+        for (let count = 1; count <= 3; count++) {
+            await click();
+            await new Promise(setImmediate);
+            assert.equal(attempt, count);
+            assert.deepEqual(errors, []);
+            assert.equal(alerts.length, count);
+            assert.deepEqual(alerts.at(-1), { title: labels.proxies(), content: labels.proxySelectionUnconfirmed() });
+            assert.match(alerts.at(-1).content, locale ? /check/i : /核对/);
+            assert.equal(view.get(".proxy-hint").text(), "selected");
+            assert.deepEqual(effects, []);
+        }
+        await click();
+        await new Promise(setImmediate);
+        assert.equal(view.get(".proxy-hint").text(), "other");
+        assert.deepEqual(effects, [
+            ["persist", "Auto", "other"],
+            ["disconnect", "Auto"]
+        ]);
+        assert.equal(alerts.length, 3);
+        assert.deepEqual(errors, []);
+        view.unmount();
+    }
+});
+
+test("canceled and obsolete proxy clicks cannot alert or publish into another selection", async () => {
+    for (const reason of ["canceled", "left", "busy", "directory", "core", "profile", "newer"]) {
+        let reject;
+        const { view, home, page, click, alerts, errors, effects } = await mountProxySelection(1, async () => {
+            if (reject) return { status: 204 };
+            return new Promise((_resolve, fail) => {
+                reject = fail;
+            });
+        });
+        await click();
+        if (reason === "left") page.beforeRouteLeave.call(view.vm, {}, {}, () => {});
+        if (reason === "busy") home.proxyBusy = true;
+        if (reason === "directory") home.profilesPath = "second";
+        if (reason === "core") home.coreRunRevision++;
+        if (reason === "profile") home.profileApplyRevision++;
+        if (reason === "newer") await click();
+        reject(Object.assign(Error("unconfirmed"), { code: reason === "canceled" ? "ERR_CANCELED" : "ECONNRESET" }));
+        await new Promise(setImmediate);
+        assert.deepEqual(alerts, [], reason);
+        assert.deepEqual(errors, [], reason);
+        assert.deepEqual(
+            effects,
+            reason === "newer"
+                ? [
+                      ["persist", "Auto", "other"],
+                      ["disconnect", "Auto"]
+                  ]
+                : [],
+            reason
+        );
+        view.unmount();
+    }
+});
+
+test("the live proxy page identifies an unconfirmed selection without exposing controller failures", async () => {
+    for (const locale of [0, 1]) {
+        const labels = createTranslator(locale);
+        const store = Vuex.createStore({
+            modules: { app: { state: { profileRefreshTimes: 0, proxyRefreshTimes: 0, settings: {}, mode: "rule" } } }
+        });
+        let failed = false;
+        const api = {
+            isReady: () => true,
+            async getProxies() {
+                return {
+                    data: { proxies: { Auto: { type: "Selector", now: "selected", all: ["selected", "other"] } } }
+                };
+            },
+            async getProxyProviders() {
+                if (failed) throw Error("private failure");
+                // The optional endpoint does not exist on every compatible core.
+                return { status: 404, data: {} };
+            }
+        };
+        const page = createPage({ getLanguage: () => labels });
+        const view = mountView(
+            {
+                ...page,
+                computed: { ...page.computed, clashApi: () => api, settings: () => store.state.app.settings }
+            },
+            { provide: homeProvider(), store }
+        );
+        view.vm.showSecIdxs = [0];
+        await view.vm.fetchData();
+        assert.equal(view.get(".proxy-hint").text(), "selected");
+        assert.equal(view.findAll(".proxy-item.selected").length, 1);
+        failed = true;
+        store.state.app.profileRefreshTimes++;
+        await new Promise(setImmediate);
+        assert.equal(view.get('[role="status"]').text(), labels.proxyReadFailed());
+        assert.equal(view.findAll(".proxy-item").length, 2);
+        assert.equal(view.findAll(".proxy-item.selected, .proxy-hint").length, 0);
+        assert.ok(!view.text().includes("private"));
+        failed = false;
+        await view.vm.fetchData();
+        assert.equal(view.find('[role="status"]').exists(), false);
+        assert.equal(view.get(".proxy-hint").text(), "selected");
+        assert.equal(view.findAll(".proxy-item.selected").length, 1);
+        view.unmount();
+    }
 });
 
 test("an older node fetch cannot overwrite a newer provider refresh", async () => {

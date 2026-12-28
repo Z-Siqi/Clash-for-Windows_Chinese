@@ -52,7 +52,7 @@ function harness(t) {
             }
         }
     });
-    t.after(() => app.emit("before-quit"));
+    t.after(() => app.emit("will-quit"));
     const event = { sender: owner, senderFrame: owner.mainFrame };
     const config = {
         localAddress: "10.0.0.2",
@@ -299,7 +299,7 @@ test("DHCP routing options work with the pinned package using an injected socket
             }
         }
     });
-    t.after(() => app.emit("before-quit"));
+    t.after(() => app.emit("will-quit"));
     await handler({ sender: owner, senderFrame: owner.mainFrame }, "start", {
         config: {
             localAddress: "10.0.0.2",

@@ -5,7 +5,7 @@ const { RouterView } = require("vue-router");
 
 const { createHomePageComponents } = require("./page-components");
 const { createHomePageOptions } = require("./page-options");
-const { renderHomePage } = require("./page-render");
+const { render: renderHomePage } = require("./page.template.html");
 
 /** @param {Omit<import("./page-options").HomePageDependencies, "components"> & Pick<import("./page-components").HomeWidgetDependencies, "defineComponent" | "draggable" | "Hint" | "runTrayScript">} dependencies */
 function createHomePage(dependencies) {

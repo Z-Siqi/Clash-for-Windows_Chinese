@@ -1,5 +1,6 @@
 // @ts-check
 "use strict";
+const { registerQuitCleanup } = require("../../core/native/quit-cleanup");
 const { IPC_CHANNELS } = require("../../../shared/core/ipc/contracts");
 const { sendToRenderer } = require("../../core/native/ipc-sender");
 const { DashboardDocumentLifetime } = require("../../core/native/dashboard-document-lifetime");
@@ -364,7 +365,7 @@ function registerDownloadIpc(dependencies) {
     dependencies.ipcMain.handle(IPC_CHANNELS.START_DOWNLOAD, (event, value, ...destinations) =>
         downloads.start(event, value, destinations)
     );
-    dependencies.app.once?.("will-quit", () => downloads.close());
+    if (dependencies.app.once) registerQuitCleanup(dependencies.app, () => downloads.close());
     return downloads;
 }
 module.exports = { registerDownloadIpc, UpdateDownloads, ReleaseDownloadPolicy };

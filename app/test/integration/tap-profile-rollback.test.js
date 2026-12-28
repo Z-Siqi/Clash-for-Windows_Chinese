@@ -106,7 +106,7 @@ function fixture(t, { rollbackStatus = 204, systemProxy = false, disconnect = tr
             ...page.methods,
             updateTrayIcon() {},
             resetDNS() {},
-            chagneIsTunEnable({ isTun }) {
+            changeIsTunEnable({ isTun }) {
                 this.isTunEnable = isTun;
             },
             changeIsMixinEnable({ isMixin }) {
@@ -178,7 +178,8 @@ test("failed :53 Mixin activation restores the actual core payload before turnin
     assert.deepEqual(h.closed.sort(), ["tap", "tun"]);
     assert.equal(h.refreshes, 2, "restoring switches must not trigger another watcher apply");
     assert.equal(h.vm.proxyBusy, false);
-    assert.match(h.alerts[0].content, /fixture route unavailable/);
+    assert.match(h.alerts[0].content, /TAP could not start/);
+    assert.doesNotMatch(h.alerts[0].content, /fixture route unavailable/);
     h.allowTap();
     assert.equal(await h.vm.requestProfileToggle("mixin", true), true);
     assert.equal(h.vm.isMixinEnable, true);
@@ -193,10 +194,29 @@ test("a failed core rollback keeps the Mixin switch aligned with the accepted co
     assert.equal(h.vm.isMixinEnable, true);
     assert.equal(h.active.dns.listen, ":53");
     assert.equal(h.vm.currentProfilePayload.dns.listen, ":53");
-    assert.match(h.alerts[0].content, /fixture route unavailable/);
+    assert.match(h.alerts[0].content, /TAP could not start/);
+    assert.doesNotMatch(h.alerts[0].content, /fixture route unavailable/);
     assert.match(h.alerts[0].content, /500/);
     assert.equal(h.refreshes, 2);
     assert.equal(h.vm.proxyBusy, false);
+});
+
+test("a lost compensating response leaves the selection unconfirmed without a fourth automatic write", async (t) => {
+    const h = fixture(t);
+    await h.vm.refreshProfile();
+    const put = h.vm.clashApi.putConfig;
+    h.vm.clashApi.putConfig = async (...args) => {
+        const response = await put(...args);
+        if (h.writes.length === 3) throw Error("private rollback details");
+        return response;
+    };
+    assert.equal(await h.vm.requestProfileToggle("mixin", true), false);
+    assert.equal(h.writes.length, 3);
+    assert.equal(h.refreshes, 2);
+    assert.equal(h.vm.profileActivation.phase, "unknown");
+    assert.equal(h.vm.profileActivation.runningTime, undefined);
+    assert.match(h.alerts[0].content, /could not be confirmed/);
+    assert.doesNotMatch(h.alerts[0].content, /private/);
 });
 
 test("failed TAP cleanup respects the connection preference and concurrent System Proxy traffic", async (t) => {
@@ -210,6 +230,19 @@ test("failed TAP cleanup respects the connection preference and concurrent Syste
         assert.deepEqual(h.closed, expected);
         assert.equal(h.vm.isMixinEnable, false);
     }
+});
+
+test("optional connection cleanup failure is visible without undoing a completed rollback", async (t) => {
+    const h = fixture(t);
+    assert.equal((await h.vm.refreshProfile()).success, true);
+    h.vm.clashApi.closeConnection = () => {
+        throw Error("private cleanup");
+    };
+    assert.equal(await h.vm.requestProfileToggle("mixin", true), false);
+    assert.equal(h.vm.isMixinEnable, false);
+    assert.equal(h.vm.profileActivation.runningTime, "plain.yaml");
+    assert.equal(h.vm.profileActivation.warnings?.length, 1);
+    assert.doesNotMatch(JSON.stringify(h.vm.profileActivation), /private/);
 });
 
 test("an initial TAP failure without a prior completed configuration cannot claim that Mixin was removed", async (t) => {

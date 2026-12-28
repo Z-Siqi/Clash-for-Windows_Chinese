@@ -4,11 +4,13 @@
 /** @typedef {Record<string,unknown>} SettingsRecord */
 /** @typedef {{clashPath:string,settings:SettingsRecord}} SettingsState */
 /** @typedef {{state:SettingsState,commit:(name:string,payload:{obj:SettingsRecord})=>void}} SettingsContext */
-/** @typedef {{loadAsync:(home:string,onLanguage?:(language:unknown)=>void)=>Promise<SettingsRecord>,saveAsync:(home:string,settings:SettingsRecord)=>Promise<void>}} SettingsRepository */
+/** @typedef {{loadAsync:(home:string,onLanguage?:(language:unknown)=>void,requireReadable?:boolean)=>Promise<SettingsRecord>,saveAsync:(home:string,settings:SettingsRecord,createOnly?:boolean)=>Promise<void>}} SettingsRepository */
 /** @typedef {{repository:SettingsRepository,clone:(value:SettingsRecord)=>SettingsRecord}} SettingsStateDependencies */
 
 /** Serializes edits against confirmed state and publishes only durable snapshots. */
 class SettingsStateController {
+    /** @type {string|undefined} */
+    #portRecoveryDirectory;
     /** @param {SettingsStateDependencies} dependencies */
     constructor(dependencies) {
         this.dependencies = dependencies;
@@ -23,23 +25,71 @@ class SettingsStateController {
         const edit = this.dependencies.clone(payload.obj || {});
         const task = this.queue.then(async () => {
             if (context.state.clashPath !== directory) return false;
+            let unconfirmedPort = false;
+            const recovering = this.#portRecoveryDirectory === directory;
+            // Both manual-port paths submit just this flag. Reading it back
+            // cannot confirm any other field in a larger edit or replacement.
+            const canConfirmFixedPortByReadback =
+                operation === "patch" && edit.randomMixedPort === false && Object.keys(edit).length === 1;
             try {
-                let next;
-                if (operation === "load")
-                    next = await this.dependencies.repository.loadAsync(directory, payload.onLanguage);
-                else {
+                let next, disk;
+                let createOnly = false;
+                if (operation === "load" || (recovering && operation === "patch")) {
+                    unconfirmedPort = canConfirmFixedPortByReadback;
+                    disk = await this.dependencies.repository
+                        .loadAsync(directory, payload.onLanguage, recovering)
+                        .catch((error) => {
+                            if (recovering && error?.code === "CFW_SETTINGS_NOT_CREATED") {
+                                createOnly = true;
+                                return undefined;
+                            }
+                            throw error;
+                        });
+                    if (context.state.clashPath !== directory) return false;
+                    if (!disk && !createOnly) throw Error("Missing settings response");
+                }
+                if (operation === "load") {
+                    if (!disk) {
+                        // No file was ever published. Keep the startup defaults
+                        // and the creation condition until an explicit edit.
+                        this.failure = undefined;
+                        return true;
+                    }
+                    next = disk;
+                } else {
                     next =
                         operation === "patch" ? { ...this.dependencies.clone(context.state.settings), ...edit } : edit;
-                    await this.dependencies.repository.saveAsync(directory, next);
+                    // Preserve external edits without applying unrelated settings to this session.
+                    const persisted = disk ? { ...disk, ...edit } : next;
+                    try {
+                        await this.dependencies.repository.saveAsync(directory, persisted, createOnly);
+                        if (createOnly && context.state.clashPath === directory)
+                            this.#portRecoveryDirectory = undefined;
+                    } catch (error) {
+                        // The fixed-port write can commit before IPC loses its
+                        // reply. Resolve that single preference before another
+                        // queued edit copies the previous random-start policy.
+                        if (!canConfirmFixedPortByReadback) throw error;
+                        if (context.state.clashPath !== directory) return false;
+                        this.#portRecoveryDirectory = directory;
+                        const saved = await this.dependencies.repository
+                            .loadAsync(directory, undefined, true)
+                            .catch(() => null);
+                        if (context.state.clashPath !== directory) return false;
+                        unconfirmedPort = typeof saved?.randomMixedPort !== "boolean";
+                        if (saved?.randomMixedPort !== false) throw error;
+                    }
                 }
                 if (context.state.clashPath !== directory) return false;
+                if (operation !== "patch") this.#portRecoveryDirectory = undefined;
                 context.commit("SET_SETTINGS_OBJECT", { obj: next });
                 this.failure = undefined;
                 return true;
             } catch (_error) {
                 // Filesystem/parser details may contain private preference contents.
                 this.failure = Object.assign(Error("Settings could not be saved or loaded"), {
-                    code: "CFW_SETTINGS_PERSIST_FAILED"
+                    code: "CFW_SETTINGS_PERSIST_FAILED",
+                    ...(unconfirmedPort ? { reason: "unconfirmed" } : {})
                 });
                 throw this.failure;
             }

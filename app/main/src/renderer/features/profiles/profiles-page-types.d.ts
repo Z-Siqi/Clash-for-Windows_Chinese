@@ -18,14 +18,31 @@ export type Profiles = Record<string, unknown> & {
     recovery?: ProfileList["recovery"];
 };
 export type Parser = { url?: string; reg?: string };
-export type ServerView = ComponentCustomProperties & {
+export type ProfilesView = ComponentCustomProperties & {
     pfs: Profiles;
     profilesPath: string;
     profileFilesDirectory: string;
     profileSwitchBlocked: boolean;
-    homeState: { proxyBusy: boolean };
-    homeOperations: SelectionOperations;
+    profileSelectionUnconfirmed: boolean;
+    waitingForStartupProfile: boolean;
+    profileStatus?: import("../../../shared/core/network/profile-refresh-state").ProfileActivation | null;
+    homeState: {
+        proxyBusy: boolean;
+        coreRestorePending: boolean;
+        coreRunRevision?: number;
+        profileApplyRevision?: number;
+        profileActivation?: import("../../../shared/core/network/profile-refresh-state").ProfileActivation | null;
+    };
+    homeOperations: SelectionOperations & {
+        recheckRunningProfile: (current: () => boolean) => Promise<void>;
+        captureFileReview: (
+            filename: string
+        ) => import("../../../shared/core/network/profile-refresh-state").ProfileFileReview | undefined;
+        checkDownload: (failure: { code?: string; targetTime?: string }) => Promise<void>;
+    };
     btnType: number;
+    checkingChoices: boolean;
+    downloadNotice: "" | "deferred" | "incomplete" | "downloaded";
     editProfileName: string;
     editProfileType: number;
     inputFocus: boolean;
@@ -42,7 +59,11 @@ export type ServerView = ComponentCustomProperties & {
     localCopy: (name: string, sourceTime?: string, source?: string) => Promise<void>;
     refreshModificationTimes: () => Promise<unknown>;
     startProfileFileMonitoring: () => unknown;
-    switchProfile: (index: number) => Promise<boolean | void>;
+    switchProfile: (
+        index: number,
+        refreshOnly?: boolean,
+        matchesDownload?: (digest: string) => boolean
+    ) => Promise<boolean | void>;
     handleOpenHomeWeb: (url: string) => unknown;
     handleCopyProfile: (profile: Profile) => unknown;
     handleDeleteProfile: (index: number) => unknown;
@@ -60,8 +81,7 @@ export type ServerView = ComponentCustomProperties & {
     parserHint: (parser: Parser) => string;
     patchProfile: (payload: { time: string; patch: Record<string, unknown> }) => unknown;
     deleteProfile: (payload: { index: number }) => unknown;
-    changeProfilesIndex: (payload: { index: number }) => unknown;
-    refreshProfile: (
+    updateSubscription: (
         profile: ProfileEntry,
         options?: { ignoreSelectAfterUpdated?: boolean }
     ) => Promise<boolean | void>;

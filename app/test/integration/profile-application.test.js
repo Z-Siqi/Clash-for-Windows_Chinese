@@ -12,6 +12,69 @@ const { buildStore } = require("../fixtures/renderer-store");
 const { profilePage } = require("../fixtures/profile-pages");
 const { rendererLanguage } = require("../fixtures/renderer-harness");
 
+test("Core can accept a payload while the production mode and macOS DNS clients both report failure", async () => {
+    const { refreshProfile } = require("../../main/src/renderer/entry/refresh-profile");
+    const { createAppActions } = require("../../main/src/renderer/features/application-state/actions");
+    const { dnsFixture } = require("../fixtures/mac-dns");
+    const { homePage } = require("../fixtures/home-page");
+    const { setMode } = createAppActions({ path });
+    for (const rejection of [false, true]) {
+        const calls = [];
+        const { setDns } = dnsFixture(async () => {
+            calls.push("dns");
+            return { success: false, output: "private output" };
+        }).connect().helpers;
+        const model = {
+            profilesPath: "fixture",
+            profiles: { index: 0, files: [{ time: "example.yml", mode: "rule" }] },
+            confData: {},
+            settings: { proxyCore: "mihomo" },
+            menuItems: [],
+            isUserDNSChanged: true,
+            clashApi: {
+                putConfig: async () => {
+                    calls.push("accepted");
+                    return { status: 204 };
+                },
+                patchConfig: async () => {
+                    calls.push("mode");
+                    if (rejection) throw Error("private PATCH");
+                    return { status: 400 };
+                }
+            },
+            setMode(payload) {
+                return setMode({ commit: () => calls.push("commit"), getters: this, state: this }, payload);
+            },
+            switchMode: homePage().methods.switchMode,
+            setCurrentProfilePayload({ payload }) {
+                this.currentProfilePayload = payload;
+            },
+            setMenuItems() {},
+            killSpawned() {
+                calls.push("stop");
+            }
+        };
+        const result = await refreshProfile(model, {
+            platform: "darwin",
+            yaml,
+            setDns,
+            readProfileSource: async () => "tun: {enable: true, auto-detect-interface: true, dns-hijack: ['any:53']}",
+            profileNetworkEffects: {},
+            messages: {},
+            onProfileApplied: () => calls.push("complete")
+        });
+        assert.deepEqual(calls, ["accepted", "mode", "dns", "stop"]);
+        assert.equal(result.success, false);
+        assert.equal(result.coreState, "accepted");
+        assert.deepEqual(result.failedEffects, ["mode", "dns"]);
+        assert.match(result.message, /mode/);
+        assert.match(result.message, /DNS/);
+        assert.doesNotMatch(result.message, /private/);
+        assert.equal(model.isUserDNSChanged, true);
+        assert.equal(model.currentProfilePayload.tun.enable, true);
+    }
+});
+
 test("Application: production refresh adapter reads disk, applies config, updates state and restores selection", async () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), "cfw-profile-app-"));
     try {
@@ -148,7 +211,8 @@ test("Application: unexpected refresh failures are visible and cannot leave a fa
         await page.handleProfileClick(0);
         assert.equal(dialogs.length, 1);
         assert.equal(dialogs[0].type, "error");
-        assert.equal(dialogs[0].detail, "refresh initialization failed");
+        assert.equal(dialogs[0].detail, rendererLanguage()(1).profileCoreUnknown());
+        assert.ok(!JSON.stringify(dialogs).includes("refresh initialization failed"));
         assert.equal(store.state.app.profiles.index, -1);
         assert.equal(page.loadingProfileIndex.length, 0);
     }

@@ -10,6 +10,7 @@ const { EventEmitter, once } = require("node:events");
 const { registerCoreShutdown } = require("../../main/src/main/features/clash-core/register-core-shutdown");
 const { createRedactedLogStream } = require("../../main/src/main/features/clash-core/redacted-log-stream");
 const { AsyncApplicationLog, applicationLogPath } = require("../../main/src/main/features/logs/async-application-log");
+const { createApplicationConsole, watchMainOutput } = require("../../main/src/main/core/native/application-console");
 
 function consoleFixture() {
     const messages = [];
@@ -127,6 +128,153 @@ test("GUI log splits queued messages by local day and archives a previous sessio
     assert.equal(await fs.readFile(path.join(root, "main.2025-12-30.log"), "utf8"), "previous");
     assert.equal(await fs.readFile(path.join(root, "main.2025-12-31.log"), "utf8"), "yesterday\n");
     assert.equal(await fs.readFile(file, "utf8"), "today\n");
+});
+
+test("a synchronous pipe failure leaves the other transport, file redaction and order intact", async (t) => {
+    const root = await temporary(t);
+    const file = path.join(root, "main.log");
+    const console = consoleFixture();
+    let calls = 0;
+    console.info = () => {
+        calls++;
+        throw Object.assign(Error("private console failure"), { code: "EPIPE" });
+    };
+    const log = new AsyncApplicationLog({ fs, path, file, console, getSensitiveValues: () => ["placeholder"] });
+    log.transports.file.format = (entry) => entry.data[0];
+    log.info("first placeholder");
+    log.debug("second");
+    log.info("third");
+    log.warn("last placeholder");
+    await log.close();
+    assert.equal(calls, 1);
+    assert.equal(await fs.readFile(file, "utf8"), "first <redacted>\nsecond\nthird\nlast <redacted>\n");
+    assert.deepEqual(console.messages, [["warn", "last <redacted>"]]);
+});
+
+test("a broken warning pipe cannot reject file failure or overflow cleanup", async () => {
+    for (const fault of ["file", "overflow"]) {
+        const console = consoleFixture();
+        const warnings = [];
+        console.warn = (message) => {
+            warnings.push(message);
+            throw Object.assign(Error("private warning failure"), { code: "EPIPE" });
+        };
+        const log = new AsyncApplicationLog({
+            path,
+            file: "unused",
+            console,
+            capacity: 1,
+            fs: {
+                mkdir: async () => {
+                    if (fault === "file") throw Error("private disk failure");
+                },
+                stat: async () => ({ size: 0, mtime: new Date() }),
+                appendFile: async () => {}
+            }
+        });
+        log.info("one");
+        if (fault === "overflow") log.info("two");
+        await log.close();
+        assert.deepEqual(warnings, [
+            fault === "file" ? "Could not write application log" : "Application log queue overflow"
+        ]);
+    }
+});
+
+test("only a standard pipe write failure is handled, including the final callback after log close", async (t) => {
+    const root = await temporary(t);
+    const file = path.join(root, "main.log");
+    const broken = () => Object.assign(Error("closed"), { code: "EPIPE", syscall: "write" });
+    const other = Object.assign(Error("storage"), { code: "EIO" });
+    for (const fault of ["after-close", "no-event", "other", "unrelated", "observer"]) {
+        const stdout = new EventEmitter();
+        const stderr = new EventEmitter();
+        const runtime = Object.assign(new EventEmitter(), { stdout, stderr });
+        const callbacks = [];
+        const output = consoleFixture();
+        output.info = () => callbacks.push((error) => stdout.emit("error", error));
+        const observed = [];
+        if (fault === "observer") stdout.once("error", (value) => observed.push(value));
+        const release = watchMainOutput(runtime);
+        watchMainOutput(runtime);
+        assert.equal(runtime.listenerCount("exit"), 1);
+        assert.equal(stdout.listenerCount("error"), fault === "observer" ? 2 : 1);
+        const log = new AsyncApplicationLog({ fs, path, file, console: output, streams: runtime });
+        log.info("line");
+        await log.close();
+        assert.equal(callbacks.length, 1);
+        const error = fault === "other" ? other : broken();
+        const finish = callbacks.shift();
+        if (fault === "other" || fault === "unrelated") {
+            if (fault === "unrelated") finish(error);
+            assert.throws(
+                () => finish(other),
+                (value) => value === other
+            );
+        } else if (fault !== "no-event") finish(error);
+        await new Promise((resolve) => setImmediate(resolve));
+        runtime.emit("exit");
+        release();
+        assert.equal(stdout.listenerCount("error"), 0);
+        assert.equal(stderr.listenerCount("error"), 0);
+        assert.equal(runtime.listenerCount("exit"), 0);
+        assert.throws(
+            () => stdout.emit("error", error),
+            (value) => value === error
+        );
+        assert.deepEqual(observed, fault === "observer" ? [error] : []);
+    }
+    const console = consoleFixture();
+    console.info = () => {
+        throw other;
+    };
+    const log = new AsyncApplicationLog({ fs, path, file, console });
+    assert.throws(
+        () => log.info("line"),
+        (error) => error === other
+    );
+    await log.close();
+});
+
+test("output protection leaves terminals, unrelated errors, warnings and existing listeners untouched", () => {
+    const stdout = Object.assign(new EventEmitter(), { isTTY: true });
+    const stderr = new EventEmitter();
+    const runtime = Object.assign(new EventEmitter(), { stdout, stderr });
+    const release = watchMainOutput(runtime);
+    assert.equal(stdout.listenerCount("error"), 1);
+    const terminal = consoleFixture();
+    const log = createApplicationConsole(terminal, runtime);
+    log.info("healthy", 1);
+    log.debug("visible", 2);
+    stdout.emit("error", Object.assign(Error("closed"), { code: "EPIPE", syscall: "write" }));
+    log.info("closed");
+    log.error("other side", 3);
+    assert.deepEqual(terminal.messages, [
+        ["info", "healthy", 1],
+        ["debug", "visible", 2],
+        ["error", "other side", 3]
+    ]);
+    assert.equal(runtime.listenerCount("warning"), 0);
+    assert.equal(runtime.listenerCount("uncaughtException"), 0);
+    assert.equal(runtime.listenerCount("unhandledRejection"), 0);
+    const observed = [];
+    for (const values of [{ code: "EPIPE" }, { code: "EPIPE", syscall: "read" }, { code: "EIO", syscall: "write" }]) {
+        const error = Object.assign(Error("unrelated"), values);
+        for (const stream of [stdout, stderr])
+            assert.throws(
+                () => stream.emit("error", error),
+                (cause) => cause === error
+            );
+        stderr.once("error", (cause) => observed.push(cause));
+        stderr.emit("error", error);
+        assert.equal(observed.at(-1), error);
+    }
+    const regular = (error) => observed.push(error);
+    stderr.on("error", regular);
+    release();
+    assert.equal(stdout.listenerCount("error"), 0);
+    assert.deepEqual(stderr.listeners("error"), [regular]);
+    assert.equal(runtime.listenerCount("exit"), 0);
 });
 
 test("queue is bounded and write failures do not reject flush or expose errors", async () => {

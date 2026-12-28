@@ -41,11 +41,14 @@ resource complete instead of substituting a single-resolution PNG. The builder
 first creates a writable UDRW image so Finder's custom-volume-icon attribute can
 be stored on the volume, then converts that image to the final UDZO artifact.
 
-The repository ships prebuilt Service Mode helpers. Rebuilding them after a
-helper-source change requires Go 1.22 or later and `npm run
-build:mac-service-helper`. Ordinary app and DMG packaging does not require Go.
-The generated `core-hashes.json` allow-lists both cores and the packaged
-`sysproxy` binary. The service exposes a dedicated, argument-restricted system
+App and DMG packaging use the reviewed prebuilt Service Mode helpers.
+Go is unnecessary for normal packaging. Both macOS and Linux helpers use
+`scripts/native/linux-service-helper/main.go`. For a source change,
+[review the helper inputs and candidate build](native-dependencies.md#service-helper-ownership)
+before packaging. `npm run build:mac-service-helper` writes to both macOS
+build directories and does not update the pinned source. The tracked
+`core-hashes.json` for each architecture allows both cores and the
+packaged `sysproxy` binary. The service exposes a dedicated, argument-restricted system
 proxy endpoint; it must never regain the legacy arbitrary-command endpoint.
 After upgrading an existing installation, use General → Service Mode → Manage
 → Update once so the installed helper and manifest receive this endpoint.
@@ -60,18 +63,27 @@ distribution](https://developer.apple.com/documentation/security/notarizing-maco
 and [Creating distribution-signed code for
 macOS](https://developer.apple.com/documentation/xcode/creating-distribution-signed-code-for-the-mac/).
 
-Set `CFW_CODESIGN_IDENTITY` to let Electron Packager sign the nested Electron
-bundle and packaged Mach-O helpers in the correct order. The DMG command also
-signs the completed disk image with the same identity:
+With `CFW_CODESIGN_IDENTITY` set, `scripts/build/package-application.js`
+passes `osxSign` to Electron Packager. After the packager returns, the script
+copies static resources and native files into the app and sets executable
+modes. A successful packaging run cannot establish whether those later
+helpers are signed or whether the final app signature is valid.
+
+`scripts/build/package-dmg.js` runs the app build first. Its own signing
+step covers only the completed disk image. This example requests both
+signing steps for Apple Silicon.
 
 ```sh
 export CFW_CODESIGN_IDENTITY='Developer ID Application: Example Name (TEAMID)'
 npm run package:dmg:mac-arm64
 ```
 
-Do not use `codesign --deep` as a shortcut for signing. Apple advises signing
-nested code individually; Electron Packager delegates this to
-`@electron/osx-sign`.
+Before submitting a release, check the final `.app` and each native executable
+in the target's `executableFiles` list under `Contents/Resources/static/`.
+Use `codesign --verify --strict` on each file and inspect its signing identity
+with `codesign --display --verbose=4`. Confirm the identities and hashes match
+the reviewed release inputs and service policy. Verify the entire app as
+shown below. Stop on any mismatch. Do not use `codesign --deep` for signing.
 
 Store notarization credentials in the login keychain rather than source files
 or environment logs. The profile setup is a one-time operation:
@@ -93,7 +105,8 @@ xcrun stapler staple '/absolute/path/to/Clash.for.Windows-DISPLAY_VERSION-arm64.
 
 ## Release verification
 
-Run these checks against each architecture before publishing:
+Check each architecture before publishing. Repeat the executable and app
+checks on the actual bundle taken from the mounted image.
 
 ```sh
 codesign --verify --deep --strict --verbose=2 '/path/to/Clash for Windows.app'

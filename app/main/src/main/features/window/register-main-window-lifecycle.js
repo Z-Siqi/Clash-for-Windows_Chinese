@@ -11,7 +11,7 @@ const { sendToRenderer } = require("../../core/native/ipc-sender");
  * isFullScreen:()=>boolean,setFullScreen:(value:boolean)=>unknown,blur:()=>unknown,hide:()=>unknown,
  * minimize:()=>unknown}} LifecycledWindow
  */
-/** @typedef {{mainWindow:LifecycledWindow,app:{isQuiting?:boolean,dock?:{show:()=>unknown,hide:()=>unknown}},globalShortcut:{unregisterAll:()=>unknown},getTray:()=>unknown,platform?:NodeJS.Platform}} MainWindowLifecycleDependencies */
+/** @typedef {{mainWindow:LifecycledWindow,app:{isQuiting?:boolean,dock?:{show:()=>unknown,hide:()=>unknown}},globalShortcut:{unregisterAll:()=>unknown},getTray:()=>unknown,requiresDesktop?:()=>boolean,platform?:NodeJS.Platform}} MainWindowLifecycleDependencies */
 
 /** Owns close-to-tray, explicit quit and dashboard lifecycle notifications. */
 class MainWindowLifecycle {
@@ -65,7 +65,9 @@ class MainWindowLifecycle {
             mainWindow.setFullScreen(false);
             return;
         }
-        this.#send("close");
+        // Only this notification asks Home to enter lightweight mode.
+        // Native hide/minimize and an explicit quit keep their normal paths.
+        if (!this.#dependencies.requiresDesktop?.()) this.#send("close");
         if (getTray()) {
             mainWindow.blur();
             mainWindow.hide();

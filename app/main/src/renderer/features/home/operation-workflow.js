@@ -20,6 +20,13 @@ const { waitForProfileRefresh } = require("../../../shared/core/network/profile-
  * @property {{legacyTapMode?:string,legacyTapEnabled?:boolean,tapAllowMulticast?:boolean,mixinType?:unknown,mixinText?:unknown,mixinCode?:unknown}} settings
  * @property {unknown} confData
  * @property {object} clashApi
+ * @property {string} [profilesPath]
+ * @property {{index:number,files?: {time?:string,url?:unknown,headers?:unknown,mode?:string}[]}} [profiles]
+ * @property {number} [profileApplyCount]
+ * @property {number} [profileApplyRevision]
+ * @property {number} [coreRunRevision]
+ * @property {import("../../../shared/core/network/profile-refresh-state").ProfileActivation|null} [profileActivation]
+ * @property {(options:import("./profile-methods").ProfileRefreshOptions)=>Promise<unknown>} refreshProfile
  * @property {boolean} [restoringAppliedProfileState]
  * @property {{commit:(name:string,payload:object)=>void}} [$store]
  * @property {(options:{title:string,content:string})=>Promise<unknown>} [$alert]
@@ -27,7 +34,7 @@ const { waitForProfileRefresh } = require("../../../shared/core/network/profile-
  * @property {(enabled:boolean,config:unknown)=>Promise<boolean>} $setSystemProxy
  * @property {()=>Promise<unknown>} [flushSettings]
  * @property {(value:{isOn:boolean})=>void} setIsSystemProxyOn
- * @property {(value:{isTun:boolean})=>void} chagneIsTunEnable
+ * @property {(value:{isTun:boolean})=>void} changeIsTunEnable
  * @property {(value:{isMixin:boolean})=>void} changeIsMixinEnable
  * @property {(value:{obj:object})=>Promise<unknown>} patchSettings
  * @property {(mode:string)=>Promise<boolean|void>} switchMode
@@ -37,7 +44,22 @@ const { waitForProfileRefresh } = require("../../../shared/core/network/profile-
  * @property {(state:AppliedState)=>Promise<void>} restoreAppliedProfileState
  */
 
-/** @param {unknown} value @returns {{success?: boolean, message?: string, actualState?: AppliedState} | undefined} */
+/** @param {Pick<HomeView,"clashApi"|"profilesPath"|"profiles"|"profileApplyCount"|"profileApplyRevision"|"coreRunRevision"|"stopping">} home @param {boolean} persist */
+function captureModeTarget(home, persist) {
+    const { clashApi, profilesPath, profileApplyRevision, coreRunRevision } = home;
+    const selected = () => home.profiles?.files?.[home.profiles.index];
+    const { time, url } = selected() || {};
+    const current = () =>
+        !home.stopping &&
+        (!persist || (!home.profileApplyCount && selected()?.time === time && selected()?.url === url)) &&
+        home.clashApi === clashApi &&
+        home.profilesPath === profilesPath &&
+        home.coreRunRevision === coreRunRevision &&
+        home.profileApplyRevision === profileApplyRevision;
+    return { current, time, selected };
+}
+
+/** @param {unknown} value @returns {{success?: boolean, message?: string, actualState?: AppliedState, superseded:boolean,coreState?:unknown,retryStartupTun:boolean} | undefined} */
 function refreshOutcome(value) {
     if (!value || typeof value !== "object") return undefined;
     const success = "success" in value && typeof value.success === "boolean" ? value.success : undefined;
@@ -55,7 +77,14 @@ function refreshOutcome(value) {
                     : undefined
         };
     }
-    return { success, message, actualState };
+    return {
+        success,
+        message,
+        actualState,
+        retryStartupTun: "retryStartupTun" in value && value.retryStartupTun === true,
+        superseded: "superseded" in value && value.superseded === true,
+        coreState: "coreState" in value ? value.coreState : undefined
+    };
 }
 
 // One owner serializes UI/tray operations and restores confirmed state on failure.
@@ -63,12 +92,13 @@ function refreshOutcome(value) {
  * @param {{
  * electron:{ipcRenderer:Pick<import("../../../shared/core/ipc/contracts").RendererIpc,"send">},
  * getLanguage:()=>Pick<import("../../../shared/core/i18n/language").TranslationClient,
- * "mixin"|"tapAdapter"|"trayProxyMode"|"profiles"|"sysProxy"|"failedConnectCore">,
+ * "mixin"|"tapAdapter"|"trayProxyMode"|"profiles"|"sysProxy"|"failedConnectCore"|"profileTunRetry"|"profileTunReview">,
  * notify:(title:string,message:string,options:{silent:boolean})=>void,
- * prepareMixin:(settings:HomeView["settings"])=>Promise<unknown>
+ * prepareMixin:(settings:HomeView["settings"])=>Promise<unknown>,
+ * onIdle?:(home:HomeView)=>void
  * }} dependencies
  */
-function createHomeOperationMethods({ electron, getLanguage, notify, prepareMixin }) {
+function createHomeOperationMethods({ electron, getLanguage, notify, prepareMixin, onIdle }) {
     class HomeOperations {
         #view;
         /** @param {HomeView} view */
@@ -141,6 +171,7 @@ function createHomeOperationMethods({ electron, getLanguage, notify, prepareMixi
                     this.#view.publishProxyOperation();
                 }
                 this.#view.proxyRequestId = null;
+                if (!this.#view.stopping) onIdle?.(this.#view);
             }
         }
 
@@ -173,6 +204,10 @@ function createHomeOperationMethods({ electron, getLanguage, notify, prepareMixi
             return this.#view.runProxyOperation(
                 kind,
                 async () => {
+                    const uncertain =
+                        kind === "tun" && enabled === false && this.#view.profileActivation?.phase === "unknown"
+                            ? this.#view.profileActivation
+                            : null;
                     // Hold the immediate reservation while confirming the settings used by validation.
                     if (this.#view.flushSettings) await this.#view.flushSettings();
                     if (this.#view.stopping) return false;
@@ -187,9 +222,29 @@ function createHomeOperationMethods({ electron, getLanguage, notify, prepareMixi
                                 ? this.#view.settings.tapAllowMulticast === true
                                 : this.#view.isMixinEnable;
                     if (previous === enabled) return true;
+                    if (uncertain) {
+                        // Only the explicit UI, shortcut or tray action may request this recovery.
+                        // Keep the preference unchanged until the replacement PUT is accepted.
+                        if (this.#view.profileActivation !== uncertain) throw Error(getLanguage().profileTunReview());
+                        const outcome = refreshOutcome(await this.#view.refreshProfile({ disableStartupTun: true }));
+                        if (outcome?.superseded || this.#view.stopping) return false;
+                        if (outcome?.coreState === "accepted") {
+                            this.#view.restoringAppliedProfileState = true;
+                            try {
+                                this.#view.changeIsTunEnable({ isTun: false });
+                                await this.#view.$nextTick();
+                            } finally {
+                                this.#view.restoringAppliedProfileState = false;
+                            }
+                            if (outcome.success && !outcome.message) return true;
+                            throw Error(outcome.message || getLanguage().failedConnectCore());
+                        }
+                        if (outcome?.retryStartupTun) throw Error(getLanguage().profileTunRetry());
+                        throw Error([outcome?.message, getLanguage().profileTunReview()].filter(Boolean).join("\n"));
+                    }
                     /** @param {boolean|string} value */
                     const commit = async (value) => {
-                        if (kind === "tun") this.#view.chagneIsTunEnable({ isTun: value === true });
+                        if (kind === "tun") this.#view.changeIsTunEnable({ isTun: value === true });
                         else if (kind === "tap") await this.#view.patchSettings({ obj: { legacyTapMode: value } });
                         else if (kind === "tapMulticast")
                             await this.#view.patchSettings({ obj: { tapAllowMulticast: value } });
@@ -199,9 +254,26 @@ function createHomeOperationMethods({ electron, getLanguage, notify, prepareMixi
                     // Vue watchers own the reload. Wait for their flush before observing it.
                     await this.#view.$nextTick();
                     const result = refreshOutcome(await waitForProfileRefresh(this.#view.clashApi));
+                    if (result?.superseded) return false;
+                    if (result?.coreState === "unknown")
+                        throw new Error(result.message || getLanguage().failedConnectCore());
                     if (result?.success) return true;
                     if (result?.actualState) {
                         await this.#view.restoreAppliedProfileState(result.actualState);
+                        throw new Error(result.message || getLanguage().failedConnectCore());
+                    }
+                    if (result?.coreState === "accepted")
+                        throw new Error(result.message || getLanguage().failedConnectCore());
+                    if (result?.coreState === "not-submitted" || result?.coreState === "rejected") {
+                        // No accepted change to compensate. Only revert the
+                        // requested preference, without another watcher PUT.
+                        this.#view.restoringAppliedProfileState = true;
+                        try {
+                            await commit(previous);
+                            await this.#view.$nextTick();
+                        } finally {
+                            this.#view.restoringAppliedProfileState = false;
+                        }
                         throw new Error(result.message || getLanguage().failedConnectCore());
                     }
                     await commit(previous);
@@ -220,7 +292,7 @@ function createHomeOperationMethods({ electron, getLanguage, notify, prepareMixi
         async restoreAppliedProfileState(state) {
             this.#view.restoringAppliedProfileState = true;
             try {
-                if (state.tun !== this.#view.isTunEnable) this.#view.chagneIsTunEnable({ isTun: !!state.tun });
+                if (state.tun !== this.#view.isTunEnable) this.#view.changeIsTunEnable({ isTun: !!state.tun });
                 if (state.mixin !== this.#view.isMixinEnable)
                     this.#view.changeIsMixinEnable({ isMixin: !!state.mixin });
                 if (state.tapMode && state.tapMode !== resolveTapMode(this.#view.settings))
@@ -241,11 +313,17 @@ function createHomeOperationMethods({ electron, getLanguage, notify, prepareMixi
             return this.#view.runProxyOperation(
                 "mode",
                 async () => {
-                    if (this.#view.flushSettings) await this.#view.flushSettings();
-                    if (this.#view.stopping) return false;
-                    if ((await this.#view.switchMode(mode)) === false)
-                        throw new Error(getLanguage().failedConnectCore());
-                    return true;
+                    const { current } = captureModeTarget(this.#view, true);
+                    try {
+                        if (this.#view.flushSettings) await this.#view.flushSettings();
+                        if (!current()) return false;
+                        if ((await this.#view.switchMode(mode)) === false)
+                            throw new Error(getLanguage().failedConnectCore());
+                        return current();
+                    } catch (error) {
+                        if (!current()) return false;
+                        throw error;
+                    }
                 },
                 mode,
                 requestId
@@ -294,4 +372,4 @@ function createHomeOperationMethods({ electron, getLanguage, notify, prepareMixi
     };
 }
 
-module.exports = { createHomeOperationMethods };
+module.exports = { createHomeOperationMethods, captureModeTarget };

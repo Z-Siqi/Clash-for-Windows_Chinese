@@ -2,6 +2,7 @@
 "use strict";
 
 const { ProfilePreparation } = require("./prepare-profile");
+const { buildChoiceReview, savedProxyChoices } = require("./proxy-group-preferences");
 const { createTranslator } = require("../../../shared/core/i18n/language");
 const { allowsLegacyTap, isTapDns } = require("../../../shared/core/network/legacy-tap-policy");
 const { normalizeCoreType, CORE_TYPES } = require("../../../shared/core/clash-core/core-selection");
@@ -10,9 +11,10 @@ const { configApplyTimeout } = require("../../../shared/core/network/config-appl
 /** @typedef {import("./profile-policy-types").ProfileConfig} ProfileConfig */
 /** @typedef {import("./prepare-profile").PreparationDependencies} PreparationDependencies */
 /** @typedef {import("./prepare-profile").PreparationSettings & {proxyCore?:string,legacyTapMode?:string,legacyTapEnabled?:boolean}} ApplySettings */
-/** @typedef {{profiles:import("../../../shared/core/ipc/contracts").ProfileList,profilesPath:string,confData?:Record<string,unknown>|null,settings:ApplySettings,tunConfig?:ProfileConfig|null,mixinEnabled?:boolean,isCurrent?:()=>boolean,signal?:AbortSignal}} ApplyInput */
+/** @typedef {{profiles:import("../../../shared/core/ipc/contracts").ProfileList,profilesPath:string,confData?:Record<string,unknown>|null,settings:ApplySettings,tunConfig?:ProfileConfig|null,mixinEnabled?:boolean,isCurrent?:()=>boolean,signal?:AbortSignal,requireTunOff?: boolean}} ApplyInput */
 /** @typedef {import("./profile-view-contracts").ApplyEffects} ApplyEffects */
 /** @typedef {import("./profile-view-contracts").ApplyDependencies} ApplyDependencies */
+/** @typedef {import("./profile-view-contracts").ApplyResult} ApplyResult */
 
 class ProfileApplyTiming {
     #report;
@@ -68,29 +70,120 @@ class ProfileApplication {
             []
         );
     }
-    /** @param {ApplyInput} input */
+    /**
+     * @param {Pick<ApplyDependencies["clashApi"],"selectProxy"|"getProxies">} clashApi
+     * @param {NonNullable<import("../../../shared/core/ipc/contracts").ProfileEntry["selected"]>} selected
+     * @param {ProfileConfig} config
+     * @param {()=>boolean} isCurrent
+     * @param {ApplyDependencies["onUnrestored"]} [onUnrestored]
+     */
+    static async restoreGroups(clashApi, selected, config, isCurrent, onUnrestored) {
+        if (!Array.isArray(selected)) return true;
+        let choices = savedProxyChoices(selected);
+        const review = buildChoiceReview(config, choices);
+        if (review) {
+            try {
+                choices = review(await clashApi.getProxies());
+            } catch {
+                // An unavailable snapshot proves nothing. Keep the per-group writes and error handling.
+            }
+            if (!isCurrent()) return false;
+        }
+        const results = await Promise.allSettled(
+            choices.map(async ({ name, now }) => {
+                const response = await clashApi.selectProxy(name, now);
+                if (response && typeof response === "object" && "status" in response) {
+                    const status = response.status;
+                    return typeof status === "number" && Number.isInteger(status) && status >= 200 && status < 300;
+                }
+                return response !== false;
+            })
+        );
+        const failed = choices.filter((_choice, index) => {
+            const result = results[index];
+            return result.status === "rejected" || !result.value;
+        });
+        if (failed.length && isCurrent()) onUnrestored?.(failed.map(({ name, now }) => ({ name, now })));
+        return !failed.length;
+    }
+    // Retry only the already prepared body, never preparation, scripts or
+    // post-acceptance effects. A later rejection cannot disprove a lost PUT.
+    /** @param {string} payload @param {boolean} hasProviders @param {boolean} requestedTun */
+    async #submit(payload, hasProviders, requestedTun) {
+        const { clashApi } = this.#bindings;
+        const { retry, onUnconfirmedPut, waitForReview } = this.#dependencies;
+        const timeout = configApplyTimeout({ hasProviders });
+        // Preserve the first load's full budget. A timeout must neither spend
+        // the remaining attempts nor start three more five-minute downloads.
+        const delays = [1000, 2000, 4000];
+        let sawTimeout = false;
+        let rejected;
+        for (let attempt = 0; attempt <= delays.length; attempt++) {
+            if (attempt) {
+                if (!retry?.current()) break;
+                // Core may still be processing an earlier timed-out PUT.
+                await retry.sleep(sawTimeout && attempt === delays.length ? 8000 : delays[attempt - 1]);
+                if (!(await retry.verify())) break;
+                await waitForReview?.();
+                if (!retry.current()) break;
+            }
+            try {
+                const response = await clashApi.putConfig(
+                    { payload },
+                    { validateStatus: () => true, timeout: attempt ? 10000 : timeout }
+                );
+                const status = response?.status;
+                if (!Number.isInteger(status) || status < 100 || status > 599)
+                    throw Object.assign(Error("Invalid Core response status"), { code: "CFW_INVALID_CORE_RESPONSE" });
+                if (!attempt || status === 204) return { status, retried: !!attempt };
+                rejected = status;
+                if (status === 401 || status === 403) break;
+            } catch (error) {
+                const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
+                onUnconfirmedPut?.(code, requestedTun);
+                if (code === "ERR_CANCELED") break;
+                if (code === "ETIMEDOUT" || code === "ECONNABORTED") sawTimeout = true;
+            }
+        }
+        return { rejected };
+    }
+    /** @param {ApplyInput} input @returns {Promise<ApplyResult>} */
     async apply(input) {
         const { yaml, platform, clashApi, effects, messages } = this.#bindings;
         const isCurrent = input.isCurrent || (() => true);
-        const superseded = () => ({ success: false, message: null, superseded: true });
+        /** @type {ApplyResult["coreState"]} */
+        let coreState = "not-submitted";
+        const superseded = () => ({ success: false, coreState, message: null, superseded: true });
         if (!isCurrent()) return superseded();
         const timing = new ProfileApplyTiming((name, duration) => this.#dependencies.onTiming?.(name, duration));
 
         const { profiles, profilesPath } = input;
         const confData = input.confData || {};
-        if (!(profiles.index >= 0)) {
-            await effects.stopTap();
-            return { success: false, message: null };
-        }
-        let success = false;
-        let message = null;
-        let tapStarting = false;
+        /** @type {"tap-start"|"tap-stop"|undefined} */
+        let tapOperation;
+        /** @type {NonNullable<ApplyResult["failedEffects"]>} */
+        const failedEffects = [];
+        /** @type {string[]} */
+        const warnings = [];
         try {
+            if (!(profiles.index >= 0)) {
+                tapOperation = "tap-stop";
+                if ((await effects.stopTap()) === false) throw Error("TAP stop refused");
+                return { success: false, coreState, message: null };
+            }
             const profile = profiles.files[profiles.index];
             if (!profile)
                 throw Object.assign(new Error("Selected profile does not exist"), { code: "CFW_PROFILE_MISSING" });
             const source = await this.#dependencies.readProfileSource(profilesPath, profile.time);
             if (!isCurrent()) return superseded();
+            if (
+                (input.requireTunOff || this.#dependencies.wifiRuleCurrent) &&
+                input.mixinEnabled &&
+                Number(input.settings.mixinType) === 1
+            ) {
+                const labels = this.#dependencies.getLanguage?.() || createTranslator(1);
+                return { success: false, coreState, message: labels.profileCoreUnknown() };
+            }
             const { config, hasProviders, tapAuthorized } = await this.#preparation.prepare({
                 ...input,
                 source,
@@ -101,6 +194,10 @@ class ProfileApplication {
             });
             if (!isCurrent()) return superseded();
             const tun = config.tun || {};
+            if (input.requireTunOff && tun.enable) {
+                const labels = this.#dependencies.getLanguage?.() || createTranslator(1);
+                return { success: false, coreState, message: labels.profileTunOverride() };
+            }
             // The packaged Mihomo passes syntax validation for this unsupported
             // combination, then panics when creating the redirect listener.
             if (
@@ -122,15 +219,21 @@ class ProfileApplication {
             if (platform !== "linux" && tun.enable && !autoDetect && !config["interface-name"]) {
                 config["interface-name"] = await effects.detectInterface();
                 if (!isCurrent()) return superseded();
-                if (!config["interface-name"]) return { success: false, message: messages.tunInterface };
+                if (!config["interface-name"])
+                    return { success: false, coreState, message: messages.tunInterface ?? null };
             }
             if (tapEligible) {
-                needsTap = await effects.hasTap();
+                const installed = await effects.hasTap();
                 if (!isCurrent()) return superseded();
-                if (needsTap !== true && needsTap !== false)
+                if (installed !== true && installed !== false)
                     throw Object.assign(new Error("TAP adapter status could not be verified"), {
                         code: "CFW_TAP_STATUS_UNKNOWN"
                     });
+                needsTap = installed;
+                if (input.requireTunOff && needsTap) {
+                    const labels = this.#dependencies.getLanguage?.() || createTranslator(1);
+                    return { success: false, coreState, message: labels.profileCoreUnknown() };
+                }
                 if (!config["interface-name"] && !tun["auto-detect-interface"]) {
                     let detected;
                     try {
@@ -140,68 +243,143 @@ class ProfileApplication {
                     }
                     if (!isCurrent()) return superseded();
                     if (detected) config["interface-name"] = detected;
-                    else if (needsTap) return { success: false, message: messages.tapInterface };
+                    else if (needsTap) return { success: false, coreState, message: messages.tapInterface ?? null };
                 }
             }
             timing.enter("core-config");
             const submitted = yaml.stringify({ ...config, ipv6: confData.ipv6, "log-level": confData["log-level"] });
-            const response = await clashApi.putConfig(
-                {
-                    payload: submitted
-                },
-                { validateStatus: () => true, timeout: configApplyTimeout({ hasProviders }) }
-            );
-            timing.enter("network-effects");
-            success = response.status === 204;
-            const responseMessage =
-                response.data && typeof response.data === "object" && "message" in response.data
-                    ? response.data.message
-                    : undefined;
-            message =
-                (typeof responseMessage === "string" && responseMessage) ||
-                (this.#dependencies.getLanguage?.() || createTranslator(1)).profileSwitchStatus({
-                    status: response.status
-                });
-            if (success) effects.setPayload(config, { tapAuthorized, submitted });
-            if (!isCurrent()) return superseded();
-            if (!success) {
-                return { success, message };
+            if (this.#dependencies.verifySource) {
+                const unchanged = await this.#dependencies.verifySource(source);
+                if (!isCurrent()) return superseded();
+                if (!unchanged) {
+                    const labels = this.#dependencies.getLanguage?.() || createTranslator(1);
+                    return { success: false, coreState, message: labels.profileFileChanged() };
+                }
             }
+            await this.#dependencies.waitForReview?.();
+            if (!isCurrent()) return superseded();
+            if (this.#dependencies.wifiRuleCurrent && !this.#dependencies.wifiRuleCurrent()) {
+                const labels = this.#dependencies.getLanguage?.() || createTranslator(1);
+                return { success: false, coreState, message: labels.profileWifiTunPending() };
+            }
+            // A transport error after dispatch cannot prove that Core rejected this payload.
+            coreState = "unknown";
+            const { status, rejected, retried } = await this.#submit(submitted, hasProviders, tun.enable === true);
+            if (!status) {
+                if (!isCurrent()) return superseded();
+                const labels = this.#dependencies.getLanguage?.() || createTranslator(1);
+                const message = [
+                    rejected && labels.profileSwitchStatus({ status: rejected }),
+                    labels.profileCoreUnknown()
+                ]
+                    .filter(Boolean)
+                    .join("\n");
+                return { success: false, coreState, message };
+            }
+            timing.enter("network-effects");
+            coreState = status === 204 ? "accepted" : "rejected";
+            await this.#dependencies.waitForReview?.();
+            if (!isCurrent()) return superseded();
+            if (coreState === "rejected") {
+                const labels = this.#dependencies.getLanguage?.() || createTranslator(1);
+                return { success: false, coreState, status, message: labels.profileSwitchStatus({ status }) };
+            }
+            if (this.#dependencies.verifySource || retried) {
+                const unchanged = retried
+                    ? await this.#dependencies.retry?.verify()
+                    : await this.#dependencies.verifySource?.(source);
+                if (!isCurrent()) return superseded();
+                if (!unchanged) {
+                    const labels = this.#dependencies.getLanguage?.() || createTranslator(1);
+                    return { success: false, coreState, changed: true, message: labels.profileFileChanged() };
+                }
+            }
+            effects.setPayload(config, { tapAuthorized, submitted });
             effects.setProvidersVisible(hasProviders);
+            const labels = this.#dependencies.getLanguage?.() || createTranslator(1);
             if (Array.isArray(profile.selected)) {
                 // A stale group must not prevent the remaining groups or mode from restoring.
-                await Promise.allSettled(
-                    profile.selected
-                        .filter((item) => item && typeof item.name === "string" && typeof item.now === "string")
-                        .map(({ name, now }) => clashApi.selectProxy(name, now))
+                const { onUnrestored } = this.#dependencies;
+                const restored = await ProfileApplication.restoreGroups(
+                    clashApi,
+                    profile.selected,
+                    config,
+                    isCurrent,
+                    onUnrestored
                 );
+                if (!restored && !onUnrestored) warnings.push(labels.profileGroupWarning());
+                await this.#dependencies.waitForReview?.();
                 if (!isCurrent()) return superseded();
             }
-            if (typeof profile.mode === "string" && profile.mode) await effects.switchMode(profile.mode);
+            if (typeof profile.mode === "string" && profile.mode) {
+                try {
+                    if ((await effects.switchMode(profile.mode)) === false) failedEffects.push("mode");
+                } catch {
+                    failedEffects.push("mode");
+                }
+            }
+            await this.#dependencies.waitForReview?.();
             if (!isCurrent()) return superseded();
             if (tun.enable) {
                 const hijacks = tun["dns-hijack"];
                 const addresses = ProfileApplication.dnsHijackAddresses(
                     Array.isArray(hijacks) ? hijacks.filter((value) => typeof value === "string") : []
                 );
-                if (addresses.length) {
+                if (platform === "darwin" && addresses.length) {
                     try {
-                        await effects.setDns(addresses);
-                        effects.setDnsChanged(true);
-                    } catch (_error) {
-                        effects.setDnsChanged(false);
+                        // A failed update must not erase ownership of an earlier DNS change.
+                        const changed = await effects.setDns(addresses);
+                        if (!isCurrent()) return superseded();
+                        if (changed === true) effects.setDnsChanged(true);
+                        else failedEffects.push("dns");
+                    } catch {
+                        failedEffects.push("dns");
                     }
                     if (!isCurrent()) return superseded();
                 }
-                if (platform === "win32" && tun.stack === "system") await effects.renewDhcp();
-            } else await effects.resetDns();
+                if (platform === "win32" && tun.stack === "system") {
+                    // The host acknowledges dispatch only. It renews in the background.
+                    try {
+                        if ((await effects.renewDhcp()) === false) warnings.push(labels.profileDhcpWarning());
+                    } catch {
+                        warnings.push(labels.profileDhcpWarning());
+                    }
+                }
+            } else {
+                try {
+                    const reset = await effects.resetDns();
+                    if (!isCurrent()) return superseded();
+                    if (platform === "darwin" && reset === false) failedEffects.push("dns");
+                    if (platform === "darwin" && reset === true) effects.setDnsChanged(false);
+                } catch {
+                    if (platform === "darwin") failedEffects.push("dns");
+                }
+            }
             if (!isCurrent()) return superseded();
             if (needsTap) {
-                tapStarting = true;
-                await effects.startTap({ isCurrent, signal: input.signal });
-            } else await effects.stopTap();
+                tapOperation = "tap-start";
+                const started = await effects.startTap({ isCurrent, signal: input.signal });
+                if (started === false || started === null) throw Error("TAP start refused");
+            } else {
+                tapOperation = "tap-stop";
+                if ((await effects.stopTap()) === false) throw Error("TAP stop refused");
+            }
+            tapOperation = undefined;
             if (!isCurrent()) return superseded();
-            return { success: true, message: null };
+            if (failedEffects.length) {
+                const reasons = failedEffects.map((effect) =>
+                    effect === "mode" ? labels.profileModeFailed() : labels.profileDnsFailed()
+                );
+                return {
+                    success: false,
+                    coreState,
+                    coreApplied: true,
+                    failedEffects,
+                    message: [labels.profileEffectsFailed(), ...reasons].join("\n"),
+                    ...(warnings.length ? { warnings } : {})
+                };
+            }
+            return { success: true, coreState, message: null, ...(warnings.length ? { warnings } : {}) };
         } catch (error) {
             if (!isCurrent()) return superseded();
             const labels = this.#dependencies.getLanguage?.() || createTranslator(1);
@@ -213,12 +391,15 @@ class ProfileApplication {
                   ? linePos.start
                   : undefined;
             const location =
-                position && typeof position.line === "number" && typeof position.col === "number"
+                position &&
+                Number.isSafeInteger(position.line) &&
+                position.line > 0 &&
+                Number.isSafeInteger(position.col) &&
+                position.col > 0
                     ? labels.profileErrorLocation({ line: position.line, column: position.col })
                     : "";
             const code = "code" in details && typeof details.code === "string" ? details.code : "";
             const name = "name" in details ? details.name : "";
-            const errorMessage = "message" in details ? String(details.message) : String(error);
             const keys = /** @type {const} */ ({
                 CFW_PROFILE_NOT_MAPPING: "profileNotMapping",
                 CFW_MIXIN_NOT_MAPPING: "mixinNotMapping",
@@ -227,16 +408,26 @@ class ProfileApplication {
                 CFW_TAP_STATUS_UNKNOWN: "tapStatusUnknown"
             });
             const key = Object.hasOwn(keys, code) ? keys[/** @type {keyof typeof keys} */ (code)] : undefined;
-            // Localize owned validation failures; keep third-party diagnostics intact.
-            const reason = key
-                ? labels[key]()
-                : name === "YAMLParseError"
-                  ? `${labels.profileInvalidYaml()}\n\n${errorMessage}`
-                  : errorMessage;
+            // Exceptions can include the original YAML, local paths and subscription data.
+            let reason = labels.profilePreparationFailed();
+            if (coreState === "unknown") reason = labels.profileCoreUnknown();
+            else if (coreState === "accepted" || tapOperation) {
+                if (tapOperation === "tap-start") reason = labels.profileTapStartFailed();
+                else if (tapOperation === "tap-stop") reason = labels.profileTapStopFailed();
+                else reason = labels.profileEffectsFailed();
+                if (failedEffects.includes("mode")) reason += `\n${labels.profileModeFailed()}`;
+                if (failedEffects.includes("dns")) reason += `\n${labels.profileDnsFailed()}`;
+                if (tapOperation) failedEffects.push(tapOperation);
+            } else if (key) reason = labels[key]();
+            else if (name === "YAMLParseError") reason = labels.profileInvalidYaml();
             return {
                 success: false,
+                coreState,
                 message: labels.profileApplyError({ reason, location }),
-                ...(tapStarting ? { tapFailed: true, coreApplied: true } : {})
+                ...(coreState === "accepted" ? { coreApplied: true } : {}),
+                ...(warnings.length ? { warnings } : {}),
+                ...(failedEffects.length ? { failedEffects } : {}),
+                ...(tapOperation === "tap-start" ? { tapFailed: true } : {})
             };
         } finally {
             timing.finish();

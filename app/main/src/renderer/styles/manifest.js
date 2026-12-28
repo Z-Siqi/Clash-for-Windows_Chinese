@@ -153,11 +153,11 @@ const STYLE_MANIFEST = Object.freeze([
         description: "Sidebar session uptime timer layout"
     }),
     Object.freeze({
-        path: "features/profiles/server-controls.css",
+        path: "features/profiles/profiles-controls.css",
         layer: "features",
-        owner: "profiles/server-page",
+        owner: "profiles/profiles-page",
         scopeIds: Object.freeze(["820f0efe"]),
-        description: "Profiles/Server URL input, action buttons, hints, and progress animations"
+        description: "Profiles URL input, action buttons, hints, and progress animations"
     }),
     Object.freeze({
         path: "features/profiles/profile-editor-toolbar.css",
@@ -346,11 +346,11 @@ const STYLE_MANIFEST = Object.freeze([
         description: "RouterConfigView DHCP gateway and DNS configuration modal"
     }),
     Object.freeze({
-        path: "features/profiles/server-page.css",
+        path: "features/profiles/profiles-page.css",
         layer: "features",
-        owner: "profiles/server-page",
+        owner: "profiles/profiles-page",
         scopeIds: Object.freeze(["820f0efe"]),
-        description: "ServerPage fixed top bar, subscription cards, quota bar, and inline action menu"
+        description: "ProfilesPage fixed top bar, subscription cards, quota bar, and inline action menu"
     }),
     Object.freeze({
         path: "features/profiles/profile-editor-page.css",
@@ -583,9 +583,9 @@ const STYLE_MANIFEST = Object.freeze([
     Object.freeze({
         path: "features/profiles/profile-switch.css",
         layer: "features",
-        owner: "profiles/server-page",
+        owner: "profiles/profiles-page",
         scopeIds: Object.freeze(["820f0efe"]),
-        description: "ServerPage profile-switch opacity transition and delayed busy lock"
+        description: "ProfilesPage profile-switch opacity transition and delayed busy lock"
     }),
     Object.freeze({
         path: "components/dialog-surfaces.css",

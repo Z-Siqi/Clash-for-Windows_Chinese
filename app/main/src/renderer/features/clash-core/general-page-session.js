@@ -5,6 +5,8 @@
 class GeneralPageSession {
     #generation = 0;
     #retired = false;
+    // A cached view keeps its own prompt lock until that prompt settles.
+    openingDashboard = false;
     /** @param {{settings:{proxyCore:string},clashPath:string}} view */
     constructor(view) {
         this.view = view;

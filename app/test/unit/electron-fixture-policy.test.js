@@ -2,20 +2,75 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { EventEmitter } = require("node:events");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const yaml = require("../../main/node_modules/yaml");
 const { createFixturePolicy } = require("../fixtures/electron-security-smoke/fixture-policy");
+const { dashboardNavigation } = require("../fixtures/electron-security-smoke/dashboard-navigation");
+const { createTranslator } = require("../../main/src/shared/core/i18n/language");
 
-function setup(t) {
+test("dashboard smoke rejects unrelated handoffs during cancellation, duplicates and extra parameters", async () => {
+    const root = "https://yacd.haishan.me/";
+    function prompt(language, address) {
+        const labels = createTranslator(language);
+        return {
+            cancelId: 0,
+            defaultId: 0,
+            message: labels.confirmDashboard({ url: root }),
+            detail: labels.dashboardPrivacy({ address })
+        };
+    }
+    const requested = "http://127.0.0.1:9090";
+    for (const language of [0, 1]) {
+        for (const invalid of [
+            "127.0.0.1:9090",
+            "https://127.0.0.1:9090",
+            "http://127.0.0.1:9090?extra",
+            "http://127.0.0.1:9090#extra",
+            "http://127.0.0.1:0",
+            "http://127.0.0.1:65536",
+            "http://127.0.0.1:9091",
+            "http://127.0.0.1:9090.5",
+            "http://127.0.0.1:9090.invalid",
+            "http://127.0.0.1:9090/",
+            "http://127.0.0.1:9090 http://127.0.0.1:9091"
+        ])
+            assert.throws(() => dashboardNavigation().confirm(prompt(language, invalid), 9090));
+        assert.throws(() =>
+            dashboardNavigation().confirm(
+                { ...prompt(language, requested), detail: prompt(1 - language, requested).detail },
+                9090
+            )
+        );
+        for (const port of [1, 65535, 9090, 0, 65536, 9090.5]) {
+            const confirm = () => dashboardNavigation().confirm(prompt(language, "http://127.0.0.1:" + port), port);
+            if ([1, 65535, 9090].includes(port)) assert.equal(confirm().response, 0);
+            else assert.throws(confirm);
+        }
+    }
+    const options = prompt(1, requested);
+    for (const scenario of ["cancel", "other", "duplicate", "query", "fragment", "valid"]) {
+        const probe = dashboardNavigation();
+        assert.equal(probe.confirm(options, 9090).response, 0);
+        if (scenario === "cancel") await probe.openExternal("https://other.invalid/");
+        assert.equal(probe.confirm(options, 9090).response, 1);
+        if (scenario === "other") await probe.openExternal("https://other.invalid/");
+        if (scenario === "duplicate") await probe.openExternal(root);
+        await probe.openExternal(root + (scenario === "fragment" ? "#extra" : scenario === "query" ? "?extra" : ""));
+        assert.equal(probe.verified(), scenario === "valid");
+    }
+});
+
+function setup(t, app = {}) {
     const temporaryRoot = fs.mkdtempSync(path.join(os.tmpdir(), "cfw-fixture-policy-"));
     t.after(() => fs.rmSync(temporaryRoot, { recursive: true, force: true }));
     const handles = new Map(),
         sent = [],
         killed = [];
     const electron = {
-        app: { getVersion: () => "1.0.0" },
+        app: Object.assign(app, { getVersion: () => "1.0.0" }),
         BrowserWindow: class {},
         ipcMain: { handle: (name, fn) => handles.set(name, fn), on() {} },
         utilityProcess: { fork: () => ({ postMessage: (value) => sent.push(value), kill: () => killed.push(true) }) }
@@ -85,6 +140,28 @@ test("GUI policy simulates native Electron effects and blocks backend network es
     assert.throws(() => h.handles.get("start-download")({}, "https://example.invalid/file.exe"), /unavailable/);
     assert.throws(() => h.handles.get("core-config")({}, "update-geoip", { home: h.temporaryRoot }), /unavailable/);
     assert.equal(h.handles.get("public-content")({}, "update").data.tag_name, "1.0.0");
+});
+
+test("the GUI fixture exposes only the real will-quit order for startup cleanup", (t) => {
+    const { groupQuitCleanups, registerQuitCleanup } = require("../../main/src/main/core/native/quit-cleanup");
+    const native = new EventEmitter();
+    const { app } = setup(t, native).policy.adapter;
+    const order = [];
+    groupQuitCleanups(app, () => {
+        registerQuitCleanup(app, () => order.push("first"));
+        registerQuitCleanup(app, () => order.push("second"));
+        native.once("will-quit", () => order.push("native"));
+        registerQuitCleanup(app, () => order.push("last"));
+    });
+    assert.equal(native.listenerCount("will-quit"), 3);
+    assert.deepEqual(app.listeners("will-quit"), native.listeners("will-quit"));
+    assert.throws(() => app.listeners("before-quit"), /will-quit/);
+    assert.throws(() => app.listeners("ready"), /will-quit/);
+    assert.throws(() => app.rawListeners, /unavailable/);
+    native.emit("will-quit");
+    native.emit("will-quit");
+    assert.deepEqual(order, ["first", "second", "native", "last"]);
+    assert.deepEqual(app.listeners("will-quit"), []);
 });
 
 test("fixture surfaces cover production app and Electron reads across platform branches", (t) => {

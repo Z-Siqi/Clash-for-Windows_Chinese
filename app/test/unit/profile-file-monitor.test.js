@@ -12,7 +12,7 @@ function deferred() {
     return { promise, resolve };
 }
 
-function fixture(overrides = {}, schedulerOverrides = {}) {
+function fixture(overrides = {}, schedulerOverrides = {}, debounce) {
     let directory = "one";
     const published = [],
         watches = [],
@@ -46,10 +46,12 @@ function fixture(overrides = {}, schedulerOverrides = {}) {
             }
         },
         timing: {
-            debounce(changed) {
-                changed.cancel = () => {};
-                return changed;
-            },
+            debounce:
+                debounce ??
+                function (changed) {
+                    changed.cancel = () => {};
+                    return changed;
+                },
             scheduler: {
                 add(callback, delay) {
                     intervals.push({ callback, delay });
@@ -91,6 +93,40 @@ test("one route owns one watcher and interval, and only changed selected files r
     await h.watches[0].changed("selected.yml");
     await h.intervals[0].callback();
     assert.deepEqual(h.reapplied, ["selected.yml"]);
+});
+
+test("an internal write updates display times and a later edit of that file is not ignored", async () => {
+    const h = fixture();
+    await h.owner.activate();
+    const watch = h.watches[0];
+    const before = h.published.length;
+    await watch.changed("selected.yml", () => false);
+    assert.equal(h.published.length, before + 1);
+    assert.deepEqual(h.reapplied, []);
+    await watch.changed("selected.yml");
+    assert.deepEqual(h.reapplied, ["selected.yml"]);
+    h.owner.dispose();
+});
+
+test("an internal write cannot consume another file's external edit in the same debounce window", async () => {
+    for (const reverse of [false, true]) {
+        let flush;
+        const h = fixture({}, {}, (callback, delay) => {
+            assert.equal(delay, 50);
+            return () => {
+                flush = callback;
+            };
+        });
+        await h.owner.activate();
+        const before = h.published.length;
+        const pending = [["selected.yml"], ["other.yml", () => false]];
+        for (const args of reverse ? pending.reverse() : pending) h.watches[0].changed(...args);
+        assert.deepEqual(h.reapplied, []);
+        await flush();
+        assert.equal(h.published.length, before + 1);
+        assert.deepEqual(h.reapplied, ["selected.yml"]);
+        h.owner.dispose();
+    }
 });
 
 test("changing directories rejects old metadata and watch events, including same-path route replacement", async () => {

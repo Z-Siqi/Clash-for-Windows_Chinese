@@ -11,6 +11,7 @@ const { buildStore } = require("../fixtures/renderer-store");
 const { createGlobalMixin } = require("../../main/src/renderer/entry/global-mixin");
 const Vuex = require("vuex");
 const { createClashApi } = require("../../main/src/shared/core/network/clash-api");
+const { createTranslator } = require("../../main/src/shared/core/i18n/language");
 
 function temporary(t) {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), "cfw-store-app-"));
@@ -64,6 +65,56 @@ test("Application: real Vuex and production module wiring persist settings and p
     assert.equal(restarted.state.app.profiles.files[0].selected[0].now, "DIRECT");
     assert.equal(await restarted.dispatch("getParserLogPath"), path.join(home, "cfw-parser.log"));
     assert.equal(await restarted.dispatch("getScriptLogPath"), path.join(home, "cfw-script.log"));
+});
+
+test("an unconfirmed GUI edit does not claim the file stayed unchanged", async (t) => {
+    for (const locale of ["zh-CN", "en-US"])
+        for (const published of [false, true])
+            await t.test(locale + (published ? " lost reply" : " refused write"), async (t) => {
+                const home = temporary(t);
+                const file = path.join(home, "cfw-settings.yaml");
+                fs.writeFileSync(file, "proxyCore: clash\nmixinText: prior\n");
+                const { store } = buildStore({
+                    home,
+                    fileSystem: {
+                        ...fs,
+                        promises: {
+                            ...fs.promises,
+                            async rename(from, to) {
+                                if (published) await fs.promises.rename(from, to);
+                                throw Object.assign(Error("private failure"), { code: "EACCES" });
+                            }
+                        }
+                    }
+                });
+                await store.dispatch("LOAD_SETTINGS");
+                const notices = [];
+                const mixin = createGlobalMixin({ Vuex, cloneDeep, getLanguage: () => createTranslator(locale) });
+                const view = {
+                    get sts() {
+                        return store.state.app.settings;
+                    },
+                    patchSettings: (payload) => store.dispatch("PATCH_SETTINGS", payload),
+                    reportSettingsSaveFailure: mixin.methods.reportSettingsSaveFailure,
+                    $alert: async ({ content }) => notices.push(content)
+                };
+                const settings = mixin.computed.settings.call(view);
+                settings.mixinText = "edited";
+                await assert.rejects(store.dispatch("FLUSH_SETTINGS"), { code: "CFW_SETTINGS_PERSIST_FAILED" });
+                await new Promise(setImmediate);
+                assert.equal(settings.mixinText, "prior");
+                assert.equal(notices.length, 1);
+                assert.doesNotMatch(notices[0], /private|edited|prior|已保留|have been kept/i);
+                assert.ok(!notices[0].includes(home));
+                assert.match(
+                    notices[0],
+                    locale === "zh-CN" ? /无法确认.*权限.*重新打开/ : /confirm.*permissions.*reopen/i
+                );
+                const restarted = buildStore({ home }).store;
+                await restarted.dispatch("LOAD_SETTINGS");
+                assert.equal(restarted.state.app.settings.mixinText, published ? "edited" : "prior");
+                assert.equal(restarted.state.app.settings.proxyCore, "clash");
+            });
 });
 
 test("Application: failed settings and profiles writes leave Vuex and saved files unchanged", async (t) => {

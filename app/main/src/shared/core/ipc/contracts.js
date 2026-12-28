@@ -104,10 +104,26 @@ const IPC_CHANNELS = Object.freeze(
 
 const none = schema.tuple([]);
 const text = schema.tuple([schema.string]);
+const proxyName = schema.validator("nonempty string", (value) => typeof value === "string" && value.length > 0);
 const flag = schema.tuple([schema.boolean]);
 const home = schema.record({ home: schema.string });
 const profileHome = schema.record({ home: schema.string, profilesPath: schema.string });
 const profileFile = schema.record({ home: schema.string, profilesPath: schema.string, time: schema.string });
+// Records normally allow additional fields. A conditional read must never
+// accompany an edit, a download or a different file operation.
+/** @param {Record<string, import("./schema").Validator>} operations */
+function profileFileOperation(operations) {
+    const valid = schema.operation(operations);
+    return schema.validator(valid.description, (value) => {
+        if (!valid(value)) return false;
+        const [operation, request] = /** @type {[string,Record<string,unknown>]} */ (value);
+        return (
+            request.review === undefined ||
+            (operation === "read-profile" &&
+                Object.keys(request).every((key) => ["home", "profilesPath", "time", "review"].includes(key)))
+        );
+    });
+}
 const nativeHome = { clashPath: schema.string, filesPath: schema.string };
 const optionalId = schema.optional(schema.positiveId);
 const mode = schema.oneOf("global", "rule", "direct", "script");
@@ -171,8 +187,16 @@ const IPC_DEFINITIONS = Object.freeze({
     "cfw-language": invoke(schema.tuple([schema.integer])),
     "cfw-repository": invoke(
         schema.operation({
-            "settings-load": schema.tuple([home]),
-            "settings-save": schema.tuple([schema.record({ home: schema.string, settings: schema.object })])
+            "settings-load": schema.tuple([
+                schema.record({ home: schema.string, requireReadable: schema.optional(schema.boolean) })
+            ]),
+            "settings-save": schema.tuple([
+                schema.record({
+                    home: schema.string,
+                    settings: schema.object,
+                    createOnly: schema.optional(schema.boolean)
+                })
+            ])
         })
     ),
     "clash-api": invoke(schema.operation(clashOperations)),
@@ -213,7 +237,8 @@ const IPC_DEFINITIONS = Object.freeze({
                 schema.record({
                     home: schema.string,
                     key: schema.oneOf("allow-lan", "ipv6", "mixed-port", "log-level", "secret", "bind-address"),
-                    value: schema.data
+                    value: schema.data,
+                    expectedMixedPort: schema.optional(schema.union(schema.port, schema.oneOf(0, "missing")))
                 })
             ]),
             "update-geoip": schema.tuple([
@@ -353,9 +378,24 @@ const IPC_DEFINITIONS = Object.freeze({
                 ])
             }),
             dns: schema.operation({
-                query: schema.tuple([schema.record(nativeHome)]),
-                reset: schema.tuple([schema.record(nativeHome)]),
-                set: schema.tuple([schema.record({ ...nativeHome, addresses: schema.array(schema.string) })])
+                query: schema.tuple([
+                    schema.record({
+                        ...nativeHome,
+                        purpose: schema.optional(schema.oneOf("inspect", "prepare")),
+                        prepared: schema.optional(schema.string)
+                    })
+                ]),
+                reset: schema.tuple([
+                    schema.record({ ...nativeHome, purpose: schema.optional(schema.oneOf("restore", "custom")) })
+                ]),
+                set: schema.tuple([
+                    schema.record({
+                        ...nativeHome,
+                        addresses: schema.array(schema.string),
+                        purpose: schema.optional(schema.oneOf("custom")),
+                        prepared: schema.optional(schema.string)
+                    })
+                ])
             }),
             "profile-network": schema.operation({
                 "has-tap": schema.tuple([schema.record(nativeHome)]),
@@ -427,6 +467,9 @@ const IPC_DEFINITIONS = Object.freeze({
                 id: schema.positiveId,
                 url: schema.string,
                 headersString: schema.optional(schema.string),
+                headersDigest: schema.optional(
+                    schema.validator("SHA-256", (value) => typeof value === "string" && /^[0-9a-f]{64}$/.test(value))
+                ),
                 time: schema.optional(schema.string),
                 home: schema.string,
                 language: schema.optional(schema.oneOf(0, 1))
@@ -435,28 +478,39 @@ const IPC_DEFINITIONS = Object.freeze({
     ),
     "profile-download-cancel": send(schema.tuple([schema.positiveId])),
     "profile-files": invoke(
-        schema.operation({
+        profileFileOperation({
             "open-directory": schema.tuple([profileHome]),
             watch: schema.tuple([profileHome]),
             "stop-watch": schema.tuple([profileHome]),
             "import-dialog": schema.tuple([profileHome]),
             "modification-times": schema.tuple([profileHome]),
+            "read-profile": schema.tuple([
+                schema.record({
+                    home: schema.string,
+                    profilesPath: schema.string,
+                    time: schema.string,
+                    review: schema.optional(
+                        schema.union(
+                            schema.oneOf(true),
+                            schema.validator(
+                                "SHA-256",
+                                (value) => typeof value === "string" && /^[0-9a-f]{64}$/.test(value)
+                            )
+                        )
+                    )
+                })
+            ]),
             ...Object.fromEntries(
-                [
-                    "read-profile",
-                    "delete-profile",
-                    "open-profile",
-                    "reveal-profile",
-                    "read-diff",
-                    "initialize-diff",
-                    "delete-diff"
-                ].map((name) => [name, schema.tuple([profileFile])])
+                ["delete-profile", "open-profile", "reveal-profile", "read-diff", "initialize-diff", "delete-diff"].map(
+                    (name) => [name, schema.tuple([profileFile])]
+                )
             ),
             "write-profile": schema.tuple([
                 schema.record({
                     home: schema.string,
                     profilesPath: schema.string,
                     time: schema.string,
+                    editId: schema.optional(schema.positiveId),
                     source: schema.string
                 })
             ]),
@@ -479,7 +533,12 @@ const IPC_DEFINITIONS = Object.freeze({
             ])
         })
     ),
-    "profile-files-changed": event(text),
+    "profile-files-changed": event(
+        schema.union(
+            schema.tuple([schema.string], [schema.union(schema.oneOf("download"), schema.positiveId)]),
+            schema.tuple([schema.string, schema.oneOf("replaced-edit"), schema.positiveId])
+        )
+    ),
     "profiles-repository": invoke(
         schema.operation({
             initialize: schema.tuple([
@@ -491,7 +550,24 @@ const IPC_DEFINITIONS = Object.freeze({
             ]),
             load: schema.tuple([profileHome]),
             save: schema.tuple([
-                schema.record({ home: schema.string, profilesPath: schema.string, profiles: schema.object })
+                schema.record({
+                    home: schema.string,
+                    profilesPath: schema.string,
+                    profiles: schema.object,
+                    previous: schema.optional(
+                        schema.record({
+                            index: schema.integer,
+                            entry: schema.optional(schema.object),
+                            sourceDigest: schema.optional(
+                                schema.validator(
+                                    "SHA-256",
+                                    (value) => typeof value === "string" && /^[0-9a-f]{64}$/.test(value)
+                                )
+                            ),
+                            downloadTime: schema.optional(schema.string)
+                        })
+                    )
+                })
             ]),
             remove: schema.tuple([profileFile])
         })
@@ -573,7 +649,7 @@ const IPC_DEFINITIONS = Object.freeze({
     "wlan-status-listen-error": event(text),
     "wlan-status-wanted": invoke(none),
     "break-connections": event(text),
-    "persist-selected-proxy": event(none)
+    "persist-selected-proxy": event(schema.union(none, schema.tuple([proxyName, proxyName])))
 });
 
 class IpcContract {

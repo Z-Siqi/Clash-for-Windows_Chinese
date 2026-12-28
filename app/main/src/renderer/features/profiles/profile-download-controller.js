@@ -1,18 +1,20 @@
 // @ts-check
 "use strict";
 
+const { profileRefreshTarget } = require("../../../shared/core/network/profile-refresh-state");
+
 const MANUAL_STOP = "manual-stop";
 /** @typedef {import("../../core/native/profile-download-client").ProfileDownloadResult} DownloadResult */
 /** @typedef {ReturnType<typeof setTimeout> | number | undefined} DownloadTimer */
 /** @typedef {(reason: string) => void} CancelDownload */
 /** @typedef {{promise?: PromiseLike<unknown>}} DownloadCancellation */
 /** @typedef {import("../../../shared/core/ipc/contracts").ProfileEntry & {url?: string, headers?: string}} DownloadProfile */
-/** @typedef {{url: string, time?:string, headers?: string, cancelToken?: DownloadCancellation | null, selectAfterUpdated?: boolean, current?: () => boolean}} DownloadOptions */
+/** @typedef {{url: string, time?:string, headers?: string, cancelToken?: DownloadCancellation | null, selectAfterUpdated?: boolean, current?: () => boolean, downloaded?:()=>void,onCancelled?:()=>void}} DownloadOptions */
 /** @typedef {{ignoreSelectAfterUpdated?: boolean}} RefreshOptions */
 /** @typedef {import("./profile-view-contracts").DownloadView} DownloadView */
-/** @typedef {{active: boolean, revision: number, requests: Map<string, object>, reset?: {handle?: DownloadTimer}}} DownloadSession */
+/** @typedef {{active: boolean, revision: number, requests: Map<string, object>, reset?: {handle?: DownloadTimer}, notice?:object}} DownloadSession */
 /** @typedef {{download: (request: {url: string, time?:string, headersString?: string, cancelToken?: DownloadCancellation}) => Promise<DownloadResult>, CancelToken: new (register: (cancel: CancelDownload) => void) => DownloadCancellation}} DownloadTransport */
-/** @typedef {{failedMessage: () => string, now: () => unknown}} DownloadFeedback */
+/** @typedef {{failedMessage: (failure?:DownloadResult) => string, now: () => unknown}} DownloadFeedback */
 /** @typedef {{schedule: (callback: () => void, delay: number) => DownloadTimer, cancel: (handle: DownloadTimer) => void}} DownloadClock */
 /** @typedef {{transport: DownloadTransport, feedback: DownloadFeedback, clock?: DownloadClock}} DownloadDependencies */
 
@@ -53,7 +55,7 @@ class ProfileDownloadController {
         if (reset) this.#clock.cancel(reset.handle);
     }
     /** @param {DownloadView} view @param {DownloadProfile} profile @param {RefreshOptions} [options] */
-    async refresh(view, { time, url = "", headers = "" }, { ignoreSelectAfterUpdated = false } = {}) {
+    async updateSubscription(view, { time, url = "", headers = "" }, { ignoreSelectAfterUpdated = false } = {}) {
         const session = this.#session(view);
         if (!session.active || url === "") return;
         const key = time || url;
@@ -83,8 +85,8 @@ class ProfileDownloadController {
                 current,
                 selectAfterUpdated: !ignoreSelectAfterUpdated && (view.settings.selectAfterUpdated ?? false)
             });
-        } catch (error) {
-            if (current()) view.$alert({ content: this.#errorText(error) });
+        } catch {
+            if (current()) view.$alert({ content: this.#feedback.failedMessage() });
             return false;
         } finally {
             // A cancelled request may settle after a replacement for the same
@@ -98,10 +100,23 @@ class ProfileDownloadController {
     /** @param {DownloadView} view @param {DownloadOptions} options */
     async update(
         view,
-        { url, time, headers = "", cancelToken = null, selectAfterUpdated = false, current = () => true }
+        {
+            url,
+            time,
+            headers = "",
+            cancelToken = null,
+            selectAfterUpdated = false,
+            current = () => true,
+            downloaded,
+            onCancelled
+        }
     ) {
         const session = this.#session(view);
         if (!session.active || !current()) return false;
+        const directory = view.profilesPath;
+        const { coreRunRevision, profileApplyRevision } = view.homeState || {};
+        const active = () =>
+            session.active && this.#sessions.get(view) === session && current() && view.profilesPath === directory;
         let result;
         try {
             result = await this.#transport.download({
@@ -111,39 +126,59 @@ class ProfileDownloadController {
                 cancelToken: cancelToken || undefined
             });
         } catch (error) {
-            result = { success: false, message: this.#errorText(error) };
+            const reason = error && typeof error === "object" && "message" in error ? error.message : error;
+            result = { success: false, cancelled: typeof reason === "string" && reason.endsWith(MANUAL_STOP) };
         }
-        if (!session.active || this.#sessions.get(view) !== session || !current()) return false;
-        const {
-            success = false,
-            message = this.#feedback.failedMessage(),
-            targetIndex: returnedIndex,
-            targetTime,
-            cancelled
-        } = result || {};
+        if (!active()) return false;
+        const { success = false, message, targetTime, cancelled } = result || {};
+        if (cancelled) {
+            onCancelled?.();
+            return false;
+        }
         if (success) {
+            downloaded?.();
+            view.now = this.#feedback.now();
             const identity = targetTime ?? time;
             const targetIndex =
-                identity === undefined
-                    ? returnedIndex
-                    : view.profiles.findIndex((file) => file.time === identity && file.url === url);
-            // A successful download without a current metadata identity must
-            // never invent a selection, including after a directory change.
+                identity && (!time || time === identity)
+                    ? view.profiles.findIndex((file) => file.time === identity && file.url === url)
+                    : -1;
+            const target = profileRefreshTarget(view.homeState?.profileActivation, directory, coreRunRevision);
+            if (!selectAfterUpdated && (!identity || target?.time !== identity)) return true;
+            const notice = (session.notice = {});
             if (
-                typeof targetIndex === "number" &&
-                Number.isInteger(targetIndex) &&
-                targetIndex >= 0 &&
-                (selectAfterUpdated || targetIndex === view.pfs?.index)
-            )
-                await view.switchProfile(targetIndex);
-            view.now = this.#feedback.now();
-        } else if (!cancelled && !String(message).endsWith(MANUAL_STOP)) view.$alert({ content: message });
+                targetIndex < 0 ||
+                view.homeState?.coreRunRevision !== coreRunRevision ||
+                (selectAfterUpdated && view.homeState?.profileApplyRevision !== profileApplyRevision)
+            ) {
+                view.downloadNotice = "deferred";
+                return false;
+            }
+            let applied = false;
+            try {
+                const refreshOnly = !selectAfterUpdated && !!target?.refreshOnly;
+                applied = (await view.switchProfile(targetIndex, refreshOnly, result.matchesDownload)) === true;
+            } catch {
+                // The file is already saved. Never expose a controller diagnostic here.
+            }
+            if (!active() || view.homeState?.coreRunRevision !== coreRunRevision) return false;
+            if (session.notice !== notice) return applied;
+            const status = view.homeState?.profileActivation;
+            const accepted =
+                status?.runningTime === identity && (status?.phase === "unsaved" || status?.phase === "unconfirmed");
+            view.downloadNotice = applied ? "" : accepted ? "downloaded" : "incomplete";
+            return applied;
+        } else if (!(typeof message === "string" && message.endsWith(MANUAL_STOP))) {
+            if (result?.targetTime && view.homeState?.coreRunRevision === coreRunRevision)
+                await view.homeOperations?.checkDownload?.(result);
+            if (active()) view.$alert({ content: this.#feedback.failedMessage(result) });
+        }
         return success;
     }
     /** @param {DownloadView} view */
     all(view) {
         return Promise.all(
-            view.profiles.map((profile) => view.refreshProfile(profile, { ignoreSelectAfterUpdated: true }))
+            view.profiles.map((profile) => view.updateSubscription(profile, { ignoreSelectAfterUpdated: true }))
         );
     }
     /** @param {DownloadView} view */
@@ -153,17 +188,40 @@ class ProfileDownloadController {
         this.#cancelReset(session);
         const revision = ++session.revision;
         const current = () => session.active && this.#sessions.get(view) === session && session.revision === revision;
+        const url = view.subUrl;
+        let received = false,
+            cancelled = false;
+        session.notice = undefined;
         view.btnType = 3;
+        view.downloadNotice = "";
         try {
-            const success = await view.updateConfig({ url: view.subUrl, selectAfterUpdated: true, current });
+            const success = await view.updateConfig({
+                url,
+                selectAfterUpdated: true,
+                current,
+                onCancelled: () => {
+                    cancelled = true;
+                },
+                downloaded: () => {
+                    received = true;
+                    if (current() && view.subUrl === url) view.subUrl = "";
+                }
+            });
             if (!current()) return;
+            if (cancelled || (view.subUrl && view.subUrl !== url) || (received && !success)) {
+                // The card explains incomplete application. The download button
+                // must not claim a transfer error after the file arrived.
+                view.btnType = 0;
+                return;
+            }
             if (success) {
-                view.subUrl = "";
+                if (view.subUrl === url) view.subUrl = "";
                 view.btnType = 2;
             } else view.btnType = 1;
         } catch (_unavailable) {
             if (!current()) return;
-            view.btnType = 1;
+            view.btnType = received || view.subUrl !== url ? 0 : 1;
+            if (!view.btnType) return;
         }
         /** @type {{handle?: DownloadTimer}} */
         const reset = {};
@@ -193,12 +251,8 @@ class ProfileDownloadController {
             }
         }
         view.profileCancellations = {};
+        view.downloadNotice = "";
         view.btnType = 0;
-    }
-    /** @param {unknown} error */
-    #errorText(error) {
-        if (error && typeof error === "object" && "message" in error && error.message) return String(error.message);
-        return error ? String(error) : this.#feedback.failedMessage();
     }
 }
 

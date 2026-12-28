@@ -138,3 +138,88 @@ test("desktop announcement uses the active catalog once on every Windows release
     startup.dependencies.background.announce();
     assert.deepEqual(messages, [["后台运行", "本地化提示"]]);
 });
+
+test("Home runs each background owner immediately, respects its schedule and retires both timers", async (t) => {
+    const { homeRuntime } = require("../fixtures/home-page");
+    const { createHomeRuntimeMethods } = require("../../main/src/renderer/features/home/page-runtime-methods");
+    const timers = new Map(),
+        cleared = [],
+        trace = [];
+    t.mock.method(global, "setInterval", (callback, delay) => {
+        assert.equal(timers.has(delay), false);
+        timers.set(delay, callback);
+        return delay;
+    });
+    t.mock.method(global, "clearInterval", (delay) => cleared.push(delay));
+    const home = {
+        settings: { checkForUpdates: true },
+        startUserProcesses() {
+            trace.push("processes");
+        }
+    };
+    const owner = homeRuntime(home);
+    Object.assign(
+        home,
+        createHomeRuntimeMethods(() => owner)
+    );
+    owner.updates.update = function () {
+        assert.equal(this, owner.updates);
+        trace.push("subscriptions");
+    };
+    owner.content.ads = function () {
+        assert.equal(this, owner.content);
+        trace.push("ads");
+    };
+    owner.content.check = function () {
+        assert.equal(this, owner.content);
+        trace.push("version");
+    };
+    owner.startup.dependencies.background.start();
+    assert.deepEqual(trace, ["processes", "version", "ads", "subscriptions"]);
+    assert.deepEqual([...timers.keys()], [21600000, 60000]);
+    home.settings.checkForUpdates = false;
+    timers.get(21600000)();
+    timers.get(60000)();
+    assert.deepEqual(trace.slice(4), ["subscriptions"]);
+    await home.checkForUpdate();
+    home.settings.checkForUpdates = true;
+    timers.get(21600000)();
+    assert.deepEqual(trace.slice(5), ["version", "version"]);
+    owner.dispose();
+    owner.dispose();
+    assert.deepEqual(cleared, [21600000, 60000]);
+    timers.get(60000)();
+    timers.get(21600000)();
+    assert.equal(trace.length, 7);
+});
+
+test("an explicit startup preparation can reject without blocking apply, and disposal retires queued work", async () => {
+    const coordinator = createStartupCoordinator();
+    const calls = [];
+    const home = {
+        isInitializing: true,
+        refreshProfile: async () => {
+            calls.push("apply");
+            return { success: true };
+        }
+    };
+    const preparing = coordinator.prepare(home, async () => {
+        calls.push("prepare");
+        throw Error("fixture");
+    });
+    const applying = coordinator.apply(home);
+    await assert.rejects(preparing, /fixture/);
+    assert.deepEqual(await applying, { success: true });
+    assert.deepEqual(await coordinator.result(home), { success: true });
+    coordinator.dispose(home);
+    assert.deepEqual(await coordinator.result(home), { success: true });
+    const other = { ...home };
+    const waiting = coordinator.result(other);
+    const queued = coordinator.prepare(other, () => calls.push("late"));
+    const retired = coordinator.apply(other);
+    coordinator.dispose(other);
+    assert.deepEqual(await waiting, { success: false, message: null });
+    assert.equal(await queued, undefined);
+    assert.equal(await retired, undefined);
+    assert.deepEqual(calls, ["prepare", "apply"]);
+});

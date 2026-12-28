@@ -8,7 +8,7 @@ const { mountState, Vue } = require("../fixtures/vue-state");
 const { mountComponent } = require("../fixtures/vue-dom");
 const lodash = require("../../main/node_modules/lodash");
 const { createSimpleInput } = require("../../main/src/renderer/features/renderer-ui/components/simple-input");
-const { createGeneralPageWorkflow } = require("../../main/src/renderer/features/clash-core/general-page-workflow");
+const { createGeneralPageOptions } = require("../../main/src/renderer/features/clash-core/general-page-options");
 const { createSettingsPageOptions } = require("../../main/src/renderer/features/settings/page-options");
 const { createInput } = require("../../main/src/renderer/features/renderer-ui/components/input");
 const { createTranslator } = require("../../main/src/shared/core/i18n/language");
@@ -74,7 +74,7 @@ test("autostart waits for the OS, blocks duplicate clicks and preserves state on
     const pending = new Promise((_resolve, reject) => {
         finish = reject;
     });
-    const workflow = createGeneralPageWorkflow({
+    const workflow = createGeneralPageOptions({
         cache: { get() {}, put: (...args) => writes.push(args) },
         keys: { AUTO_LAUNCH: "auto" },
         getLanguage: () => createTranslator(1),

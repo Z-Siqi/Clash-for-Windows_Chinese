@@ -16,7 +16,7 @@
 
 **基本特征&介绍:**
 
-* 彻底逆向原版的混淆代码以允许审计, 贡献, 扩展
+* 提供可直接阅读、测试和构建的 Electron 源码，欢迎审计和贡献。
 * 可选择使用 2023 年的旧 Clash 核心 或 使用支持 AnyTLS 等新协议的 Mihomo 核心 (在设置页面中切换)
 * 维护频率会按照最低可用限度进行更新, 在我能力范围内提供不定期维护支持
 
@@ -39,7 +39,7 @@
 * 默认使用 Mihomo 的 Core，
 * 可在“设置 → 通用 → 代理核心”切换为 2023 Clash Core；切换后应用会自动重启代理核心以兼容旧的配置和使用习惯。
 * Mihomo 模式支持 AnyTLS。内置配置编辑器可编辑常用 AnyTLS 字段，并在再次编辑时保留 ShadowTLS、ResTLS、JLS 等高级字段。
-* 当前构建资源包含 Windows x64、Windows x86、Windows ARM64、Linux x64、Linux ARM64、macOS Intel 和 macOS Apple Silicon 的 Mihomo 核心。
+* 现有构建目标为 Windows、Linux 和 macOS 各自的 x64、ARM64 版本。
 
 **重要内容**
 
@@ -61,9 +61,18 @@
 ### 参与该项目的开发/工作
 *通过提出 Pull Request 将你的维护添加到下一个版本的更新里并成为这个库的共同维护者*
 
-界面使用 Vue 3、Vue Router 4 和 Vuex 4。从仓库根目录运行 `npm ci` 安装开发依赖和构建浏览器资源，再运行 `npm test`。测试需要 Node.js 18 或更高版本，打包需要 Node.js 22.12 或更高版本。贡献说明见 [`AGENTS.md`](AGENTS.md) 和[开发文档](docs/README.md)。
+[贡献指南](CONTRIBUTING.md)介绍如何从一个界面问题找到源码、运行测试和提交 PR。桌面应用使用 Electron、Vue 3、Vue Router 4 和 Vuex 4。测试支持 Node.js 18 及以上版本，打包需要 22.12 及以上版本。
 
-新增组件或页面可参考[功能扩展指南](docs/development/extending-electron.md)。本地启动前请阅读[源码运行指南](docs/development/local-runtime.md)。使用临时数据检查固定场景的命令为 `npm run dev:smoke -- <Electron 路径>`。
+在仓库根目录安装依赖，再验证一个配置页面的操作。
+
+```sh
+npm ci
+node --test app/test/unit/profiles-page-options.test.js
+```
+
+安装会准备应用依赖并生成界面资源。修改界面后可按[本地运行指南](docs/development/local-runtime.md)用匹配的原版 Electron 执行 `npm run dev:smoke -- "<Electron 可执行文件路径>"`，使用临时数据检查固定场景。普通源码启动会使用真实配置和系统功能。
+
+提交前运行 `npm test`。完整测试会准备各平台的原生资源，首次可能需要联网。另见[测试指南](docs/development/testing.md)、[功能开发指南](docs/development/extending-electron.md)和[文档目录](docs/README.md)。
 
 **[这些issues非常需要您的帮助/贡献](https://github.com/Z-Siqi/Clash-for-Windows_Chinese/issues?q=label%3A%22Need+Help%22+)**
 

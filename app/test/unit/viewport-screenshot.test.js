@@ -51,13 +51,54 @@ test("a disclosure changing before capture fails instead of accepting a collapse
     assert.equal(h.context.__cfwScreenshotStage, "");
 });
 
-test("missing capture acknowledgement is bounded and releases the stage", async () => {
+// Keep the real timeout but control how many frames arrive before it. A slow
+// host must not accidentally test a stalled first paint instead of a lost ACK.
+async function captureWithoutReply(availableFrames, previousStage) {
     const h = browser();
+    if (previousStage) h.context.__cfwScreenshotStage = previousStage;
+    const deadlines = [];
+    let painted = 0;
+    let cancelled;
+    let published = false;
+    Object.assign(h.context, {
+        performance: { now: () => painted },
+        setTimeout(callback, remaining) {
+            deadlines.push(painted + remaining);
+            return setTimeout(callback, remaining);
+        },
+        requestAnimationFrame(callback) {
+            if (h.context.__cfwScreenshotStage === "tap-scroll") published = true;
+            if (painted < availableFrames) {
+                queueMicrotask(() => {
+                    painted++;
+                    callback();
+                });
+            }
+            return painted + 1;
+        },
+        cancelAnimationFrame(frame) {
+            cancelled = frame;
+        }
+    });
     await assert.rejects(
         h.capture("tap-scroll", () => true, { enabled: true, timeoutMs: 30 }),
         /timed out/
     );
-    assert.equal(h.context.__cfwScreenshotStage, "");
+    assert.equal(painted, availableFrames);
+    assert.equal(cancelled, availableFrames + 1);
+    assert.deepEqual(deadlines, Array(availableFrames + 1).fill(30));
+    return { published, stage: h.context.__cfwScreenshotStage };
+}
+
+test("missing capture acknowledgement is bounded and releases the stage", async () => {
+    const { published, stage } = await captureWithoutReply(2);
+    assert.equal(published, true);
+    assert.equal(stage, "");
+});
+
+test("a stalled first or second paint never owns a screenshot stage", async () => {
+    assert.deepEqual(await captureWithoutReply(0), { published: false, stage: undefined });
+    assert.deepEqual(await captureWithoutReply(1, "previous"), { published: false, stage: "previous" });
 });
 
 test("non-capture probes still verify paint and viewport readiness without waiting for a missing collector", async () => {

@@ -56,6 +56,35 @@
                 <div class="confirm confirm-right" @click="handleImport">{{ labels.import() }}</div>
             </div>
         </div>
+        <section v-if="profileNotice" class="cfw-profile-status" role="status">
+            <span>{{ profileNotice }}</span>
+            <div class="cfw-profile-recovery-actions">
+                <button
+                    v-if="profileStatus?.runningTime && profileStatus.unrestored?.length"
+                    type="button"
+                    :disabled="profileSwitchBlocked || checkingChoices"
+                    @click="checkProxyChoices"
+                >
+                    {{ labels.profileCheckChoices() }}
+                </button>
+                <button
+                    v-if="!profileSelectionUnconfirmed && profileStatus?.phase === 'unsaved'"
+                    type="button"
+                    :disabled="profileSwitchBlocked"
+                    @click="retryProfileSelection"
+                >
+                    {{ labels.profileRetrySave() }}
+                </button>
+                <button
+                    v-else-if="!profileSelectionUnconfirmed && !waitingForStartupProfile && (!profileStatus || profileStatus.phase === 'unknown') && pfs.files[pfs.index]?.time"
+                    type="button"
+                    :disabled="profileSwitchBlocked"
+                    @click="handleProfileClick(pfs.index)"
+                >
+                    {{ labels.profileReapplyStartup() }}
+                </button>
+            </div>
+        </section>
         <draggable
             ref="mixin-scroll-content"
             v-model="profiles"
@@ -72,21 +101,23 @@
                 <div
                     :key="index"
                     class="list-item"
-                    :class="{ 'item-cur': index === pfs.index, 'cfw-profile-switch-blocked': profileSwitchBlocked }"
+                    :class="{ 'item-cur': profile.time === profileStatus?.runningTime, 'cfw-profile-switch-blocked': profileSwitchBlocked }"
                     role="button"
                     :tabindex="profileSwitchBlocked ? -1 : 0"
                     :aria-disabled="String(!!profileSwitchBlocked)"
-                    :aria-busy="String(loadingProfileIndex.includes(index))"
+                    :aria-busy="String(profileStatus?.pendingTime ? profile.time === profileStatus.pendingTime : loadingProfileIndex.includes(index))"
                     :title="profileSwitchBlocked ? labels.profileSwitching() : undefined"
                     @click="handleProfileClick(index)"
                     @keydown="handleProfileCardKeydown($event, index)"
                     @contextmenu="handleProfileRightClick($event, profile, index)"
                 >
                     <div class="indicator relative overflow-clip">
-                        <template v-if="index === pfs.index">
+                        <template
+                            v-if="profile.time === profileStatus?.runningTime || profile.time === profileStatus?.pendingTime"
+                        >
                             <Transition name="expand">
                                 <div
-                                    v-if="!loadingProfileIndex.includes(index)"
+                                    v-if="profile.time !== profileStatus?.pendingTime"
                                     class="absolute bg-[color:var(--proxy-item-selected-border-c)] w-full h-full"
                                 />
                             </Transition>
@@ -97,12 +128,19 @@
                     </div>
                     <div class="item-info">
                         <div class="item-name">
-                            <div class="item-name-top"><div :title="profile.name">{{ profile.name }}</div></div>
+                            <div class="item-name-top">
+                                <div :title="profile.name">{{ profile.name }}</div>
+                                <span
+                                    v-if="profileNotice && !profileSelectionUnconfirmed && index === pfs.index && profile.time !== profileStatus?.runningTime"
+                                    class="cfw-profile-startup"
+                                    >{{ labels.profileNextStartup() }}</span
+                                >
+                            </div>
                             <div class="item-name-bottom flex gap-1 w-full" :title="profile.url">
                                 <span class="overflow-hidden text-ellipsis">{{ parseDomain(profile.url) }}</span>
                                 <span
                                     class="flex-shrink item-time"
-                                    :class="{ 'item-expired': isProifleExpired(profile) }"
+                                    :class="{ 'item-expired': isProfileExpired(profile) }"
                                 >
                                     <template v-if="parseTime(profile)">({{ parseTime(profile) }})</template>
                                 </span>
@@ -126,7 +164,7 @@
                                 v-if="profile.url !== ''"
                                 class="item-icon"
                                 :hint="labels.update()"
-                                @click.stop="refreshProfile(profile)"
+                                @click.stop="updateSubscription(profile)"
                             >
                                 <span class="icon" :class="{ rotating: profile.time in profileCancellations }"
                                     >refresh</span

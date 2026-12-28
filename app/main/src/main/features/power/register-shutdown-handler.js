@@ -1,5 +1,6 @@
 // @ts-check
 "use strict";
+const { registerQuitCleanup } = require("../../core/native/quit-cleanup");
 
 const { IPC_CHANNELS } = require("../../../shared/core/ipc/contracts");
 const { sendToRenderer } = require("../../core/native/ipc-sender");
@@ -57,7 +58,7 @@ class ShutdownCoordinator {
 /** @param {ShutdownDependencies} dependencies */
 function registerShutdownHandler(dependencies) {
     const coordinator = new ShutdownCoordinator(dependencies);
-    dependencies.app.once?.("will-quit", () => coordinator.dispose());
+    if (dependencies.app.once) registerQuitCleanup(dependencies.app, () => coordinator.dispose());
     return coordinator;
 }
 module.exports = { registerShutdownHandler, ShutdownCoordinator };

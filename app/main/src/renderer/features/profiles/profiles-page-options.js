@@ -1,13 +1,13 @@
 // @ts-check
 "use strict";
 
-/** @typedef {import("./server-page-types").ServerView} ServerView */
-/** @typedef {import("./server-page-types").Profile} Profile */
-/** @typedef {import("./server-page-types").Parser} Parser */
+/** @typedef {import("./profiles-page-types").ProfilesView} ProfilesView */
+/** @typedef {import("./profiles-page-types").Profile} Profile */
+/** @typedef {import("./profiles-page-types").Parser} Parser */
 /** @typedef {ReturnType<typeof import("../../../shared/core/i18n/language").createTranslator>} Labels */
 /** @typedef {ConstructorParameters<typeof ProfileDownloadController>[0]} DownloadDependencies */
-/** @typedef {ConstructorParameters<typeof ProfileFileEditor>[0]["repository"] & Pick<import("../../core/native/repository-client").ProfilesRepositoryClient,"createLocal"|"importDialog"|"revealProfile"|"modificationTimes"|"watch">} ProfileFiles */
-/** @typedef {import("./profile-view-contracts").WorkflowDependencies} WorkflowDependencies */
+/** @typedef {ConstructorParameters<typeof ProfileFileEditor>[0]["repository"] & Pick<import("../../core/native/repository-client").ProfilesRepositoryClient,"createLocal"|"importDialog"|"revealProfile"|"modificationTimes"|"watch"|"claimEdit">} ProfileFiles */
+/** @typedef {import("./profile-view-contracts").ProfilesOptionsDependencies} ProfilesOptionsDependencies */
 
 const { ProfileFileMonitor } = require("./profile-file-monitor");
 const { ProfileSelectionController } = require("./profile-selection-controller");
@@ -16,10 +16,11 @@ const { ProfileFileEditor } = require("./profile-file-editor");
 const { ProfileListController } = require("./profile-list-controller");
 
 const { ProfileDownloadController, MANUAL_STOP } = require("./profile-download-controller");
+const { profileRefreshTarget } = require("../../../shared/core/network/profile-refresh-state");
+const { downloadFailure } = require("../../../shared/core/network/profile-download-failure");
 
-/** @param {WorkflowDependencies} dependencies */
-function createServerPageWorkflow({
-    labels,
+/** @param {ProfilesOptionsDependencies} dependencies */
+function createProfilesPageOptions({
     getLanguage,
     moment,
     yaml,
@@ -38,6 +39,7 @@ function createServerPageWorkflow({
     reportCleanupFailure = () => console.warn("Could not close existing connections after applying a profile"),
     schedule = setTimeout
 }) {
+    const labels = getLanguage();
     const selection = new ProfileSelectionController({
         feedback: {
             labels,
@@ -58,7 +60,7 @@ function createServerPageWorkflow({
     });
     const downloads = new ProfileDownloadController({
         transport: { download: downloadProfile, CancelToken },
-        feedback: { now: () => moment(), failedMessage: () => getLanguage().profileDownloadFailed() },
+        feedback: { now: () => moment(), failedMessage: (failure) => downloadFailure(getLanguage(), failure).message },
         clock: { schedule: (callback, delay) => schedule(callback, delay), cancel: (handle) => clearTimeout(handle) }
     });
     const display = new ProfileDisplayPolicy({
@@ -77,9 +79,20 @@ function createServerPageWorkflow({
             expired: (modified, hours) => moment(modified).isBefore(moment().subtract(hours, "hours"))
         }
     });
-    /** @type {WeakMap<ServerView, ProfileFileMonitor>} */
+    /** @type {WeakMap<ProfilesView, ProfileFileMonitor>} */
     const fileMonitors = new WeakMap();
-    /** @param {ServerView} vm */
+    /** @param {ProfilesView} vm @param {string} filename */
+    async function reapplyChangedProfile(vm, filename) {
+        const target = profileRefreshTarget(
+            vm.homeState.profileActivation,
+            vm.profilesPath,
+            vm.homeState.coreRunRevision
+        );
+        if (!target || target.time !== filename) return;
+        const index = vm.pfs.files.findIndex((profile) => profile.time === filename);
+        if (index >= 0) await vm.switchProfile(index, target.refreshOnly);
+    }
+    /** @param {ProfilesView} vm */
     function monitorFor(vm) {
         if (!fileMonitors.has(vm))
             fileMonitors.set(
@@ -94,10 +107,8 @@ function createServerPageWorkflow({
                         tick: () => {
                             vm.now = moment();
                         },
-                        reapplySelected: async (filename) => {
-                            const index = vm.pfs.files.findIndex((profile) => profile.time === filename);
-                            if (index > -1 && index === vm.pfs.index) await vm.switchProfile(index);
-                        }
+                        captureFileReview: (filename) => vm.homeOperations.captureFileReview?.(filename),
+                        reapplySelected: (filename) => reapplyChangedProfile(vm, filename)
                     },
                     timing: { debounce: lodash.debounce, scheduler }
                 })
@@ -108,6 +119,8 @@ function createServerPageWorkflow({
     }
     const data = () => ({
         btnType: 0,
+        checkingChoices: false,
+        downloadNotice: "",
         resultHint: labels.downloadFromURL(),
         editProfileName: "",
         editProfileType: -1,
@@ -121,25 +134,83 @@ function createServerPageWorkflow({
         profileModificationTimes: {}
     });
 
-    /** @satisfies {ThisType<ServerView>} */
+    /** @satisfies {ThisType<ProfilesView>} */
     const computed = {
         // The saved route can mount before Home initializes the directory/list.
         profileFilesDirectory() {
+            // Retire the watcher and pending events during sleep. Home rereads
+            // the running profile on wake or reconnect, even off this route.
+            if (this.$store.state.app.isAppSuspend) return "";
             return Array.isArray(this.pfs?.files) ? this.profilesPath : "";
         },
         profileSwitchBlocked() {
             return !!this.homeState.proxyBusy;
         },
+        profileStatus() {
+            const status = this.homeState.profileActivation;
+            if (status?.directory !== this.profilesPath) return null;
+            if (status?.runningTime && !this.pfs.files.some((entry) => entry.time === status.runningTime))
+                return { phase: "unknown", directory: this.profilesPath };
+            return status;
+        },
+        waitingForStartupProfile() {
+            // Home projects an obsolete session as unknown without a core
+            // revision. A real unknown from this core must remain visible.
+            const status = this.homeState.profileActivation;
+            const obsolete = status?.phase === "unknown" && status.coreRevision !== this.homeState.coreRunRevision;
+            return (!this.profileStatus || obsolete) && this.pfs.index >= 0 && this.homeState.coreRestorePending;
+        },
+        profileNotice() {
+            const status = this.profileStatus;
+            const download =
+                this.downloadNotice === "incomplete"
+                    ? labels.profileDownloadIncomplete()
+                    : this.downloadNotice === "deferred"
+                      ? labels.profileDownloadDeferred()
+                      : this.downloadNotice === "downloaded"
+                        ? labels.profileDownloaded()
+                        : "";
+            const unknown = status ? status.phase === "unknown" : this.pfs.index >= 0;
+            let message = status?.message || (unknown ? labels.profileCoreUnknown() : "");
+            if (this.waitingForStartupProfile) message = labels.loading();
+            if (unknown && !status?.message && status?.startupTunUnconfirmed) {
+                if (this.$store.state.app.isTunEnable) message = labels.profileStartupTunUnknown();
+                else if (!this.profileSelectionUnconfirmed && this.pfs.files[this.pfs.index]?.time)
+                    message = labels.profileStartupTunOff({ action: labels.profileReapplyStartup() });
+            }
+            const startup =
+                this.profileSelectionUnconfirmed && status?.phase !== "unconfirmed"
+                    ? labels.profileStartupUnknown()
+                    : status?.phase === "unsaved" && !this.pfs.files[this.pfs.index]?.time
+                      ? labels.profileNoStartup()
+                      : "";
+            // Render names only as local text. A node name or error payload is never needed here.
+            const groups = status?.unrestored?.map(({ name }) => name.replace(/[\r\n]+/g, " ")).join(", ");
+            const choices = groups ? [labels.profileGroupWarning(), groups].join("\n") : "";
+            const pendingGroups = status?.unsavedProxyGroups?.map((name) => name.replace(/[\r\n]+/g, " ")).join(", ");
+            const unsaved = pendingGroups ? [labels.profileProxyUnsaved(), pendingGroups].join("\n") : "";
+            const rejectedChoice = unknown ? status?.selectionError : undefined;
+            const wifi = status?.wifiTunPending ? labels.profileWifiTunPending() : "";
+            return [download, rejectedChoice, message, startup, wifi, choices, unsaved, ...(status?.warnings || [])]
+                .filter(Boolean)
+                .join("\n");
+        },
         profiles: {
-            /** @this {ServerView} */
+            /** @this {ProfilesView} */
             get() {
                 return this.pfs.files || [];
             },
-            /** @this {ServerView} @param {Profile[]} profiles */
+            /** @this {ProfilesView} @param {Profile[]} profiles */
             set(profiles) {
                 if (!selection.isClicked(this.homeOperations) && !this.profileSwitchBlocked)
                     Promise.resolve(this.reorderProfiles({ times: profiles.map((profile) => profile.time) })).catch(
-                        (error) => this.$alert({ content: error.message })
+                        (error) =>
+                            this.$alert({
+                                content:
+                                    error?.code === "CFW_PROFILE_SELECTION_UNKNOWN"
+                                        ? [labels.profileUpdateFail(), labels.profileStartupUnknown()].join("\n")
+                                        : error.message
+                            })
                     );
             }
         },
@@ -175,14 +246,14 @@ function createServerPageWorkflow({
         }
     };
 
-    /** @satisfies {ThisType<ServerView>} */
+    /** @satisfies {ThisType<ProfilesView>} */
     const methods = {
         /** @param {string} url */
         handleOpenHomeWeb(url) {
             confirmOpenExternal(url);
         },
         /** @param {Profile} profile */
-        isProifleExpired(profile) {
+        isProfileExpired(profile) {
             return display.expired(profile, this.profileModificationTimes || {});
         },
         /** @param {Parser} parser */
@@ -236,7 +307,7 @@ function createServerPageWorkflow({
                         icon: "refresh",
                         text: labels.update(),
                         hide: isLocal,
-                        click: () => this.refreshProfile(profile)
+                        click: () => this.updateSubscription(profile)
                     },
                     {
                         text: labels.showInFolder(),
@@ -365,7 +436,7 @@ function createServerPageWorkflow({
         listItemClassNames(index) {
             const classes = ["list-item"];
             if (this.pfs.files[index].url === "") classes.push("item-local");
-            if (index === (this.pfs.index ?? -1)) classes.push("item-cur");
+            if (this.pfs.files[index].time === this.profileStatus?.runningTime) classes.push("item-cur");
             return classes;
         },
         async handleURLConfirm(/** @type {KeyboardEvent} */ event) {
@@ -392,8 +463,8 @@ function createServerPageWorkflow({
             event.stopPropagation();
         },
         editDone() {
-            const index = this.pfs.files.findIndex((profile) => profile.time === this.editProfileName);
-            if (index === this.pfs.index) this.switchProfile(index);
+            if (profileFiles?.claimEdit?.(this.profilesPath, this.editProfileName) !== false)
+                void reapplyChangedProfile(this, this.editProfileName);
             this.editProfileName = "";
             this.editProfileType = -1;
         },
@@ -423,15 +494,25 @@ function createServerPageWorkflow({
         },
         /** @param {number} index */
         handleProfileClick(index) {
+            this.downloadNotice = "";
             return selection.select(this, index);
         },
-        /** @param {number} index */
-        switchProfile(index) {
-            return selection.switch(this, index);
+        async retryProfileSelection() {
+            const status = this.homeState.profileActivation;
+            if (status?.phase !== "unsaved" || status.directory !== this.profilesPath) return false;
+            const index = this.pfs.files.findIndex((entry) => entry.time === status.runningTime);
+            const saved = await selection.select(this, index, true);
+            if (saved && this.profilesPath === status.directory && this.downloadNotice === "downloaded")
+                this.downloadNotice = "";
+            return saved;
+        },
+        /** @param {number} index @param {(digest:string)=>boolean} [matchesDownload] */
+        switchProfile(index, refreshOnly = false, matchesDownload = undefined) {
+            return selection.switch(this, index, refreshOnly, matchesDownload);
         },
         /** @param {Profile} profile @param {import("./profile-download-controller").RefreshOptions} [options] */
-        refreshProfile(profile, options) {
-            return downloads.refresh(this, profile, options);
+        updateSubscription(profile, options) {
+            return downloads.updateSubscription(this, profile, options);
         },
         /** @param {Profile} profile */
         editProfile(profile) {
@@ -482,6 +563,16 @@ function createServerPageWorkflow({
         makeDiff(/** @type {Profile} */ profile) {
             return fileEditor.diff(this, profile);
         },
+        async checkProxyChoices() {
+            if (this.checkingChoices || !this.profileStatus?.unrestored?.length || this.profileSwitchBlocked) return;
+            const monitor = monitorFor(this);
+            this.checkingChoices = true;
+            try {
+                await this.homeOperations.recheckRunningProfile(() => !monitor.isDisposed());
+            } finally {
+                this.checkingChoices = false;
+            }
+        },
         refreshModificationTimes() {
             return monitorFor(this).refresh();
         },
@@ -490,17 +581,20 @@ function createServerPageWorkflow({
         }
     };
 
-    /** @param {unknown} _to @param {unknown} _from @param {(callback:(vm:ServerView)=>void)=>void} next */
+    /** @param {unknown} _to @param {unknown} _from @param {(callback:(vm:ProfilesView)=>void)=>void} next */
     function beforeRouteEnter(_to, _from, next) {
         next((vm) => {
             if (fileMonitors.get(vm)?.isDisposed()) fileMonitors.delete(vm);
             downloads.activate(vm);
             fileEditor.activate(vm);
-            monitorFor(vm).activate();
+            const monitor = monitorFor(vm);
+            monitor.activate();
+            // Changes before the first visit or between visits have no live watcher.
+            return vm.homeOperations.recheckRunningProfile(() => !monitor.isDisposed());
         });
     }
 
-    /** @this {ServerView} */
+    /** @this {ProfilesView} */
     function stopMonitoring() {
         fileEditor.retire(this);
         const monitor = fileMonitors.get(this);
@@ -510,7 +604,7 @@ function createServerPageWorkflow({
         monitor?.dispose();
     }
 
-    /** @this {ServerView} */
+    /** @this {ProfilesView} */
     function beforeUnmount() {
         // KeepAlive route changes suspend file observation, but an accepted
         // subscription update belongs to the cached view until final teardown.
@@ -518,13 +612,19 @@ function createServerPageWorkflow({
         stopMonitoring.call(this);
     }
 
-    /** @this {ServerView} @param {unknown} _to @param {unknown} _from @param {()=>void} next */
+    /** @this {ProfilesView} @param {unknown} _to @param {unknown} _from @param {()=>void} next */
     function beforeRouteLeave(_to, _from, next) {
+        // A completed editor save may be queued with the watch event when
+        // navigation cancels the debounce. Only that explicit save can flush.
+        const status = this.homeState?.profileActivation;
+        const filename = status?.phase === "applying" ? status.pendingTime : status?.runningTime;
+        if (filename && profileFiles?.claimEdit?.(this.profilesPath, filename, "leave"))
+            void reapplyChangedProfile(this, filename);
         stopMonitoring.call(this);
         next();
     }
 
-    /** @satisfies {ThisType<ServerView>} */
+    /** @satisfies {ThisType<ProfilesView>} */
     const watch = {
         profileFilesDirectory() {
             this.startProfileFileMonitoring();
@@ -533,4 +633,4 @@ function createServerPageWorkflow({
     return { data, computed, watch, methods, beforeRouteEnter, beforeRouteLeave, beforeUnmount };
 }
 
-module.exports = { MANUAL_STOP, createServerPageWorkflow };
+module.exports = { MANUAL_STOP, createProfilesPageOptions };

@@ -2,12 +2,27 @@
 "use strict";
 
 /** @typedef {import("./page-views").HomePageView} HomeWorkflowHost */
-/** @param {HomeWorkflowHost} home */
-function createHomeWorkflowCapabilities(home) {
+/** @param {HomeWorkflowHost} home @param {() => boolean} [wakePending] */
+function createHomeWorkflowCapabilities(home, wakePending = () => false) {
     // Getters keep the Vue instance's reactive state live across cached routes.
     const state = {
         get proxyBusy() {
             return home.proxyBusy;
+        },
+        get coreRunRevision() {
+            return home.coreRunRevision;
+        },
+        get recoveringMixedPort() {
+            return home.isResolvingMixedPortConflict ? home.clashMixedPort : undefined;
+        },
+        get profileApplyRevision() {
+            return home.profileApplyRevision;
+        },
+        get profileActivation() {
+            const status = home.profileActivation;
+            if (status && (status.directory !== home.profilesPath || status.coreRevision !== home.coreRunRevision))
+                return { phase: /** @type {const} */ ("unknown"), directory: home.profilesPath };
+            return status;
         },
         get proxyOperation() {
             return home.proxyOperation;
@@ -20,6 +35,9 @@ function createHomeWorkflowCapabilities(home) {
         },
         get coreStatusPending() {
             return home.coreStatusPending;
+        },
+        get coreWakePending() {
+            return home.isAppSuspend || wakePending();
         },
         get isCoreRestarting() {
             return home.isCoreRestarting;
@@ -52,6 +70,7 @@ function createHomeWorkflowCapabilities(home) {
             home.refreshProfile(...args),
         refreshTapAfterSetup: (/** @type {Parameters<HomeWorkflowHost["refreshTapAfterSetup"]>} */ ...args) =>
             home.refreshTapAfterSetup(...args),
+        rebindActiveTap: (/** @type {number} */ port) => home.rebindActiveTap(port),
         setupTapDevice: (/** @type {Parameters<HomeWorkflowHost["setupTapDevice"]>} */ ...args) =>
             home.setupTapDevice(...args),
         setSSIDOptions: (/** @type {Parameters<HomeWorkflowHost["setSSIDOptions"]>} */ ...args) =>
@@ -75,6 +94,10 @@ function createHomeWorkflowCapabilities(home) {
         retryServiceManagement: (/** @type {Parameters<HomeWorkflowHost["retryServiceManagement"]>} */ ...args) =>
             home.retryServiceManagement(...args),
         invalidateProfileRefresh: () => home.invalidateProfileRefresh(),
+        recheckRunningProfile: (/** @type {() => boolean} */ current) => home.recheckRunningProfile?.(current),
+        captureFileReview: (/** @type {string} */ filename) => home.captureFileReview?.(filename),
+        checkDownload: (/** @type {Parameters<HomeWorkflowHost["checkDownload"]>[0]} */ failure) =>
+            home.checkDownload?.(failure),
         /** @param {(() => Promise<boolean | void>) | undefined} handler */
         setDirectoryRecoveryExit: (handler) => home.setDirectoryRecoveryExit(handler),
         /** @param {string} value */

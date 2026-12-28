@@ -37,6 +37,7 @@ test("static and popup tray menus share the catalog and popup language changes w
             closeConnections() {}
         }
     });
+    const builtItems = new Set();
     for (const [language, locale] of [
         [1, "en"],
         [0, "cn"],
@@ -58,6 +59,27 @@ test("static and popup tray menus share the catalog and popup language changes w
         const more = dynamic.find((item) => item.label === text.t("trayMore"));
         assert.equal(more.submenu[0].label, text.t("trayDevTools"));
         assert.equal(more.submenu[1].label, text.t("trayMoveMonitor"));
+        for (const template of [fixed, dynamic]) {
+            const entries = template.filter((item) => item.label === text.t("trayMore"));
+            assert.equal(entries.length, 1);
+            const items = entries[0].submenu;
+            assert.deepEqual(
+                items.map((item) => item.label),
+                ["trayDevTools", "trayMoveMonitor", "restart", "forceQuit"].map((key) => text.t(key))
+            );
+            assert.deepEqual(
+                items.map((item) => item.click),
+                [actions.toggleDevTools, actions.moveToNearestMonitor, actions.restart, actions.forceQuit]
+            );
+            for (const value of [items, ...items]) {
+                assert.equal(builtItems.has(value), false, "each menu owns its mutable native template");
+                builtItems.add(value);
+            }
+        }
+        assert.equal(
+            fixed.some((item) => item.id === "system-proxy"),
+            false
+        );
         assert.equal(dynamic.find((item) => item.id === "system-proxy").label, text.t("traySystemProxy"));
     }
 });

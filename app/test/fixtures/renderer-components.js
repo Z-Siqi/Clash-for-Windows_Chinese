@@ -32,7 +32,7 @@ function rendererComponents({ locale = 0, monaco, overrides = {}, bindings = {} 
     const windowObject = { __CFW_MONACO__: runtimeMonaco, ...bindings.window };
     const documentObject = bindings.document || {};
     const cache = overrides.cache || { get: () => null, put() {} };
-    const preferenceKeys = overrides.preferenceKeys || {};
+    const localStorageKeys = overrides.localStorageKeys || {};
     const electron = {
         ipcRenderer: { invoke: async () => ({ response: 0 }) },
         shell: { openExternal() {}, showItemInFolder() {} },
@@ -55,7 +55,7 @@ function rendererComponents({ locale = 0, monaco, overrides = {}, bindings = {} 
         electron,
         platform: { isMacOS: () => false },
         utilities: readableUtilities,
-        preferenceKeys,
+        localStorageKeys,
         cache,
         store,
         axios: overrides.axios || axios,
@@ -69,7 +69,7 @@ function rendererComponents({ locale = 0, monaco, overrides = {}, bindings = {} 
         getLanguage,
         modifyState,
         cache,
-        keys: preferenceKeys,
+        keys: localStorageKeys,
         httpClient: overrides.axios || axios,
         shell: electron.shell
     });

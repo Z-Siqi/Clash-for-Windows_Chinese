@@ -31,9 +31,8 @@ function view(saved, core = "mihomo", language = 1, owner) {
         Vuex,
         getLanguage: () => createTranslator(language),
         components: {},
-        workflow: { computed: {}, methods: {} },
         platform: { isWindows: () => false, isMacOS: () => false },
-        shell: {},
+        electron: { shell: {} },
         yaml,
         utilities: { buildTunConfig: (settings, selected) => buildTunConfig(settings, "linux", selected) }
     }).components.TunSettingsView;

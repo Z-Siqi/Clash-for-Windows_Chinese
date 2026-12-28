@@ -20,6 +20,25 @@ function fixture(overrides = {}) {
     });
     return { service, owner, event: { sender: owner, senderFrame: owner.mainFrame }, updates, messages };
 }
+test("guarded port updates never authorize another key, an invalid value, another sender or a replaced document", async () => {
+    const f = fixture();
+    const request = { home: "/home", key: "mixed-port", value: 24001, expectedMixedPort: 7890 };
+    const update = (changes, event = f.event) => f.service.execute(event, "update-value", { ...request, ...changes });
+    await assert.rejects(update({ key: "allow-lan", value: true }));
+    for (const value of [0, -1, 65536, 0.5, [], [1], true, {}]) await assert.rejects(update({ value }));
+    for (const expectedMixedPort of [false, "1", -1, 65536, 0.5, ["missing"], null])
+        await assert.rejects(update({ expectedMixedPort }));
+    await assert.rejects(update({}, { ...f.event, sender: {} }));
+    await assert.rejects(update({}, { ...f.event, senderFrame: {} }));
+    assert.equal(f.updates.length, 0);
+    await update({});
+    assert.equal(f.updates.length, 1);
+    const guard = f.updates[0][3];
+    await guard.authorize();
+    f.owner.emit("did-start-navigation", {}, "file:///dashboard", false, true);
+    await assert.rejects(guard.authorize());
+});
+
 test("configuration authorization survives routes but a replacing document cannot complete delayed authorization", async () => {
     let complete;
     const gate = new Promise((resolve) => {

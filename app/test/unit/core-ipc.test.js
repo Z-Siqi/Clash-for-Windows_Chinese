@@ -9,7 +9,9 @@ const isolatedRoot = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "cfw-
 const settingsHome = path.join(isolatedRoot, ".config", "clash");
 fs.mkdirSync(settingsHome, { recursive: true });
 const featureRoot = path.join(root, "app/main/src/main/features");
-const { registerCoreIpc } = require(path.join(root, "app/main/src/main/entry/register-core-ipc"));
+const { registerApplicationCapabilities } = require(
+    path.join(root, "app/main/src/main/entry/register-application-capabilities")
+);
 const { registerDownloadIpc } = require(path.join(featureRoot, "download/register-download-ipc"));
 const { registerMainWindowLifecycle } = require(path.join(featureRoot, "window/register-main-window-lifecycle"));
 
@@ -132,7 +134,7 @@ async function main() {
         writeText: operation("clipboard-write")
     };
 
-    registerCoreIpc({
+    registerApplicationCapabilities({
         ipcMain,
         app,
         dialog,
@@ -307,7 +309,7 @@ async function main() {
         assert.deepEqual(sent.at(-1), ["window-event", eventName]);
     }
     assert.throws(
-        () => registerCoreIpc({ ipcMain, app, getMainWindow: () => mainWindow }),
+        () => registerApplicationCapabilities({ ipcMain, app, getMainWindow: () => mainWindow }),
         /duplicate IPC handler: app/
     );
     console.log("core IPC smoke: PASS");

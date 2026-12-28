@@ -2,9 +2,70 @@
 "use strict";
 
 /** @typedef {import("./profile-observers-adapter").ProfileObservedHome} ObservedHome */
-/** @param {(home: ObservedHome) => import("./profile-observers").HomeProfileObservers} owner */
-function createProfileWatchOptions(owner) {
+/**
+ * @param {(home: ObservedHome) => import("./profile-observers").HomeProfileObservers} owner
+ * @param {Pick<import("./page-options").HomePageDependencies,"verifyProfileSource"|"profileFiles"|"getLanguage">} dependencies
+ */
+function createProfileWatchOptions(owner, { verifyProfileSource, profileFiles, getLanguage }) {
     return {
+        /** @this {import("./page-views").HomePageView} @param {import("../../../shared/core/network/profile-refresh-state").ProfileActivation|undefined} status */
+        async profileToReconcile(status) {
+            // The list queue confirmed its index. Only the still-running
+            // original file may gain a save-only action from that evidence.
+            if (!status?.runningTime) return;
+            const { profileApplyRevision, clashApi } = this;
+            const current = () =>
+                !this.stopping &&
+                !this.$store.state.app.profileSelectionUnconfirmed &&
+                this.profileActivation === status &&
+                this.profilesPath === status.directory &&
+                this.coreRunRevision === status.coreRevision &&
+                this.profileApplyRevision === profileApplyRevision &&
+                this.clashApi === clashApi;
+            if (!current()) return;
+            const matches = await verifyProfileSource(this, status.runningTime, profileFiles.readProfile).catch(
+                () => false
+            );
+            if (!current()) return;
+            if (!matches) {
+                this.profileActivation = {
+                    phase: "unknown",
+                    directory: status.directory,
+                    coreRevision: status.coreRevision,
+                    warnings: status.warnings,
+                    unrestored: status.unrestored
+                };
+                return;
+            }
+            const saved = this.profiles.files[this.profiles.index]?.time === status.runningTime;
+            this.profileActivation = {
+                ...status,
+                phase: saved ? "applied" : "unsaved",
+                message: [status.selectionError, !saved && getLanguage().profileSelectionUnsaved()]
+                    .filter(Boolean)
+                    .join("\n")
+            };
+        },
+        /** @this {ObservedHome} @param {ObservedHome["profiles"]} next @param {ObservedHome["profiles"]} previous */
+        profiles(next, previous) {
+            const status = this.profileActivation;
+            if (!status || status.directory !== this.profilesPath || status.coreRevision !== this.coreRunRevision)
+                return;
+            const time = status.phase === "applying" ? status.pendingTime : status.runningTime;
+            if (!time) return;
+            const before = previous?.files?.find((entry) => entry.time === time);
+            const after = next?.files?.find((entry) => entry.time === time);
+            if (
+                !after ||
+                (before &&
+                    ((before.url ?? "") !== (after.url ?? "") || (before.headers ?? "") !== (after.headers ?? "")))
+            )
+                this.profileActivation = {
+                    phase: "unknown",
+                    directory: this.profilesPath,
+                    coreRevision: this.coreRunRevision
+                };
+        },
         /** @this {ObservedHome} @param {number} value */
         clashMixedPort(value) {
             return owner(this).portChanged(value);

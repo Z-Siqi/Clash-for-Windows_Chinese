@@ -24,6 +24,15 @@ function flattenValues(value) {
     return Object.values(value).map(flattenValues).join("\n");
 }
 
+/** @param {object} record @param {RegExp} regex @returns {boolean} */
+function matchesField(record, regex) {
+    for (const value of Object.values(record)) {
+        if (value && typeof value === "object" ? matchesField(value, regex) : regex.test(String(value ?? "")))
+            return true;
+    }
+    return false;
+}
+
 class ConnectionModel {
     #normalizeSnapshot;
     /** @type {ConnectionSnapshot} */
@@ -96,13 +105,16 @@ class ConnectionModel {
         try {
             regex = search && !exact ? new RegExp(search, "i") : null;
         } catch (_invalidRegex) {
-            /* Invalid regular expressions fall back to the existing literal substring search. */
+            /* An invalid pattern leaves all connections visible. */
         }
-        this.#ordered = (this.#data.connections || []).filter(
-            (connection) =>
-                !search ||
-                (exact ? connection.metadata?.[exact[1]] === exact[2] : !regex || regex.test(flattenValues(connection)))
-        );
+        // Common host and IP patterns cannot span the newline between fields
+        // (even "." excludes newlines). Avoid building that string for every row.
+        const singleField = typeof search === "string" && /^[\w.: /-]+$/.test(search);
+        this.#ordered = (this.#data.connections || []).filter((connection) => {
+            if (exact) return connection.metadata?.[exact[1]] === exact[2];
+            if (!regex) return true;
+            return singleField ? matchesField(connection, regex) : regex.test(flattenValues(connection));
+        });
         /** @param {Connection} connection */
         const destination = (connection) => connection.metadata?.host || connection.metadata?.destinationIP || "";
         // Worker queries are messages, not trusted property names. Literal cases

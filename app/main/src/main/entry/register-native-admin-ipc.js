@@ -4,6 +4,7 @@
 const { IPC_CHANNELS } = require("../../shared/core/ipc/contracts");
 
 const { createClashServiceApi } = require("../core/network/clash-service-api");
+const { applicationConsole } = require("../core/native/application-console");
 const { createFirewallRuntime } = require("../features/network/firewall-runtime");
 const { createServiceModeManager, SERVICE_STATUS } = require("../features/service-mode/service-mode-manager");
 const { createSystemProxyRuntime } = require("../../shared/features/network/system-proxy-runtime");
@@ -69,7 +70,7 @@ function registerNativeAdminIpc({
         createFirewallRuntime,
         createServiceModeManager,
         SERVICE_STATUS,
-        createSystemProxyRuntime,
+        createSystemProxyRuntime: (options) => createSystemProxyRuntime({ logger: applicationConsole, ...options }),
         createMacSystemProxyCommand,
         getDefaultBypass,
         createSettingsRepository,
@@ -96,6 +97,10 @@ function registerNativeAdminIpc({
         );
     });
     app.once("will-quit", (event) => service.onWillQuit(event));
+    return {
+        requiresDesktop: () => service.requiresDesktop(),
+        cleanupBlockedExit: service.cleanupBlockedExit.bind(service)
+    };
 }
 
 module.exports = { registerNativeAdminIpc };

@@ -78,7 +78,7 @@ function composeRuntime({
     const path = createBrowserPath({ platform: processObject.platform, cwd: processObject.cwd?.() || staticRoot });
     const uuid = () => randomUuid(windowObject.crypto);
     const cache = createJsonCache(windowObject.localStorage);
-    const preferenceKeys = require("../features/settings/preference-keys").preferenceKeys;
+    const localStorageKeys = require("../features/settings/local-storage-keys").localStorageKeys;
     const electron = Object.assign({}, electronHost, {
         ipcRenderer,
         clipboard: createClipboardClient(ipcRenderer),
@@ -115,7 +115,7 @@ function composeRuntime({
         platform: processObject.platform,
         arch: processObject.arch,
         cache,
-        keys: preferenceKeys,
+        keys: localStorageKeys,
         connectionStatus,
         proxyStatus,
         systemLanguage: processObject.systemLanguage,
@@ -130,7 +130,8 @@ function composeRuntime({
     store = createRendererStore({ Vuex, modules: { app: appModule } });
     const utilities = createRendererUtilities({
         platform: processObject.platform,
-        updateConfig: (key, value) => coreConfigRepository.update(store.state.app.clashPath, key, value),
+        updateConfig: (key, value, expectedMixedPort) =>
+            coreConfigRepository.update(store.state.app.clashPath, key, value, expectedMixedPort),
         path,
         yaml,
         hashText: md5,
@@ -141,7 +142,7 @@ function composeRuntime({
         Notification: windowObject.Notification,
         getLanguage: () => modifyState.language,
         cache,
-        keys: preferenceKeys
+        keys: localStorageKeys
     });
     const scheduler = createIntervalScheduler({
         isActive: () => store.state.app.isWindowShow,
@@ -156,14 +157,7 @@ function composeRuntime({
     });
     const firewall = nativeAdmin.firewall;
     const serviceModule = createServiceModeClient({ service: nativeAdmin.service });
-    /** @param {string[]} args */
-    const runMacSystemProxyCommand = (args) => {
-        if (args[0] !== "-dns") return Promise.reject(new Error("Unsupported DNS operation"));
-        if (args[1] === "query") return nativeAdmin.dns.query();
-        if (args[1] === "reset") return nativeAdmin.dns.reset();
-        return nativeAdmin.dns.set(String(args[1]).split(","));
-    };
-    const profileParser = createProfileDownloadClient({
+    const profileDownloadClient = createProfileDownloadClient({
         discardDownload: repositories.profiles.discardDownload,
         store,
         ipcRenderer: electron.ipcRenderer,
@@ -209,7 +203,7 @@ function composeRuntime({
         coreConfigRepository,
         defaultBypass: getDefaultBypass(processObject.platform),
         defaultPac,
-        downloadProfile: profileParser.downloadProfile,
+        downloadProfile: profileDownloadClient.downloadProfile,
         electron,
         firewall,
         getPort: async () => {
@@ -217,12 +211,13 @@ function composeRuntime({
             if (typeof value !== "number" || parsePort(value) === null) throw Error("Invalid loopback port response");
             return value;
         },
-        checkMixedPort: (/** @type {number} */ port) =>
-            electron.ipcRenderer
-                .invoke(IPC_CHANNELS.LOOPBACK_PORT, "mixed-available", port)
-                .then((value) => value === true),
+        checkMixedPort: async (/** @type {number} */ port) => {
+            const value = await electron.ipcRenderer.invoke(IPC_CHANNELS.LOOPBACK_PORT, "mixed-available", port);
+            if (value !== null && typeof value !== "boolean") throw Error("Invalid mixed port response");
+            return value;
+        },
         ...networkInfo,
-        keys: preferenceKeys,
+        keys: localStorageKeys,
         lodash,
         logger,
         moment,
@@ -231,7 +226,6 @@ function composeRuntime({
         path,
         platform,
         processObject,
-        profileParser,
         profileDirectory: createProfileDirectoryClient({
             ipcRenderer: electron.ipcRenderer,
             getHome: () => store.state.app.clashPath,
@@ -239,7 +233,7 @@ function composeRuntime({
         }),
         settingsRepository: repositories.settings,
         profilesRepository: repositories.profiles,
-        runMacSystemProxyCommand,
+        macDns: nativeAdmin.dns,
         scheduler,
         scripts: { profileScriptType: PROFILE_SCRIPT, proxyScriptType: PROXY_SCRIPT, run: userScriptRunner.run },
         serviceModule,
@@ -281,7 +275,7 @@ function composeRuntime({
             electron.ipcRenderer.invoke(IPC_CHANNELS.APPLICATION_LOG_OPEN, kind),
         tun: createTunClient({
             tun: nativeAdmin.tun,
-            getTapInfo: () => readTapInfo(cache.get(preferenceKeys.TAP_INFO))
+            getTapInfo: () => readTapInfo(cache.get(localStorageKeys.TAP_INFO))
         }),
         staticRoot,
         store,

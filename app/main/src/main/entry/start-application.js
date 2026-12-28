@@ -1,8 +1,10 @@
 // @ts-check
 "use strict";
+const { groupQuitCleanups, registerQuitCleanup } = require("../core/native/quit-cleanup");
 
 const { IPC_CHANNELS } = require("../../shared/core/ipc/contracts");
 const { applicationDialogs, nativeDialogs } = require("../core/native/electron-bindings");
+const { applicationConsole } = require("../core/native/application-console");
 const { sendToRenderer } = require("../core/native/ipc-sender");
 
 const fs = require("fs");
@@ -39,7 +41,7 @@ const { createShowMainWindow } = require("../features/window/show-main-window");
 const { createClashApi } = require("../../shared/core/network/clash-api");
 const { createClashClientRegistry } = require("../core/network/clash-client-registry");
 const { registerClashClientInfo } = require("./register-clash-client-info");
-const { registerCoreIpc } = require("./register-core-ipc");
+const { registerApplicationCapabilities } = require("./register-application-capabilities");
 const { installSandboxedRenderer } = require("./load-sandboxed-renderer");
 const { resolveRuntimePaths } = require("./resolve-runtime-paths");
 const { createAuthorizedIpcMain } = require("../core/native/authorized-ipc");
@@ -54,6 +56,10 @@ function selectLanguage(language, chinese, english) {
 async function startApplication({ mainDirname }) {
     /** @type {import("../core/native/electron-bindings").DashboardWindow|undefined} */
     let mainWindow;
+    /** @type {ReturnType<typeof installSandboxedRenderer>|undefined} */
+    let renderer;
+    /** @type {ReturnType<typeof registerApplicationCapabilities>|undefined} */
+    let nativeSession;
     /** @type {import("../features/tray/tray-lifecycle").NativeTray|null|undefined} */
     let tray;
     /** @type {ReturnType<typeof createTrayState>|undefined} */
@@ -71,7 +77,7 @@ async function startApplication({ mainDirname }) {
     const getLanguage = () => labels;
     const authorizedIpcMain = createAuthorizedIpcMain({
         ipcMain: electron.ipcMain,
-        getMainWindow: () => mainWindow,
+        getMainWindow: () => (mainWindow && renderer?.authorizes(mainWindow.webContents) ? mainWindow : undefined),
         getIndicatorWindow: () => speedIndicator?.getWindow()
     });
 
@@ -107,14 +113,18 @@ async function startApplication({ mainDirname }) {
                 if (!windowInfrastructureInitialized) {
                     await windowBounds.load();
                     if (shuttingDown || lifecycle.closed) return;
-                    registerShutdownHandler({
-                        powerMonitor,
-                        app: electron.app,
-                        getMainWindow: () => mainWindow
-                    });
-                    windowInfrastructureInitialized = true;
                 }
-                createApplicationWindow();
+                groupQuitCleanups(app, () => {
+                    if (!windowInfrastructureInitialized) {
+                        registerShutdownHandler({
+                            powerMonitor,
+                            app: electron.app,
+                            getMainWindow: () => mainWindow
+                        });
+                        windowInfrastructureInitialized = true;
+                    }
+                    createApplicationWindow();
+                });
             });
         },
         showMainWindow: () =>
@@ -144,36 +154,47 @@ async function startApplication({ mainDirname }) {
     Object.assign(globalThis, { __static: staticRoot });
     if (process.platform === "darwin") electron.app.dock?.hide();
 
-    const clashClientRegistry = createClashClientRegistry({ axios });
-    electron.app.once("will-quit", () => clashClientRegistry.dispose());
-    const clashApi = createClashApi({ getClient: clashClientRegistry.getClient });
-    const showMainWindow = createShowMainWindow({ getMainWindow: () => mainWindow });
-    electron.app.once("will-quit", showMainWindow.dispose);
-    const normalizeWindowBounds = createWindowBoundsNormalizer({ screen: electron.screen });
-    const windowBounds = new DashboardWindowBounds({
-        fs,
-        path,
-        file: path.join(app.getPath("userData"), `${app.getName()}-window-bounds.json`),
-        screen: electron.screen,
-        onError: () => console.warn("Could not restore or save dashboard window bounds")
-    });
-    const trayIconController = createTrayIconController({
-        nativeImage: electron.nativeImage
-    });
+    const { clashClientRegistry, clashApi, showMainWindow, normalizeWindowBounds, windowBounds, trayIconController } =
+        groupQuitCleanups(app, () => {
+            const clashClientRegistry = createClashClientRegistry({ axios });
+            registerQuitCleanup(electron.app, () => clashClientRegistry.dispose());
+            const clashApi = createClashApi({ getClient: clashClientRegistry.getClient });
+            const showMainWindow = createShowMainWindow({ getMainWindow: () => mainWindow });
+            registerQuitCleanup(electron.app, showMainWindow.dispose);
+            const normalizeWindowBounds = createWindowBoundsNormalizer({ screen: electron.screen });
+            const windowBounds = new DashboardWindowBounds({
+                fs,
+                path,
+                file: path.join(app.getPath("userData"), `${app.getName()}-window-bounds.json`),
+                screen: electron.screen,
+                onError: () => applicationConsole.warn("Could not restore or save dashboard window bounds")
+            });
+            const trayIconController = createTrayIconController({
+                nativeImage: electron.nativeImage
+            });
 
-    registerClashClientInfo({
-        ipcMain: authorizedIpcMain,
-        registry: clashClientRegistry,
-        getMainWindow: () => mainWindow
-    });
-    const stopNetworkChangeMonitor = registerWlanStatus({
-        ipcMain: authorizedIpcMain,
-        networkChangeMonitor: createNetworkChangeMonitor({
-            networkInterfaces: os.networkInterfaces
-        }),
-        getMainWindow: () => mainWindow
-    });
-    electron.app.once("will-quit", stopNetworkChangeMonitor);
+            registerClashClientInfo({
+                ipcMain: authorizedIpcMain,
+                registry: clashClientRegistry,
+                getMainWindow: () => mainWindow
+            });
+            const stopNetworkChangeMonitor = registerWlanStatus({
+                ipcMain: authorizedIpcMain,
+                networkChangeMonitor: createNetworkChangeMonitor({
+                    networkInterfaces: os.networkInterfaces
+                }),
+                getMainWindow: () => mainWindow
+            });
+            registerQuitCleanup(electron.app, stopNetworkChangeMonitor);
+            return {
+                clashClientRegistry,
+                clashApi,
+                showMainWindow,
+                normalizeWindowBounds,
+                windowBounds,
+                trayIconController
+            };
+        });
 
     /** @template T @param {T} english @param {T} chinese */
     function localize(english, chinese) {
@@ -193,8 +214,14 @@ async function startApplication({ mainDirname }) {
             nativeTheme: electron.nativeTheme,
             path,
             preloadPath: runtimePaths.preloadPath,
-            initializeRenderer: (window) =>
-                installSandboxedRenderer({
+            showStartupNotice: applicationDialogs(electron.dialog).showMessageBox,
+            cleanupBlockedExit: async () => {
+                // Retire all dashboard requests before draining native writes.
+                renderer?.close();
+                return nativeSession?.cleanupBlockedExit() ?? { proxy: true, dns: true };
+            },
+            initializeRenderer: (window, onIsolationFailure) => {
+                renderer = installSandboxedRenderer({
                     window: /** @type {import("../core/native/electron-bindings").DashboardWindow} */ (
                         /** @type {unknown} */ (window)
                     ),
@@ -204,11 +231,13 @@ async function startApplication({ mainDirname }) {
                     pathToFileURL,
                     generatedRoot: runtimePaths.generatedRoot,
                     staticRoot,
+                    onIsolationFailure,
                     platform: process.platform,
                     arch: process.arch,
                     cwd: process.cwd(),
                     systemLanguage: getSystemLanguage(electron.app)
-                }),
+                });
+            },
             staticRoot,
             isLinux,
             app: electron.app,
@@ -224,11 +253,16 @@ async function startApplication({ mainDirname }) {
         const window = mainWindow;
         windowBounds.attach(window);
         window.once("closed", () => {
-            if (mainWindow === window) mainWindow = undefined;
+            if (mainWindow === window) {
+                renderer?.close();
+                renderer = undefined;
+                mainWindow = undefined;
+            }
         });
         registerMainWindowLifecycle({
             mainWindow: window,
             app: electron.app,
+            requiresDesktop: () => nativeSession?.requiresDesktop() ?? false,
             globalShortcut: electron.globalShortcut,
             getTray: () => tray
         });
@@ -247,7 +281,7 @@ async function startApplication({ mainDirname }) {
             fs,
             path
         });
-        registerCoreIpc({
+        nativeSession = registerApplicationCapabilities({
             ipcMain: authorizedIpcMain,
             app: electron.app,
             dialog: electron.dialog,
@@ -294,7 +328,7 @@ async function startApplication({ mainDirname }) {
         trayState = state;
         /** @type {ReturnType<typeof createTrayProxyProgress>|undefined} */
         let trayProgress;
-        /** @type {import("../features/tray/build-static-tray-menu").TrayMenuActions} */
+        /** @type {import("../features/tray/tray-menu-items").TrayMenuActions} */
         const trayActions = {
             requestProxyOperation: (operation, target) => trayProgress?.request(operation, target),
             getProxyProgressIcon: () => trayProgress?.getIcon(),
@@ -393,7 +427,7 @@ async function startApplication({ mainDirname }) {
                 ),
             refreshMenu: refreshLinuxTrayMenu
         });
-        electron.app.once("will-quit", () => trayProgress?.dispose());
+        registerQuitCleanup(electron.app, () => trayProgress?.dispose());
         registerTrayStateIpc({
             ipcMain: authorizedIpcMain,
             state,

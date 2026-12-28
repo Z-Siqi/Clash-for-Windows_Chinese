@@ -15,7 +15,8 @@ class RepositoryFailures {
                 typeof error === "object" &&
                 "code" in error &&
                 typeof error.code === "string" &&
-                /^CFW_PROFILES_[A-Z_]+$/.test(error.code)
+                (/^CFW_PROFILES_[A-Z_]+$/.test(error.code) ||
+                    (operation === "settings-load" && error.code === "CFW_SETTINGS_NOT_CREATED"))
             )
                 code = error.code;
         } catch (_unreadable) {

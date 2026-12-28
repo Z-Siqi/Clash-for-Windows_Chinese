@@ -31,8 +31,8 @@ class TunClient {
     setupTapDevice(install) {
         return this.#deps.tun.setup(install, this.#deps.getTapInfo());
     }
-    /** @param {{mixedPort:number,allowMulticast?:boolean,isCurrent?:()=>boolean,signal?:AbortSignal}} options */
-    async spawnTun2socks({ mixedPort, allowMulticast = false, isCurrent = () => true, signal }) {
+    /** @param {{mixedPort:number,allowMulticast?:boolean,isCurrent?:()=>boolean,signal?:AbortSignal,adopt?:(handle:ProcessHandle|null)=>void}} options */
+    async spawnTun2socks({ mixedPort, allowMulticast = false, isCurrent = () => true, signal, adopt }) {
         if (!isCurrent() || signal?.aborted) return null;
         const requestId = String(Date.now()) + "-" + this.#ids.next();
         /** @type {Promise<unknown>|undefined} */ let cancellation;
@@ -52,6 +52,8 @@ class TunClient {
                 await cancellation;
                 return null;
             }
+            // Hand off while this request's cancellation ticket still owns the result.
+            adopt?.(processHandle);
             return processHandle;
         } finally {
             signal?.removeEventListener("abort", cancel);

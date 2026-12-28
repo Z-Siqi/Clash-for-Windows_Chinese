@@ -1,6 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
+const { test } = require("node:test");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
@@ -8,6 +9,7 @@ const vm = require("node:vm");
 const root = path.resolve(__dirname, "../../..");
 const featureRoot = path.join(root, "app/main/src/main/features");
 const mainPath = path.join(root, "app/main/src/main/entry/start-application.js");
+const { applicationDialogs } = require("../../main/src/main/core/native/electron-bindings");
 const { installApplicationMenu } = require(path.join(featureRoot, "application/install-application-menu"));
 const { createWindowBoundsNormalizer } = require(path.join(featureRoot, "window/normalize-window-bounds"));
 
@@ -57,6 +59,7 @@ assert.deepEqual(calls.at(-1), ["nearest", { x: 5000, y: 5000 }]);
 // Exercise the real entry composition with native effects replaced by stubs.
 // The menu and bounds implementations remain the real feature owners.
 let lifecycle,
+    closeOnRegistration = false,
     trayActions,
     installedMenu,
     releaseShell,
@@ -73,7 +76,15 @@ const window = {
     setBounds: (value) => bounds.push(value),
     isMaximized: () => false
 };
+const notice = { type: "error", buttons: ["Retry", "Exit"] };
+const noticeReply = Promise.resolve({ response: 1 });
 const electron = {
+    dialog: {
+        showMessageBox(...args) {
+            assert.deepEqual(args, [notice], "the startup prompt must not depend on a dashboard window");
+            return noticeReply;
+        }
+    },
     app: {
         name: "CFW",
         getName: () => "Clash for Windows",
@@ -105,6 +116,7 @@ const exportsByName = {
         attach() {}
         async flush() {}
     },
+    applicationDialogs,
     nativeDialogs: () => ({ showMessageBox: noEffect }),
     installApplicationMenu,
     createWindowBoundsNormalizer: createWindowBoundsNormalizer,
@@ -117,7 +129,7 @@ const exportsByName = {
     createTrayIconController: () => ({ setTray() {} }),
     createNetworkChangeMonitor: () => ({}),
     registerWlanStatus: () => noEffect,
-    registerCoreIpc: () => registrations.push("core"),
+    registerApplicationCapabilities: () => registrations.push("capabilities"),
     registerDownloadIpc: () => registrations.push("download"),
     registerPowerMonitor: () => registrations.push("power"),
     registerMainWindowLifecycle: () => registrations.push("window"),
@@ -133,7 +145,7 @@ const exportsByName = {
     registerSpeedIndicator: () => ({}),
     registerAppLifecycle: (options) => {
         lifecycle = options;
-        return { closed: false };
+        return { closed: closeOnRegistration };
     },
     createTranslator: () => ({}),
     getSystemLanguage: () => 1,
@@ -143,6 +155,9 @@ const featureExports = new Proxy({}, { get: (_, key) => exportsByName[key] || no
 const entryModule = { exports: {} };
 const load = (name) => {
     if (name === "electron") return electron;
+    if (name === "../../shared/core/ipc/contracts") return require("../../main/src/shared/core/ipc/contracts");
+    if (name === "../core/native/ipc-sender") return require("../../main/src/main/core/native/ipc-sender");
+    if (name === "../core/native/quit-cleanup") return require("../../main/src/main/core/native/quit-cleanup");
     if (name === "../features/application/fix-shell-path")
         return () =>
             new Promise((resolve) => {
@@ -150,8 +165,9 @@ const load = (name) => {
             });
     if (name === "../features/window/create-main-window")
         return {
-            createMainWindow: ({ dialog }) => {
+            createMainWindow: ({ dialog, showStartupNotice }) => {
                 assert.equal(dialog.showMessageBox, noEffect);
+                assert.equal(showStartupNotice(notice), noticeReply);
                 windowCreated = true;
                 return window;
             }
@@ -169,32 +185,45 @@ vm.runInNewContext(
     },
     { filename: mainPath }
 );
-const started = entryModule.exports.startApplication({ mainDirname: root });
-assert.equal(accelerationDisabled, true);
-assert.ok(lifecycle, "OS event and single-instance handlers are registered before startup IO");
-const ready = lifecycle.createMainWindow();
-assert.equal(windowCreated, false);
-releaseShell();
-started
-    .then(async () => {
-        await ready;
-        assert.equal(windowCreated, true);
-        assert.equal(installedMenu.template[0].label, "CFW");
-        trayActions.moveToNearestMonitor();
-        assert.deepEqual(bounds, [{ x: 1920, y: 0 }]);
-        closeWindow();
-        await lifecycle.createMainWindow();
-        assert.deepEqual(registrations, ["window", "download", "core", "power", "window"]);
-        // Late bootstrap still installs lifecycle hooks, but Electron rejects accelerator changes.
-        electron.app.isReady = () => true;
-        electron.app.disableHardwareAcceleration = () => {
-            throw Error("too late");
-        };
-        exportsByName.registerAppLifecycle = () => ({ closed: true });
-        await entryModule.exports.startApplication({ mainDirname: root });
-        console.log("application menu smoke: PASS");
-    })
-    .catch((error) => {
-        console.error(error);
-        process.exitCode = 1;
-    });
+test("application menu, window actions and late bootstrap complete", { timeout: 5000 }, async () => {
+    const started = entryModule.exports.startApplication({ mainDirname: root });
+    assert.equal(accelerationDisabled, true);
+    assert.ok(lifecycle, "OS event and single-instance handlers are registered before startup IO");
+    const ready = lifecycle.createMainWindow();
+    assert.equal(windowCreated, false);
+    releaseShell();
+    await started;
+    await ready;
+    assert.equal(windowCreated, true);
+    assert.equal(installedMenu.template[0].label, "CFW");
+    trayActions.moveToNearestMonitor();
+    assert.deepEqual(bounds, [{ x: 1920, y: 0 }]);
+    const exitSteps = [];
+    window.webContents = { send: (channel) => exitSteps.push(channel) };
+    electron.app.relaunch = () => exitSteps.push("relaunch");
+    electron.app.quit = () => exitSteps.push(electron.app.isQuiting ? "quit" : "hide");
+    trayActions.requestQuit();
+    assert.deepEqual(exitSteps, ["app-exit"]);
+    assert.equal(Boolean(electron.app.isQuiting), false);
+    trayActions.restart();
+    assert.deepEqual(exitSteps, ["app-exit", "relaunch", "quit"]);
+    electron.app.isQuiting = false;
+    trayActions.forceQuit();
+    assert.deepEqual(exitSteps, ["app-exit", "relaunch", "quit", "quit"]);
+    electron.app.isQuiting = false;
+    closeWindow();
+    await lifecycle.createMainWindow();
+    assert.deepEqual(registrations, ["window", "download", "capabilities", "power", "window"]);
+    // Late bootstrap still installs lifecycle hooks, but Electron rejects accelerator changes.
+    electron.app.isReady = () => true;
+    electron.app.disableHardwareAcceleration = () => {
+        throw Error("too late");
+    };
+    // The entry captures registerAppLifecycle once when the module loads.
+    const firstLifecycle = lifecycle;
+    closeOnRegistration = true;
+    await entryModule.exports.startApplication({ mainDirname: root });
+    assert.notEqual(lifecycle, firstLifecycle);
+    assert.equal(typeof lifecycle.createMainWindow, "function");
+    console.log("application menu smoke: PASS");
+});

@@ -17,7 +17,7 @@ const { SsidStrategyPolicy } = require("./ssid-strategy-policy");
  * @property {Record<string, unknown>} confData
  * @property {(payload: {ssid: string}) => void} setMatchedSSID
  * @property {(payload: {isMixin: boolean}) => void} changeIsMixinEnable
- * @property {(payload: {isTun: boolean}) => void} chagneIsTunEnable
+ * @property {(payload: {isTun: boolean}) => void} changeIsTunEnable
  * @property {(payload: {isOn: boolean}) => void} setIsSystemProxyOn
  * @property {(payload: {interfaceName: string}) => void} setDetectedInterfaceName
  * @property {(enabled: boolean, configuration: Record<string, unknown>) => Promise<boolean>} $setSystemProxy
@@ -29,7 +29,8 @@ const { SsidStrategyPolicy } = require("./ssid-strategy-policy");
  * @property {{IS_MIXIN: string, IS_TUN: string, SYSTEM_PROXY: string}} keys
  * @property {NetworkDependencies["native"]["interfaces"]} getWlanInterfaces
  * @property {NetworkDependencies["native"]["detectInterface"]} detectInterface
- * @property {NetworkDependencies["native"]["dns"]} setDns
+ * @property {NetworkDependencies["native"]["dns"]} restoreDns
+ * @property {()=>boolean} hasDnsChange
  * @property {() => boolean} isMacOS
  * @property {{debounce: NetworkDependencies["platform"]["debounce"]}} lodash
  * @property {{warn: (message: string) => void}} logger
@@ -38,7 +39,7 @@ const { SsidStrategyPolicy } = require("./ssid-strategy-policy");
 /** @param {NetworkHome} home @param {NetworkAdapterDependencies} dependencies */
 function createHomeNetwork(
     home,
-    { yaml, cache, keys, getWlanInterfaces, detectInterface, setDns, isMacOS, lodash, logger }
+    { yaml, cache, keys, getWlanInterfaces, detectInterface, restoreDns, hasDnsChange, isMacOS, lodash, logger }
 ) {
     const policy = new SsidStrategyPolicy({ yaml });
     return new HomeNetworkController({
@@ -46,7 +47,7 @@ function createHomeNetwork(
             read: () => ({
                 busy: !!(home.serviceOperation || home.proxyOperation),
                 serviceBusy: !!home.serviceOperation,
-                dnsChanged: home.isUserDNSChanged,
+                dnsChanged: home.isUserDNSChanged || hasDnsChange(),
                 userDns: home.userDNS,
                 proxyOn: home.isSystemProxyOn,
                 detectedInterface: home.detectedInterfaceName,
@@ -54,7 +55,7 @@ function createHomeNetwork(
             }),
             matched: (ssid) => home.setMatchedSSID({ ssid }),
             mixin: (isMixin) => home.changeIsMixinEnable({ isMixin }),
-            tun: (isTun) => home.chagneIsTunEnable({ isTun }),
+            tun: (isTun) => home.changeIsTunEnable({ isTun }),
             proxy: (isOn) => home.setIsSystemProxyOn({ isOn }),
             interface: (interfaceName) => home.setDetectedInterfaceName({ interfaceName })
         },
@@ -62,7 +63,7 @@ function createHomeNetwork(
             interfaces: getWlanInterfaces,
             detectInterface,
             proxy: (enabled) => home.$setSystemProxy(enabled, home.confData),
-            dns: setDns
+            dns: restoreDns
         },
         strategy: {
             parse: (source) => policy.parse(source),

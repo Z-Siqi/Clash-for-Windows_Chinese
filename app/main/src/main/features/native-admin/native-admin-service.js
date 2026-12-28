@@ -1,5 +1,6 @@
 // @ts-check
 "use strict";
+const { MacDnsSession } = require("./mac-dns-session");
 
 /**
  * @typedef {{pid: number}} ManagedTap
@@ -33,7 +34,7 @@
  * @property {(options: {platform: NodeJS.Platform, arch: NodeJS.Architecture, childProcess: typeof import("node:child_process"),
  * path: typeof import("node:path"), filesPath: string, clashPath: string,
  * runMacCommand: (args: string[]) => Promise<false | {success: boolean, output: unknown}>, parseBypass: (source: string) => unknown,
- * defaultBypass: string[]}) => {getStatus(): Promise<unknown>, set(request: {enabled: boolean, settings: Record<string, unknown>, mixedPort: number | null, innerServerPort: number | null}): Promise<boolean>}} createSystemProxyRuntime
+ * defaultBypass: string[]}) => {getStatus(): Promise<unknown>, stopIfOwned(): Promise<boolean>, set(request: {enabled: boolean, settings: Record<string, unknown>, mixedPort: number | null, innerServerPort: number | null}): Promise<boolean>}} createSystemProxyRuntime
  * @property {typeof import("../network/mac-system-proxy-command").createMacSystemProxyCommand} createMacSystemProxyCommand
  * @property {typeof import("../../../shared/features/network/proxy-defaults").getDefaultBypass} getDefaultBypass
  * @property {typeof import("../../../shared/features/settings/settings-repository").createSettingsRepository} createSettingsRepository
@@ -63,6 +64,15 @@ class NativeAdminService {
     #cancelDhcp;
     #serviceMutation = false;
     #tapSetupPending = 0;
+    #proxyChanges = 0;
+    /** @type {(()=>void)|undefined} */
+    #proxyDrained;
+    // Undefined means no outstanding change. A failed write or an unsupported
+    // readback can require a warning, but cannot authorize another write.
+    /** @type {{stopIfOwned():Promise<boolean>}|null|undefined} */
+    #proxyOwner;
+    #pacActive = false;
+    #dns = new MacDnsSession();
     #profileNetworkEffects;
     #expectedFilesPath;
     #allowedClashPaths;
@@ -91,6 +101,33 @@ class NativeAdminService {
             childProcess: this.#dependencies.childProcess,
             getPort: this.#dependencies.getPort
         });
+    }
+    // Service mode keeps Core alive, but the local PAC endpoint and TAP
+    // helper are owned by this app. A failed transition keeps the old owner.
+    requiresDesktop() {
+        return !!(
+            this.#proxyChanges ||
+            this.#pacActive ||
+            this.#dns.hasChange() ||
+            this.#tunProcess ||
+            this.#tunStarts.size ||
+            this.#tunStopPending ||
+            this.#tapSetupPending
+        );
+    }
+    // The dashboard has been retired. Only this failure exit lacks Home.quit.
+    /** @param {(home:string)=>string[]|null|undefined} [getDnsReset] */
+    async cleanupBlockedExit(getDnsReset) {
+        if (this.#proxyChanges)
+            await new Promise((resolve) => {
+                this.#proxyDrained = () => resolve(undefined);
+            });
+        const owner = this.#proxyOwner;
+        this.#proxyOwner = undefined;
+        const proxy = owner === undefined || (!!owner && (await owner.stopIfOwned()));
+        if (proxy) this.#pacActive = false;
+        const dns = await this.#dns.restoreOnBlockedExit(getDnsReset).catch(() => false);
+        return { proxy, dns };
     }
     /** @param {{preventDefault(): void}} event */
     onWillQuit(event) {
@@ -247,7 +284,24 @@ class NativeAdminService {
                     if (action === "setup") {
                         // Release the adapter handle before PnP installs or removes it.
                         await this.stopManagedTap();
-                        return runtime.setupTapDevice(payload.install === true);
+                        try {
+                            return await runtime.setupTapDevice(payload.install === true);
+                        } catch (error) {
+                            // A setup failure after STOP is different from STOP itself failing.
+                            // Do not send command output or paths back to the page.
+                            const code = error && typeof error === "object" && "code" in error ? error.code : "";
+                            const known = [
+                                "CFW_TAP_TIMEOUT",
+                                "CFW_TAP_ARCH",
+                                "CFW_TAP_RESTART",
+                                "CFW_TAP_INCOMPLETE",
+                                "CFW_TAP_MISSING"
+                            ];
+                            return {
+                                tapStopped: true,
+                                setupFailed: typeof code === "string" && known.includes(code) ? code : "CFW_TAP_SETUP"
+                            };
+                        }
                     }
                     const mixedPort = payload.mixedPort === 0 ? 0 : this.#dependencies.parsePort(payload.mixedPort);
                     if (mixedPort === null) throw new Error("Invalid TAP proxy port");
@@ -299,50 +353,76 @@ class NativeAdminService {
                 this.#dependencies.parsePort(payload.mixedPort) === null
             )
                 throw new Error("Invalid system proxy request");
-            const settingsFile = this.#dependencies.path.join(clashPath, "cfw-settings.yaml");
+            this.#proxyChanges++;
             try {
-                const resolved = await this.#dependencies.fs.promises.realpath(settingsFile);
-                if (this.normalizePath(this.#dependencies.path.dirname(resolved)) !== this.normalizePath(clashPath))
-                    throw Error("System proxy settings escape their home");
-            } catch (error) {
-                if (!(error instanceof Error) || !("code" in error) || error.code !== "ENOENT") throw error;
+                const settingsFile = this.#dependencies.path.join(clashPath, "cfw-settings.yaml");
+                try {
+                    const resolved = await this.#dependencies.fs.promises.realpath(settingsFile);
+                    if (this.normalizePath(this.#dependencies.path.dirname(resolved)) !== this.normalizePath(clashPath))
+                        throw Error("System proxy settings escape their home");
+                } catch (error) {
+                    if (!(error instanceof Error) || !("code" in error) || error.code !== "ENOENT") throw error;
+                }
+                /** @type {Record<string, unknown>} */
+                const settings = await this.#dependencies
+                    .createSettingsRepository({
+                        fs: this.#dependencies.fs,
+                        path: this.#dependencies.path,
+                        yaml: require("yaml")
+                    })
+                    .loadAsync(clashPath);
+                if (
+                    payload.enabled &&
+                    settings.systemProxyTypeIndex === 1 &&
+                    this.#dependencies.parsePort(payload.innerServerPort) === null
+                )
+                    throw new Error("Invalid PAC port");
+                const applied = await runtime.set({
+                    enabled: payload.enabled,
+                    settings,
+                    mixedPort: this.#dependencies.parsePort(payload.mixedPort),
+                    innerServerPort: this.#dependencies.parsePort(payload.innerServerPort)
+                });
+                if (applied) this.#proxyOwner = payload.enabled ? (this.isWindows() ? runtime : null) : undefined;
+                else if (payload.enabled && this.#proxyOwner === undefined) this.#proxyOwner = null;
+                if (applied && this.isWindows())
+                    this.#pacActive = payload.enabled && settings.systemProxyTypeIndex === 1;
+                return applied;
+            } finally {
+                this.#proxyChanges--;
+                if (!this.#proxyChanges) {
+                    this.#proxyDrained?.();
+                    this.#proxyDrained = undefined;
+                }
             }
-            /** @type {Record<string, unknown>} */
-            const settings = await this.#dependencies
-                .createSettingsRepository({
-                    fs: this.#dependencies.fs,
-                    path: this.#dependencies.path,
-                    yaml: require("yaml")
-                })
-                .loadAsync(clashPath);
-            if (
-                payload.enabled &&
-                settings.systemProxyTypeIndex === 1 &&
-                this.#dependencies.parsePort(payload.innerServerPort) === null
-            )
-                throw new Error("Invalid PAC port");
-            return runtime.set({
-                enabled: payload.enabled,
-                settings,
-                mixedPort: this.#dependencies.parsePort(payload.mixedPort),
-                innerServerPort: this.#dependencies.parsePort(payload.innerServerPort)
-            });
         }
         if (scope === "dns") {
             if (this.#dependencies.platform !== "darwin") return { success: false, output: "" };
-            let value;
-            if (action === "query") value = "query";
-            else if (action === "reset") value = "reset";
-            else if (
-                action === "set" &&
-                Array.isArray(payload.addresses) &&
-                payload.addresses.length > 0 &&
-                payload.addresses.length <= 16 &&
-                payload.addresses.every((address) => typeof address === "string" && require("net").isIP(address))
+            if (
+                !["query", "reset"].includes(action) &&
+                !(
+                    action === "set" &&
+                    Array.isArray(payload.addresses) &&
+                    payload.addresses.length > 0 &&
+                    payload.addresses.length <= 16 &&
+                    payload.addresses.every((address) => typeof address === "string" && require("net").isIP(address))
+                )
             )
-                value = payload.addresses.join(",");
-            else throw new Error("Invalid DNS operation");
-            return runMacCommand(["-dns", value]);
+                throw new Error("Invalid DNS operation");
+            const { sender: owner, senderFrame: frame } = event;
+            return this.#dns.execute(
+                {
+                    owner,
+                    frame,
+                    home: clashPath,
+                    run: runMacCommand,
+                    current: () =>
+                        this.#dependencies.getMainWindow()?.webContents === owner &&
+                        mainWindow.webContents.mainFrame === frame
+                },
+                action,
+                payload
+            );
         }
 
         if (scope === "firewall") {

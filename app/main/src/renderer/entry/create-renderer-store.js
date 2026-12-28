@@ -42,11 +42,18 @@ class RendererAppModule {
         const base = mutationOwner.mutations;
         const mutations = {
             ...base,
+            SET_PROFILE_SELECTION_UNCONFIRMED: (
+                /** @type {import("./runtime-types").AppState} */ state,
+                /** @type {boolean} */ value
+            ) => {
+                state.profileSelectionUnconfirmed = value;
+            },
             PUBLISH_PROFILES: (
                 /** @type {import("./runtime-types").AppState} */ state,
                 /** @type {{profiles:import("../../shared/core/ipc/contracts").ProfileList}} */ { profiles }
             ) => {
                 state.profiles = profiles;
+                state.profileSelectionUnconfirmed = false;
             }
         };
         const profileController = new ProfilesStateController({

@@ -1,10 +1,9 @@
 // @ts-check
 "use strict";
 
-/** @typedef {import("../../../shared/features/profiles/profiles-repository").ProfileEntry} ProfileEntry */
-/** @typedef {import("../../../shared/features/profiles/profiles-repository").ProfileList} ProfileList */
-/** @typedef {{success: boolean, message?: string | null, superseded?: boolean, rolledBack?: boolean, restoredProfileTime?: string, coreApplied?: boolean}} ProfileSwitchResult */
-/** @typedef {{requestProfileSelection: (action: () => Promise<boolean | void>) => Promise<boolean | void>, refreshProfile: () => Promise<ProfileSwitchResult>, invalidateProfileRefresh?: () => void}} SelectionOperations */
+/** @typedef {import("../../../shared/core/network/profile-refresh-state").ProfileCandidate} Candidate */
+/** @typedef {{success: boolean, message?: string | null, superseded?: boolean, deferred?:boolean, coreApplied?: boolean, coreState?:string}} ProfileSwitchResult */
+/** @typedef {{requestProfileSelection: (action: () => Promise<boolean | void>) => Promise<boolean | void>, refreshProfile: (options: {candidate: Candidate}) => Promise<ProfileSwitchResult>}} SelectionOperations */
 /** @typedef {import("./profile-view-contracts").ProfileSelectionView} ProfileSelectionView */
 /** @typedef {import("./profile-view-contracts").SelectionDependencies} SelectionDependencies */
 
@@ -12,12 +11,10 @@
 // two manual selections before Vue publishes its first busy/loading update.
 class ProfileSelectionController {
     #feedback;
-    /** @type {WeakMap<SelectionOperations, {index: number}>} */
+    /** @type {WeakMap<SelectionOperations, Candidate>} */
     #clicks = new WeakMap();
     /** @type {WeakMap<SelectionOperations, object>} */
     #applying = new WeakMap();
-    /** @type {WeakMap<ProfileSelectionView, object>} */
-    #requests = new WeakMap();
     /** @param {SelectionDependencies} dependencies */
     constructor({ feedback }) {
         this.#feedback = feedback;
@@ -27,7 +24,7 @@ class ProfileSelectionController {
         return this.#clicks.has(operations);
     }
     /** @param {ProfileSelectionView} view @param {number} index */
-    async select(view, index) {
+    async select(view, index, saveOnly = false) {
         const owner = view.homeOperations;
         if (
             !Number.isInteger(index) ||
@@ -37,12 +34,24 @@ class ProfileSelectionController {
             view.homeState.proxyBusy
         )
             return false;
-        const click = { index };
+        const { time, url, headers } = view.pfs.files[index];
+        const click = { time, url, directory: view.profilesPath };
         this.#clicks.set(owner, click);
         try {
             return await owner.requestProfileSelection(async () => {
+                if (view.profilesPath !== click.directory) return false;
+                index = view.pfs.files.findIndex(
+                    (entry) => entry.time === time && entry.url === url && (entry.headers ?? "") === (headers ?? "")
+                );
+                if (index < 0) return false;
                 view.loadingProfileIndex = [...view.loadingProfileIndex, index];
                 try {
+                    if (saveOnly) {
+                        const status = view.homeState.profileActivation;
+                        if (status?.phase !== "unsaved" || status.runningTime !== time) return false;
+                        const result = await owner.refreshProfile({ candidate: { ...click, saveOnly: true } });
+                        return result.success && !result.superseded;
+                    }
                     return await view.switchProfile(index);
                 } finally {
                     view.loadingProfileIndex = view.loadingProfileIndex.filter((value) => value !== index);
@@ -52,78 +61,89 @@ class ProfileSelectionController {
             if (this.#clicks.get(owner) === click) this.#clicks.delete(owner);
         }
     }
-    /** @param {ProfileSelectionView} view @param {number} index */
-    async switch(view, index) {
+    /** @param {ProfileSelectionView} view @param {number} index @param {Candidate["matchesDownload"]} [matchesDownload] */
+    async switch(view, index, refreshOnly = false, matchesDownload = undefined) {
         if (index === -1) return;
         const owner = view.homeOperations;
-        const click = this.#clicks.get(owner);
-        if (click && click.index !== index) return false;
-        const previous = view.pfs.index;
         const profile = view.pfs.files?.[index];
-        const request = {};
-        this.#requests.set(view, request);
-        this.#applying.set(owner, request);
-        owner.invalidateProfileRefresh?.();
-        let selected = false;
-        const current = () =>
-            this.#requests.get(view) === request &&
-            (!selected || (view.pfs.index === index && view.pfs.files?.[index]?.time === profile?.time));
+        if (!profile) return false;
+        const { time, url, headers } = profile;
+        const directory = view.profilesPath;
+        const click = this.#clicks.get(owner);
+        if (click && (click.time !== time || click.url !== url || click.directory !== directory)) return false;
+        const manual = !!click && !refreshOnly && !matchesDownload;
+        const before = manual ? view.homeState.profileActivation : undefined;
+        const previous = manual ? before?.runningTime : view.pfs.files[view.pfs.index]?.time;
+        const api = manual ? view.clashApi : undefined;
+        const candidate = {
+            time,
+            url,
+            directory,
+            ...(refreshOnly ? { refreshOnly: true } : {}),
+            ...(matchesDownload ? { matchesDownload } : {})
+        };
+        this.#applying.set(owner, candidate);
+        const find = () =>
+            view.pfs.files.find(
+                (entry) => entry.time === time && entry.url === url && (entry.headers ?? "") === (headers ?? "")
+            );
+        const current = () => this.#applying.get(owner) === candidate && view.profilesPath === directory && !!find();
         const { labels, showDialog } = this.#feedback;
         try {
-            await view.changeProfilesIndex({ index });
-            selected = true;
-            // Persistence can yield while another selection replaces this one.
-            // Only the request still owning the saved card may apply to Core.
-            if (!current()) return false;
-            const { success, message, superseded, rolledBack, restoredProfileTime, coreApplied } =
-                await owner.refreshProfile();
-            if (superseded || !current()) return false;
-            if (!success) {
+            /** @type {ProfileSwitchResult} */
+            let result;
+            try {
+                result = await owner.refreshProfile({ candidate });
+            } catch {
+                result = { success: false, coreState: "unknown", message: labels.profileCoreUnknown() };
+            }
+            if (result.superseded || result.deferred || !current()) return false;
+            // A manual choice can be running even if its startup write failed.
+            // Never send a disconnect to a replacement controller or for a
+            // rejected, partial or otherwise unverified manual change.
+            const after = manual ? view.homeState.profileActivation : undefined;
+            const switched = manual
+                ? previous &&
+                  before?.directory === directory &&
+                  after?.directory === directory &&
+                  before.coreRevision === after.coreRevision &&
+                  api === view.clashApi &&
+                  after.runningTime === time &&
+                  ((result.success && after.phase === "applied") ||
+                      (result.coreApplied &&
+                          result.coreState === "accepted" &&
+                          (after.phase === "unsaved" || after.phase === "unconfirmed")))
+                : result.success;
+            if (!refreshOnly && switched && time !== previous && view.settings.connProfile) {
+                try {
+                    await (api || view.clashApi).closeConnections();
+                } catch (_cleanupFailed) {
+                    // Optional cleanup cannot undo the accepted profile.
+                    if (current()) this.#feedback.reportCleanupFailure?.();
+                }
+                if (!current()) return false;
+            }
+            if (!result.success) {
+                const editable =
+                    result.coreState !== "unknown" && result.coreState !== "accepted" && !result.coreApplied;
                 const response = await showDialog({
                     type: "error",
                     message: labels.couldNotSwitchProfile(),
-                    detail: message || "",
-                    buttons: labels.editInTextMode()
+                    detail: result.message || "",
+                    buttons: editable ? labels.editInTextMode() : [labels.ok()]
                 });
-                // A -> B -> A can occur while an older error dialog is open.
-                if (!current()) return false;
-                const restoredIndex = rolledBack
-                    ? view.pfs.files.findIndex((file) => file.time === restoredProfileTime)
-                    : coreApplied
-                      ? index
-                      : -1;
-                await view.changeProfilesIndex({ index: restoredIndex });
-                if (response.response === 1 && profile) view.openProfile(profile);
+                // Closing a dialog cannot change the applied or saved selection.
+                const target = current() && find();
+                if (editable && response.response === 1 && target) await view.openProfile(target);
                 return false;
             }
-            if (index !== previous && (view.settings.connProfile ?? false)) {
-                try {
-                    await view.clashApi.closeConnections();
-                } catch (_cleanupFailed) {
-                    // Core already accepted this selection; optional connection
-                    // cleanup cannot turn its persisted identity into no profile.
-                    if (current()) this.#feedback.reportCleanupFailure?.();
-                }
-            }
             return current();
-        } catch (error) {
-            if (!current()) return false;
-            if (selected) await view.changeProfilesIndex({ index: -1 });
-            await showDialog({
-                type: "error",
-                message: labels.couldNotSwitchProfile(),
-                detail: this.#errorText(error),
-                buttons: [labels.ok()]
-            });
+        } catch {
+            // A dismissed or unavailable dialog cannot change the apply result.
             return false;
         } finally {
-            if (this.#applying.get(owner) === request) this.#applying.delete(owner);
+            if (this.#applying.get(owner) === candidate) this.#applying.delete(owner);
         }
-    }
-    /** @param {unknown} error */
-    #errorText(error) {
-        if (error && typeof error === "object" && "message" in error && error.message) return String(error.message);
-        return String(error ?? "");
     }
 }
 

@@ -84,7 +84,7 @@ async function captureVisualMatrix(window, evidence) {
                 `(() => { globalThis.__CFW_PROBE__.components().find(vm => vm.$options.name === 'TunSettingsView').$emit('close'); })()`
             );
             await evaluate(
-                `(() => { const general = globalThis.__CFW_PROBE__.components().find(vm => typeof vm.handleCopyControllerURL === 'function'); globalThis.__CFW_MATRIX_SERVICE__ = general.installService().catch(() => {}); })()`
+                `(() => { const general = globalThis.__CFW_PROBE__.components().find(vm => typeof vm.installService === 'function'); globalThis.__CFW_MATRIX_SERVICE__ = general.installService().catch(() => {}); })()`
             );
             await wait(200);
             if (!(await evaluate(`Boolean(document.querySelector('.main-select-view-plugin .card-main'))`)))

@@ -1,5 +1,6 @@
 // @ts-check
 "use strict";
+
 const { IPC_CHANNELS } = require("../../shared/core/ipc/contracts");
 
 const qrcode = require("qrcode");
@@ -9,7 +10,6 @@ const { createClashApi } = require("../../shared/core/network/clash-api");
 const { connectionStatus, proxyStatus } = require("../features/application-state/status");
 const { normalizeStructuredLog, parseCoreLogLine } = require("../../shared/features/clash-core/core-api-compat");
 const { createGeneralPage } = require("../features/clash-core/general-page");
-const { createGeneralPageWorkflow } = require("../features/clash-core/general-page-workflow");
 const { createConnectionsPage } = require("../features/connections/page");
 const { renderConnectionDisconnectSettings } = require("../features/connections/settings-view");
 const { createFeedbackPage } = require("../features/feedback/page");
@@ -19,16 +19,22 @@ const { MixinPreparation } = require("../features/mixin/mixin-preparation");
 const { createProfileEditor } = require("../features/profiles/profile-editor-page");
 const { buildProxyConfig } = require("../features/profiles/proxy-editor-config");
 const { createRuleEditor } = require("../features/profiles/rule-editor-page");
-const { createServerPage } = require("../features/profiles/server-page");
-const { createServerPageWorkflow } = require("../features/profiles/server-page-workflow");
+const { createProfilesPage } = require("../features/profiles/profiles-page");
 const { createProvidersPage } = require("../features/providers/page");
 const { createProxiesPage } = require("../features/proxies/page");
 const { defineComponent } = require("../features/renderer-ui/component");
 const { createRouterPage } = require("../features/router/page");
 const { createSettingsPage } = require("../features/settings/page");
 const { createRendererConfiguration } = require("./configuration");
-const { refreshProfile, invalidateProfileRefresh, refreshTapAfterSetup } = require("./refresh-profile");
-const { persistSelection } = require("../features/profiles/persist-selection");
+const {
+    refreshProfile,
+    invalidateProfileRefresh,
+    reviewPendingProfile,
+    refreshTapAfterSetup,
+    recheckRunningProfile,
+    verifyProfileSource
+} = require("./refresh-profile");
+const { saveProxyGroupSelection, pendingProxySelectionTime } = require("../features/profiles/proxy-group-preferences");
 const { networkModeDiagnostics } = require("../features/profiles/network-mode-diagnostics");
 const { buildTunConfig } = require("../features/tun/build-tun-config");
 
@@ -53,11 +59,10 @@ function createRendererPages({ Vuex, modifyState, runtime, components, version }
         logger,
         moment,
         mousetrap,
-        net,
+        macDns,
         path,
         platform,
-        profileParser,
-        runMacSystemProxyCommand,
+        downloadProfile,
         scheduler,
         scripts,
         serviceModule,
@@ -69,7 +74,7 @@ function createRendererPages({ Vuex, modifyState, runtime, components, version }
 
     const mixinPreparation = new MixinPreparation({
         parseYaml: yaml.parse,
-        validateCode: (source) => runtime.validateMixinCode(source),
+        validateCode: runtime.validateMixinCode,
         persist: (obj) => store.dispatch("PATCH_SETTINGS", { obj })
     });
     const home = createHomePage({
@@ -99,6 +104,8 @@ function createRendererPages({ Vuex, modifyState, runtime, components, version }
         detectInterface: getDefaultInterface,
         getPort,
         checkMixedPort: runtime.checkMixedPort,
+        readMixedPort: async (/** @type {string} */ home) =>
+            (await runtime.coreConfigRepository.load(home))["mixed-port"],
         openCoreLog: runtime.openCoreLog,
         startPacServer: async (/** @type {string} */ home) => {
             const result = await runtime.coreConfigRepository.startPac(home);
@@ -106,21 +113,22 @@ function createRendererPages({ Vuex, modifyState, runtime, components, version }
             return result;
         },
         refreshTapRuntime: (
-            /** @type {import("./refresh-types").RefreshView} */ vm,
-            /** @type {boolean|undefined} */ installed
+            /** @type {import("../features/profiles/profile-application-types").RefreshView} */ vm,
+            { installed, current, rebind }
         ) =>
             refreshTapAfterSetup(
                 vm,
                 {
+                    current,
+                    rebind,
                     hasTap: runtime.profileNetworkEffects.hasTap,
                     connectedStatus: connectionStatus.CONNECTED,
                     getLanguage: language
                 },
                 installed
             ),
-        downloadProfile: profileParser.downloadProfile,
-        net,
-        runMacCommand: runMacSystemProxyCommand,
+        downloadProfile,
+        macDns,
         getWlanInterfaces,
         mousetrap,
         cron,
@@ -128,9 +136,12 @@ function createRendererPages({ Vuex, modifyState, runtime, components, version }
         serviceActiveStatus: serviceModule.status.Active,
         getLanguage: language,
         invalidateRendererProfile: invalidateProfileRefresh,
+        reviewPendingProfile,
+        recheckRunningProfile,
+        verifyProfileSource,
         refreshRendererProfile: (
-            /** @type {import("./refresh-types").RefreshView} */ vm,
-            /** @type {import("./refresh-types").RefreshDependencies} */ dependencies
+            /** @type {import("../features/profiles/profile-application-types").RefreshView} */ vm,
+            /** @type {import("../features/profiles/profile-application-types").RefreshDependencies} */ dependencies
         ) =>
             refreshProfile(vm, {
                 ...dependencies,
@@ -138,24 +149,36 @@ function createRendererPages({ Vuex, modifyState, runtime, components, version }
             }),
         profileNetworkEffects: runtime.profileNetworkEffects,
         runMixin: runtime.runMixin,
-        prepareMixin: (/** @type {import("../features/mixin/mixin-preparation").MixinPreferences} */ settings) =>
-            mixinPreparation.prepare(settings),
+        prepareMixin: mixinPreparation.prepare.bind(mixinPreparation),
         runTrayScript: runtime.runTrayScript,
         startUserProcesses: runtime.startUserProcesses,
         profileFiles: runtime.profilesRepository,
+        verifySavedMixin: async (/** @type {string} */ code) => {
+            const saved = await runtime.settingsRepository.loadAsync(store.state.app.clashPath, undefined, true);
+            return Number(saved.mixinType) === 1 && saved.mixinCode === code;
+        },
         createRendererConfiguration: (/** @type {import("./configuration").ConfigurationView} */ vm) =>
             createRendererConfiguration(vm, {
                 profilesRepository: runtime.profilesRepository,
                 coreConfigRepository: runtime.coreConfigRepository
             }),
-        persistSelection,
+        saveProxyGroupSelection,
+        pendingProxySelectionTime,
         createTunRuntime: () => runtime.tun,
         createClashCoreRuntime: () => runtime.coreLifecycle,
         isMacOS: platform.isMacOS,
         isWindows: platform.isWindows
     });
 
-    const generalWorkflow = createGeneralPageWorkflow({
+    const general = createGeneralPage({
+        defineComponent,
+        Vuex,
+        components,
+        version,
+        openHome: (directory) => electron.ipcRenderer.invoke(IPC_CHANNELS.APPLICATION_FOLDER, "home", directory),
+        readCoreLog: runtime.readCoreLog,
+        scheduler,
+        getNetworkAddresses: runtime.getNetworkAddresses,
         getLanguage: language,
         path,
         moment,
@@ -202,30 +225,12 @@ function createRendererPages({ Vuex, modifyState, runtime, components, version }
         utilities: {
             updateYaml: utilities.updateYaml,
             showMessageBox: utilities.showMessageBox,
-            notify: (title, message, silent) => utilities.notify(title, message, { silent })
-        }
-    });
-    const general = createGeneralPage({
-        defineComponent,
-        Vuex,
-        getLanguage: language,
-        version,
-        workflow: generalWorkflow,
-        components,
-        shell: electron.shell,
-        openHome: (directory) => electron.ipcRenderer.invoke(IPC_CHANNELS.APPLICATION_FOLDER, "home", directory),
-        yaml,
-        readCoreLog: runtime.readCoreLog,
-        platform: { isMacOS: platform.isMacOS, isWindows: platform.isWindows },
-        utilities: {
+            notify: (title, message, silent) => utilities.notify(title, message, { silent }),
             buildTunConfig: (
                 /** @type {Parameters<typeof buildTunConfig>[0]} */ settings,
                 /** @type {unknown} */ coreType
-            ) => buildTunConfig(settings, runtime.processObject.platform, coreType),
-            showMessageBox: utilities.showMessageBox
-        },
-        scheduler,
-        getNetworkAddresses: runtime.getNetworkAddresses
+            ) => buildTunConfig(settings, runtime.processObject.platform, coreType)
+        }
     });
 
     const logs = createLogsPage({
@@ -300,36 +305,30 @@ function createRendererPages({ Vuex, modifyState, runtime, components, version }
         notify: utilities.notify,
         cloneJson: utilities.cloneJson
     });
-    const serverWorkflow = createServerPageWorkflow({
+    const server = createProfilesPage({
+        defineComponent,
+        Vuex,
         profileFiles: runtime.profilesRepository,
-        labels: language(),
         getLanguage: language,
         moment,
         yaml,
         electron,
         lodash,
         CancelToken: axios.CancelToken,
-        downloadProfile: profileParser.downloadProfile,
+        downloadProfile,
         runUserScript: scripts.run,
         profileScriptType: scripts.profileScriptType,
         scheduler,
         confirmOpenExternal: utilities.confirmOpenExternal,
         cloneJson: utilities.cloneJson,
         showMessageBox: utilities.showMessageBox,
-        formatBytes: utilities.formatBytes
-    });
-    const server = createServerPage({
-        defineComponent,
-        Vuex,
-        getLanguage: language,
-        workflow: serverWorkflow,
+        formatBytes: utilities.formatBytes,
         draggable,
         ProfileEditor,
         RuleEditor,
         Hint: components.Hint,
         qrcode,
-        shortenText: utilities.shortenText,
-        confirmOpenExternal: utilities.confirmOpenExternal
+        shortenText: utilities.shortenText
     });
 
     const connection = createConnectionsPage({

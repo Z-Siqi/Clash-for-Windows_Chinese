@@ -10,11 +10,14 @@ const { createTranslator } = require("../../../shared/core/i18n/language");
 /**
  * @typedef {{BrowserWindow:new(options:Record<string,unknown>)=>ShellWindow,
  * nativeTheme:{shouldUseDarkColors:boolean},path:Pick<typeof import('node:path'),'resolve'|'join'>,
- * preloadPath:string,staticRoot:string,isLinux:()=>boolean,app:{getVersion:()=>string,quit:()=>unknown},
+ * preloadPath:string,staticRoot:string,isLinux:()=>boolean,app:{getVersion:()=>string,quit:()=>unknown,isQuiting?:boolean},
  * dialog:{showMessageBox:(window:ShellWindow,options:Record<string,unknown>)=>Promise<{response:number}>},
  * platform?:NodeJS.Platform,url:string,getLanguage?:()=>{dashboardCrashed:()=>string,reloadDashboard:()=>string,
- * exitApplication:()=>string},onRelaunch:()=>void,
- * initializeRenderer?:(window:ShellWindow)=>void}} MainWindowDependencies
+ * dashboardIsolationFailed:()=>string,retryDashboard:()=>string,exitApplication:()=>string,
+ * checkSystemProxyOnExit:()=>string,checkDnsOnExit:()=>string},onRelaunch:()=>void,
+ * cleanupBlockedExit:()=>Promise<{proxy:boolean,dns:boolean}>,
+ * showStartupNotice:(options:Record<string,unknown>)=>Promise<{response:number}>,
+ * initializeRenderer?:(window:ShellWindow,onIsolationFailure:(current:()=>boolean)=>Promise<void>)=>void}} MainWindowDependencies
  */
 
 /** Owns one secured dashboard shell and the lifetime of its crash prompt. */
@@ -41,9 +44,7 @@ class MainWindowShell {
             preloadPath,
             staticRoot,
             isLinux,
-            app,
             platform = process.platform,
-            url,
             initializeRenderer
         } = this.#dependencies;
         /** @type {Record<string,unknown>} */
@@ -71,15 +72,64 @@ class MainWindowShell {
         if (isLinux()) options.icon = path.join(staticRoot, "imgs", "icon_512.png");
         const window = new BrowserWindow(options);
         this.#window = window;
-        initializeRenderer?.(window);
+        initializeRenderer?.(window, this.#isolationFailure);
         window.setMenu(null);
         this.#editShortcuts = installEditShortcuts(window.webContents, platform);
         window.webContents.on("will-navigate", (event) => event.preventDefault());
         window.webContents.on("render-process-gone", (_event, details) => this.rendererGone(details));
         window.on?.("closed", () => this.dispose());
-        window.loadURL(url, { userAgent: `ClashforWindows/${app.getVersion()}` });
+        this.#load(window);
         return window;
     }
+    /** @param {ShellWindow} window */
+    #load(window) {
+        const { url, app } = this.#dependencies;
+        return window.loadURL(url, { userAgent: `ClashforWindows/${app.getVersion()}` });
+    }
+    /** @param {()=>boolean} current */
+    #isolationFailure = async (current) => {
+        const window = this.#window;
+        const { app, showStartupNotice, getLanguage } = this.#dependencies;
+        const active = () => !this.#retired && !app.isQuiting && current();
+        if (!window || !active()) return;
+        const labels = getLanguage?.() ?? createTranslator(1);
+        try {
+            // The dashboard may still be hidden and has no working IPC.
+            const result = await showStartupNotice({
+                type: "error",
+                title: "Clash for Windows",
+                message: labels.dashboardIsolationFailed(),
+                buttons: [labels.retryDashboard(), labels.exitApplication()],
+                defaultId: 0,
+                cancelId: 1
+            });
+            if (!active()) return;
+            if (result.response === 0) {
+                await this.#load(window);
+                return;
+            }
+        } catch {
+            if (!active()) return;
+        }
+        const result = await this.#dependencies.cleanupBlockedExit().catch(() => ({ proxy: false, dns: false }));
+        if (!result.proxy || !result.dns) {
+            const message = [!result.proxy && labels.checkSystemProxyOnExit(), !result.dns && labels.checkDnsOnExit()]
+                .filter(Boolean)
+                .join("\n");
+            try {
+                await showStartupNotice({
+                    type: "warning",
+                    title: "Clash for Windows",
+                    message,
+                    buttons: [labels.exitApplication()]
+                });
+            } catch {
+                // A native dialog failure must not prevent an explicit exit.
+            }
+        }
+        app.isQuiting = true;
+        app.quit();
+    };
     /** @param {RendererExitDetails} details */
     rendererGone(details) {
         if (

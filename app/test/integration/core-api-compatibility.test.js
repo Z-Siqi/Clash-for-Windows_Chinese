@@ -8,7 +8,7 @@ const { copyNativeBinary, removeNativeFixture } = require("../fixtures/copy-nati
 const http = require("node:http");
 const net = require("node:net");
 const dgram = require("node:dgram");
-const { randomInt } = require("node:crypto");
+const { createHash, randomInt } = require("node:crypto");
 const os = require("node:os");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
@@ -22,12 +22,14 @@ const { isMixedPortAvailable } = require("../../main/src/main/core/network/mixed
 const { setManualMixedPort } = require("../../main/src/shared/core/network/manual-mixed-port");
 const { buildStore } = require("../fixtures/renderer-store");
 const { homePage } = require("../fixtures/home-page");
-const { persistSelection } = require("../../main/src/renderer/features/profiles/persist-selection");
+const { saveProxyGroupSelection } = require("../../main/src/renderer/features/profiles/proxy-group-preferences");
 const { profilePage, proxiesPage } = require("../fixtures/profile-pages");
 const yaml = require("../../main/node_modules/yaml");
 const { refreshProfile } = require("../../main/src/renderer/entry/refresh-profile");
 const { createRendererConfiguration } = require("../fixtures/renderer-configuration");
 const { createProfilesRepository } = require("../../main/src/shared/features/profiles/profiles-repository");
+const { createProfileDownloadClient } = require("../../main/src/renderer/core/native/profile-download-client");
+const { ProfilePreparation } = require("../../main/src/renderer/features/profiles/prepare-profile");
 const { createLatencyPolicy } = require("../../main/src/renderer/features/proxies/latency-policy");
 
 const root = path.resolve(__dirname, "../../..");
@@ -174,20 +176,27 @@ async function queryDns(port) {
         };
         socket.once("error", () => finish(false));
         socket.once("message", (message) => finish(message.readUInt16BE(0) === 0x4210 && message.readUInt16BE(6) > 0));
-        timer = setTimeout(() => finish(false), 250);
-        socket.send(query, port, "127.0.0.1");
+        // Sending on an unbound UDP socket would first bind it on every interface.
+        socket.bind(0, "127.0.0.1", () => {
+            timer = setTimeout(() => finish(false), 250);
+            socket.send(query, port, "127.0.0.1");
+        });
     });
 }
 
 async function verifyTapRollback(api) {
     const dnsPort = await freePort();
-    let activeSource = "dns: {enable: false}\nrules: ['MATCH,DIRECT']\n";
+    const sources = {
+        "base.yaml": "dns: {enable: false}\nrules: ['MATCH,DIRECT']\n",
+        "tap.yaml":
+            "interface-name: Ethernet\ndns: {enable: true, listen: ':53', enhanced-mode: fake-ip, nameserver: ['127.0.0.1:9']}\nrules: ['MATCH,REJECT']\n"
+    };
     let answered = false;
     const vm = {
         settings: { legacyTapMode: "enabled" },
         isTunEnable: false,
         isMixinEnable: false,
-        profiles: { index: 0, files: [{ time: "base.yaml" }] },
+        profiles: { index: 0, files: [{ time: "base.yaml" }, { time: "tap.yaml" }] },
         profilesPath: "virtual",
         confData: {},
         menuItems: [],
@@ -218,16 +227,15 @@ async function verifyTapRollback(api) {
         yaml,
         platform: "win32",
         messages: {},
-        readProfileSource: async () => activeSource,
+        readProfileSource: async (_directory, time) => sources[time],
         profileNetworkEffects: { hasTap: async () => true }
     };
     assert.equal((await refreshProfile(vm, deps)).success, true);
-    activeSource =
-        "interface-name: Ethernet\ndns: {enable: true, listen: ':53', enhanced-mode: fake-ip, nameserver: ['127.0.0.1:9']}\nrules: ['MATCH,REJECT']\n";
-    vm.profiles = { index: 0, files: [{ time: "tap.yaml" }] };
-    const result = await refreshProfile(vm, deps);
+    const result = await refreshProfile(vm, { ...deps, candidate: { time: "tap.yaml", directory: vm.profilesPath } });
     assert.equal(result.success, false);
-    assert.match(result.message, /simulated TAP route failure/);
+    assert.equal(answered, true, "the real DNS observation must precede the simulated failure");
+    assert.match(result.message, /TAP could not start/);
+    assert.doesNotMatch(result.message, /simulated TAP route failure/);
     assert.equal(result.rolledBack, true);
     assert.equal(result.restoredProfileTime, "base.yaml");
     assert.equal(vm.currentProfilePayload.dns.enable, false);
@@ -364,7 +372,7 @@ async function verifyFreshDefault(api, home, coreName) {
     assert.equal((await api.getRules()).data.rules.length, 0);
 }
 
-async function verifyCore(coreName, relativeBinary) {
+async function verifyCore(t, coreName, relativeBinary) {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), `cfw-${coreName}-`));
     const binary = copyNativeBinary(path.join(root, relativeBinary), home);
     const controllerPort = await freePort();
@@ -471,11 +479,22 @@ async function verifyCore(coreName, relativeBinary) {
                 'rules: ["MATCH,DIRECT"]'
             ].join("\n")
         );
+        const subscriptionUrl = "https://subscription.test/active";
         fs.writeFileSync(
             path.join(home, "list.yml"),
             JSON.stringify({
                 index: 0,
-                files: [{ time: "application.yaml", mode: "rule", selected: [{ name: "app-test", now: "REJECT" }] }]
+                files: [
+                    {
+                        time: "application.yaml",
+                        url: subscriptionUrl,
+                        mode: "rule",
+                        selected: [
+                            { name: "app-test", now: "REJECT" },
+                            { name: "retired", now: "DIRECT" }
+                        ]
+                    }
+                ]
             })
         );
         const { store } = buildStore({ home, controllerApi: api });
@@ -508,20 +527,42 @@ async function verifyCore(coreName, relativeBinary) {
             resetDNS() {},
             killSpawned() {},
             changeProfile: (payload) => store.dispatch("CHANGE_PROFILE", payload),
+            patchProfile: (payload) => store.dispatch("PATCH_PROFILE", payload),
             switchMode: (mode) => store.dispatch("setMode", { mode })
         };
         const onProfileApplied = () => store.commit("ADD_PROFILE_REFRESH_TIMES", { times: 1 });
         model.refreshProfile = bundledRefresh(process.platform, 1, onProfileApplied).bind(model);
         const dialogs = [];
+        // Only the host download is simulated. Resolve the identity, commit
+        // metadata and verify the file through the production renderer client.
+        const { downloadProfile } = createProfileDownloadClient({
+            store,
+            getLanguage: () => 1,
+            ipcRenderer: {
+                async invoke(_channel, { time, url }) {
+                    if (time !== "application.yaml" || url !== subscriptionUrl)
+                        throw Error("Unexpected subscription target");
+                    const content =
+                        "proxy-groups:\n  - name: updated-subscription\n    type: select\n    proxies: [DIRECT, REJECT]\nrules: []\n";
+                    fs.writeFileSync(path.join(home, time), content);
+                    return {
+                        result: { success: true, targetIndex: 0 },
+                        sourceDigest: createHash("sha256").update(content).digest("hex"),
+                        mutations: [
+                            { type: "CHANGE_PROFILE", payload: { profile: { time, url, subInfo: { download: 1 } } } }
+                        ]
+                    };
+                }
+            }
+        });
+        let indexOnly = true;
         const profilesUi = profilePage({
             store,
             parent: model,
             dialogs,
-            downloadProfile: async () => {
-                fs.writeFileSync(
-                    path.join(home, "application.yaml"),
-                    "proxy-groups:\n  - name: updated-subscription\n    type: select\n    proxies: [DIRECT, REJECT]\nrules: []\n"
-                );
+            downloadProfile: async (request) => {
+                if (!indexOnly) return downloadProfile(request);
+                fs.writeFileSync(path.join(home, "application.yaml"), "rules: ['MATCH,REJECT']\n");
                 return { success: true, targetIndex: 0 };
             }
         });
@@ -543,12 +584,24 @@ async function verifyCore(coreName, relativeBinary) {
             true
         );
         assert.equal(proxiesUi.proxyInMode.find((group) => group.name === "app-test").data.now, "REJECT");
-        await homePage({ persistSelection }).methods.persistSelectedProxy.call(model);
+        const persist = homePage({ saveProxyGroupSelection }).methods.persistSelectedProxy.bind(model);
+        assert.equal((await api.selectProxy("app-test", "DIRECT")).status, 204);
+        await persist("app-test", "DIRECT");
+        assert.equal(
+            store.state.app.profiles.files[0].selected.find((group) => group.name === "app-test").now,
+            "DIRECT"
+        );
+        assert.equal((await api.selectProxy("app-test", "REJECT")).status, 204);
+        await persist("app-test", "REJECT");
         const restarted = buildStore({ home }).store;
         await restarted.dispatch("LOAD_PROFILES");
         assert.equal(
             restarted.state.app.profiles.files[0].selected.find((group) => group.name === "app-test").now,
             "REJECT"
+        );
+        assert.equal(
+            restarted.state.app.profiles.files[0].selected.find((group) => group.name === "retired").now,
+            "DIRECT"
         );
 
         const mountedElement = proxiesUi.$el;
@@ -556,9 +609,30 @@ async function verifyCore(coreName, relativeBinary) {
         await store.dispatch("SAVE_SETTINGS_OBJECT", {
             obj: { ...store.state.app.settings, selectAfterUpdated: false }
         });
+        const previousRevision = store.state.app.profileRefreshTimes;
+        const prepare = t.mock.method(ProfilePreparation.prototype, "prepare");
+        const writes = () => apiCalls.filter(([method, url]) => method === "put" && url === "/configs").length;
+        const originalWrites = writes();
+        assert.equal(await profilesUi.updateConfig({ url: subscriptionUrl, selectAfterUpdated: false }), true);
+        assert.equal(prepare.mock.callCount(), 0, "no preparation for an unverified subscription");
+        assert.equal(writes(), originalWrites, "no application request for an unverified subscription");
         assert.equal(
-            await profilesUi.updateConfig({ url: "https://subscription.test/active", selectAfterUpdated: false }),
-            true
+            store.state.app.profileRefreshTimes,
+            previousRevision,
+            "an index alone cannot identify a download"
+        );
+        assert.equal(store.state.app.currentProfilePayload["proxy-groups"][0].name, "app-test");
+        indexOnly = false;
+        const beforeUpdate = apiCalls.length;
+        assert.equal(await profilesUi.updateConfig({ url: subscriptionUrl, selectAfterUpdated: false }), true);
+        assert.equal(prepare.mock.callCount(), 1, "one preparation for a verified subscription");
+        assert.equal(writes(), originalWrites + 1, "one application request for a verified subscription");
+        prepare.mock.restore();
+        assert.equal(store.state.app.profiles.files[0].subInfo.download, 1);
+        assert.equal(
+            store.state.app.profileRefreshTimes,
+            previousRevision + 1,
+            "the active subscription must produce one new application before the Proxies view refreshes"
         );
         const refreshDeadline = Date.now() + 3000;
         while (
@@ -568,8 +642,14 @@ async function verifyCore(coreName, relativeBinary) {
             await new Promise((resolve) => setTimeout(resolve, 20));
         }
         assert.equal(
+            proxiesUi.proxies.some((group) => group.name === "updated-subscription"),
+            true,
+            "the refreshed group must reach the page data before the deadline"
+        );
+        assert.equal(
             proxiesUi.proxyInMode.some((group) => group.name === "updated-subscription"),
-            true
+            true,
+            "the refreshed group must be visible in the active mode"
         );
         assert.equal(
             proxiesUi.proxyInMode.some((group) => group.name === "app-test"),
@@ -578,6 +658,14 @@ async function verifyCore(coreName, relativeBinary) {
         assert.equal(proxiesUi.$el, mountedElement);
         assert.ok(mountedElement.isConnected);
         assert.equal(store.state.app.profiles.index, 0);
+        // The subscription removed the old group, but its target still exists.
+        // Keep the saved preference without sending a selection to a missing group.
+        assert.equal(store.state.app.profiles.files[0].selected.find(({ name }) => name === "app-test").now, "REJECT");
+        assert.equal(
+            apiCalls.slice(beforeUpdate).some(([method, url]) => method === "put" && url === "/proxies/app-test"),
+            false
+        );
+        assert.equal(model.profileActivation.warnings?.length || 0, 0);
         const successfulRevision = store.state.app.profileRefreshTimes;
 
         // Exercise malformed YAML and core-level validation through the actual click handlers.
@@ -591,8 +679,12 @@ async function verifyCore(coreName, relativeBinary) {
         await profilesUi.handleProfileClick(1);
         assert.equal(dialogs.length, 1);
         assert.equal(dialogs[0].type, "error");
-        assert.match(dialogs[0].detail, /Error:/);
-        assert.equal(store.state.app.profiles.index, -1);
+        assert.match(dialogs[0].detail, /YAML.*\(line \d+, column \d+\)$/);
+        assert.doesNotMatch(dialogs[0].detail, /^Error:/);
+        assert.equal(store.state.app.profiles.index, 0);
+        assert.equal(yaml.parse(fs.readFileSync(path.join(home, "list.yml"), "utf8")).index, 0);
+        assert.equal(model.profileActivation.runningTime, "application.yaml");
+        assert.equal(model.profileActivation.phase, "failed");
         assert.equal(
             apiCalls.filter(([method, url]) => method === "put" && url === "/configs").length,
             writesBeforeSyntaxError
@@ -600,7 +692,10 @@ async function verifyCore(coreName, relativeBinary) {
         await profilesUi.handleProfileClick(2);
         assert.equal(dialogs.length, 2);
         assert.ok(dialogs[1].detail.length > 0);
-        assert.equal(store.state.app.profiles.index, -1);
+        assert.equal(store.state.app.profiles.index, 0);
+        assert.equal(yaml.parse(fs.readFileSync(path.join(home, "list.yml"), "utf8")).index, 0);
+        assert.equal(model.profileActivation.runningTime, "application.yaml");
+        assert.equal(model.profileActivation.phase, "failed");
         assert.equal(profilesUi.loadingProfileIndex.length, 0);
         assert.equal(
             apiCalls.filter(([method, url]) => method === "put" && url === "/configs").length,
@@ -686,8 +781,8 @@ for (const coreName of ["clash", "mihomo"]) {
         {
             skip: !platformTargets
         },
-        async () => {
-            await verifyCore(coreName, platformTargets[coreName]);
+        async (t) => {
+            await verifyCore(t, coreName, platformTargets[coreName]);
         }
     );
 }

@@ -1,5 +1,6 @@
 // @ts-check
 "use strict";
+const { registerQuitCleanup } = require("../../core/native/quit-cleanup");
 
 const { DashboardDocumentLifetime } = require("../../core/native/dashboard-document-lifetime");
 const { IPC_CHANNELS } = require("../../../shared/core/ipc/contracts");
@@ -69,7 +70,7 @@ function registerPowerSaveIpc(dependencies) {
     dependencies.ipcMain.handle(IPC_CHANNELS.POWER_SAVE_BLOCKER, (_event, operation, ...args) =>
         blockers.execute(operation, args)
     );
-    dependencies.app?.once("will-quit", () => blockers.close());
+    if (dependencies.app) registerQuitCleanup(dependencies.app, () => blockers.close());
     return blockers;
 }
 module.exports = { registerPowerSaveIpc, DashboardSleepBlockers };

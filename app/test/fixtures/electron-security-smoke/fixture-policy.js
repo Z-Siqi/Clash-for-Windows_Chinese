@@ -153,6 +153,10 @@ function createFixturePolicy({
             typeof electron.app[key] === "function" ? electron.app[key].bind(electron.app) : undefined
         ])
     );
+    app.listeners = (event) => {
+        assert.equal(event, "will-quit", "GUI fixture permits only the will-quit listener query");
+        return electron.app.listeners(event);
+    };
     app.commandLine = restricted(
         {
             getSwitchValue(name) {

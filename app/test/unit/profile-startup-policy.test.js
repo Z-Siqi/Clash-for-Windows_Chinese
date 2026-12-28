@@ -22,7 +22,7 @@ test("missing or empty SSID strategies restore saved defaults instead of parsing
             confData: {},
             setMatchedSSID: (value) => effects.push(value),
             changeIsMixinEnable: (value) => effects.push(value),
-            chagneIsTunEnable: (value) => effects.push(value),
+            changeIsTunEnable: (value) => effects.push(value),
             $setSystemProxy: async (value) => {
                 effects.push(value);
                 return true;

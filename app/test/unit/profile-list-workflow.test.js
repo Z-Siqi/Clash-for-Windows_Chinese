@@ -9,7 +9,7 @@ const {
 const {
     ProfileStateTransitions
 } = require("../../main/src/renderer/features/application-state/profile-state-transitions");
-const { createServerPageWorkflow } = require("../../main/src/renderer/features/profiles/server-page-workflow");
+const { createProfilesPageOptions } = require("../../main/src/renderer/features/profiles/profiles-page-options");
 
 function deferred() {
     let resolve;
@@ -22,8 +22,7 @@ function deferred() {
 function fixture() {
     const dialog = deferred();
     const labels = new Proxy({}, { get: (_target, key) => () => String(key) });
-    const workflow = createServerPageWorkflow({
-        labels,
+    const workflow = createProfilesPageOptions({
         getLanguage: () => labels,
         moment: () => ({}),
         showMessageBox: () => dialog.promise
@@ -153,6 +152,20 @@ test("drag binding preserves selected identity and leaves an unselected list uns
         assert.equal(f.state.profiles.index, index === 0 ? 1 : -1);
         assert.equal(f.view.dragSelectedName, "");
     }
+});
+
+test("a refused reorder after an unknown startup write exposes only the localized failure", async () => {
+    const f = dragFixture(0);
+    const warnings = [];
+    f.view.$alert = ({ content }) => warnings.push(content);
+    f.state.profileSelectionUnconfirmed = true;
+    f.repository.loadAsync = async () => {
+        throw Error("private-read");
+    };
+    f.binding.value = [...f.binding.value].reverse();
+    await assert.rejects(f.reordered(), { code: "CFW_PROFILE_SELECTION_UNKNOWN" });
+    assert.deepEqual(warnings, ["profileUpdateFail\nprofileStartupUnknown"]);
+    assert.equal(f.state.profiles.files[f.state.profiles.index].time, "one.yml");
 });
 
 test("drag queued behind deletion does not restore the removed selected profile", async () => {

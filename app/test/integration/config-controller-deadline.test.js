@@ -19,6 +19,30 @@ const { refreshProfile } = require("../../main/src/renderer/entry/refresh-profil
 const { createTranslator } = require("../../main/src/shared/core/i18n/language");
 const { createLoopbackHttpAgent } = require("../fixtures/loopback-http-agent");
 
+function controllerClient(transport) {
+    const host = createClashApi({ getClient: () => transport });
+    const sender = { mainFrame: {} },
+        event = { sender, senderFrame: sender.mainFrame };
+    let handler;
+    registerClashApiIpc({
+        ipcMain: {
+            on() {},
+            handle(_channel, action) {
+                handler = action;
+            }
+        },
+        getMainWindow: () => ({ webContents: sender }),
+        clashApi: host
+    });
+    return createClashApiClient({
+        isReady: () => true,
+        ipcRenderer: {
+            invoke: (_channel, operation, request) => handler(event, operation, request),
+            send() {}
+        }
+    });
+}
+
 async function checkToggleDeadline(t, scenario) {
     let enabled = false,
         entered;
@@ -65,27 +89,7 @@ async function checkToggleDeadline(t, scenario) {
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
     const transport = createAxiosClient({ axios, controllerPort: server.address().port });
     transport.defaults.httpAgent = createLoopbackHttpAgent(t);
-    const host = createClashApi({ getClient: () => transport });
-    const sender = { mainFrame: {} },
-        event = { sender, senderFrame: sender.mainFrame };
-    let handler;
-    registerClashApiIpc({
-        ipcMain: {
-            on() {},
-            handle(_channel, action) {
-                handler = action;
-            }
-        },
-        getMainWindow: () => ({ webContents: sender }),
-        clashApi: host
-    });
-    const api = createClashApiClient({
-        isReady: () => true,
-        ipcRenderer: {
-            invoke: (_channel, operation, request) => handler(event, operation, request),
-            send() {}
-        }
-    });
+    const api = controllerClient(transport);
     const alerts = [],
         page = homePage({
             runtimeProcess: { platform: "win32", arch: "x64" },
@@ -117,7 +121,7 @@ async function checkToggleDeadline(t, scenario) {
             ...page.methods,
             updateTrayIcon() {},
             async killSpawned() {},
-            chagneIsTunEnable({ isTun }) {
+            changeIsTunEnable({ isTun }) {
                 this.isTunEnable = isTun;
             },
             changeIsMixinEnable({ isMixin }) {
@@ -180,5 +184,49 @@ describe("full-configuration controller deadlines", { concurrency: true }, () =>
             { timeout: 45000 },
             (t) => checkToggleDeadline(t, scenario)
         );
+    }
+});
+
+test("saved profile retries keep independent timeouts through the gateway and Axios", async (t) => {
+    let now = Date.now();
+    t.mock.method(Date, "now", () => now);
+    for (const provider of [false, true]) {
+        const transport = createAxiosClient({ axios, controllerPort: 9090 });
+        const timeouts = [],
+            waits = [];
+        // Skip only the physical wait. Observe the merged request at the Axios
+        // adapter and advance the clock by the entire timeout on every loss.
+        transport.defaults.adapter = async ({ timeout }) => {
+            timeouts.push(timeout);
+            now += timeout;
+            throw Object.assign(Error("timeout"), { code: "ECONNABORTED" });
+        };
+        const profiles = { index: 0, files: [{ time: "local.yml" }] };
+        const page = homePage({
+            refreshRendererProfile: refreshProfile,
+            getLanguage: () => createTranslator(1),
+            profileFiles: {
+                loadAsync: async () => profiles,
+                readProfile: async () =>
+                    provider ? "proxy-providers: { local: {type: file, path: local.yml} }" : "rules: []"
+            },
+            profileNetworkEffects: { hasTap: () => false },
+            sleep: async (ms) => waits.push(ms)
+        });
+        const vm = {
+            ...page.data(),
+            isInitializing: false,
+            isLaunching: false,
+            profiles,
+            profilesPath: "virtual",
+            settings: { proxyCore: "mihomo", legacyTapMode: "disabled" },
+            confData: {},
+            clashApi: controllerClient(transport)
+        };
+        const result = await page.methods.refreshProfile.call(vm, { network: true });
+        assert.deepEqual(timeouts, [provider ? 300000 : 60000, 10000, 10000, 10000]);
+        assert.deepEqual(waits, [1000, 2000, 8000]);
+        assert.equal(result.coreState, "unknown");
+        assert.equal(vm.profileApplyCount, 0);
     }
 });

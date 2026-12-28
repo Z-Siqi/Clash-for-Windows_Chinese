@@ -1,10 +1,13 @@
 "use strict";
 
+// Node 18 exposes Web Crypto through node:crypto; Electron supplies it globally.
+if (!globalThis.crypto) globalThis.crypto = require("node:crypto").webcrypto;
+
 const { mountState, Vue } = require("./vue-state");
 const { homeWorkflow, homeProvider } = require("./home-workflow");
 
 const { rendererLanguage } = require("./renderer-harness");
-const { createServerPageWorkflow } = require("../../main/src/renderer/features/profiles/server-page-workflow");
+const { createProfilesPageOptions } = require("../../main/src/renderer/features/profiles/profiles-page-options");
 const { createProxiesPage } = require("../../main/src/renderer/features/proxies/page");
 const { defineComponent } = require("../../main/src/renderer/features/renderer-ui/component");
 const Vuex = require("vuex");
@@ -15,15 +18,16 @@ const EmptyComponent = { render: () => Vue.h("span") };
 function profilePage({
     store,
     parent,
+    profileFiles,
     dialogs,
     locale = 1,
     downloadProfile = async () => ({}),
     respondToDialog = async () => ({ response: 0 })
 }) {
     parent.requestProfileSelection ||= (action) => action();
+    parent.changeProfileIndex ||= (payload) => store.dispatch("CHANGE_PROFILES_INDEX", payload);
     const labels = rendererLanguage()(locale);
-    const { methods } = createServerPageWorkflow({
-        labels,
+    const { methods } = createProfilesPageOptions({
         getLanguage: () => labels,
         moment: () => ({
             locale() {
@@ -38,8 +42,9 @@ function profilePage({
         path: {},
         electron: {},
         lodash: {},
-        CancelToken: class {},
+        CancelToken: require("../../main/node_modules/axios").CancelToken,
         downloadProfile,
+        profileFiles,
         runUserScript() {},
         profileScriptType: "profile",
         scheduler: {},
@@ -62,6 +67,12 @@ function profilePage({
         get pfs() {
             return store.state.app.profiles;
         },
+        get profiles() {
+            return store.state.app.profiles.files;
+        },
+        get profilesPath() {
+            return store.state.app.profilesPath;
+        },
         get settings() {
             return store.state.app.settings;
         },
@@ -75,7 +86,7 @@ function profilePage({
     };
 }
 
-function proxiesPage(store, locale = 1, reactive = false) {
+function proxiesPage(store, locale = 1, reactive = false, home) {
     const labels = rendererLanguage()(locale);
     const page = createProxiesPage({
         defineComponent,
@@ -104,7 +115,7 @@ function proxiesPage(store, locale = 1, reactive = false) {
                     settings: () => store.state.app.settings
                 }
             },
-            { store, provide: homeProvider() }
+            { store, provide: homeProvider(home) }
         );
     }
     return {

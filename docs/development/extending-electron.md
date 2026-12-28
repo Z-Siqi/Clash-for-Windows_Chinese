@@ -29,6 +29,35 @@ workers intentionally retain Node capabilities for saved user scripts; this is
 not an operating-system sandbox. Preload and native host exceptions must remain
 explicit rather than being added to renderer code.
 
+### Trace a page action
+
+The router's child path can differ from the label. For example,
+`/home/server` shows Profiles. Check `renderer/features/application-state/menu-items.js`
+for the translation key and `renderer/entry/create-pages.js` for the
+component factory. Existing paths and local-storage key strings are persisted.
+
+For General, search for `handleHomeDirectoryOpen` in
+`renderer/features/clash-core/general-page.template.html`. The implementation
+in `general-navigation-actions.js` calls the injected `openHome` operation.
+Only an empty string from `shell.openPath` means success. Other results and
+rejections show one localized error if the view is still current. The error
+view in `general-page.js` calls the same operation when it has a path but
+does not use that feedback handler.
+
+For the active data directory, follow `renderer/features/home/startup-environment.js`.
+Home uses the host's portable-data probe to select `data` beside the executable
+or `.config/clash` under the user's home and publishes `clashPath`. The renderer
+entry binds the folder request. The main process checks allowed locations
+and document ownership. Its list of allowed locations alone cannot tell a
+tray action which one is active.
+
+Page options compose Vue handlers within each feature. A short action can
+live next to its method. A controller is useful when decisions span several
+steps, as in `general-config-controller.js`. The General page session tracks
+a particular view's lifetime and in-flight actions. Keep a second window or
+a newly mounted view independent. Resist adding a registry entry, a second
+forwarder or a new class for a single local event.
+
 ## Give each operation a lifetime
 
 Before adding a class, decide who creates it and what ends its work. A user can
@@ -165,7 +194,7 @@ const status = createStatusPage({
 
 Add `"status"` to the child path list in
 `renderer/features/renderer-ui/router.js`. The existing list gives new child
-routes the retained-page policy. Mount the page in jsdom with a reactive fake
+routes the retained-page policy. The existing Logs route is an exception. Mount the page in jsdom with a reactive fake
 status and translator. Extend `app/test/integration/renderer-foundation.test.js`
 to verify that the production router resolves `/home/status`, including its
 keep-alive metadata. A sidebar entry also needs `/home/status` in the menu state
@@ -183,7 +212,7 @@ git diff --check
 Run the [controlled source smoke](local-runtime.md) for Electron layout and
 isolation checks. Use platform-sensitive UI tests for platform-only controls.
 
-## Ten common change paths
+## Feature and regression index
 
 Source paths below are relative to `app/main/src/`; test paths are relative to
 `app/test/`. These are entry points for focused regression coverage, not a
@@ -192,21 +221,63 @@ substitute for the final `npm test` gate.
 | Change | Source owners and required checks | Useful regression files |
 | --- | --- | --- |
 | Route or page | Renderer feature factory, `renderer/entry/create-pages.js`, `renderer/features/renderer-ui/router.js`; verify fallback, keep-alive and cleanup. | `integration/renderer-foundation.test.js`, the owning page test |
-| Saved setting and its control | Edit the default in `shared/features/settings/settings-defaults.js` and the control in `renderer/features/settings/sections/<name>-section.template.html`. A new category also needs a catalog entry and a renderer in `section-registry.js`. Preserve saved values and publish the result after the write succeeds. | `unit/settings-defaults.test.js`, `unit/settings-persistence.test.js`, `unit/settings-page-render.test.js` |
+| Saved setting and its control | Check `renderer/core/storage/application-settings.d.ts` for the preference type. Edit the default in `shared/features/settings/settings-defaults.js` and the control in `renderer/features/settings/sections/<name>-section.template.html`. A new category also needs a catalog entry and a renderer in `section-registry.js`. Preserve saved values and publish the result after the write succeeds. | `unit/settings-defaults.test.js`, `unit/settings-persistence.test.js`, `unit/settings-page-render.test.js` |
 | Controller or native IPC capability | For controller operations, extend `shared/core/network/clash-api.js` and `clash-api-contract.js`, `main/entry/register-clash-api-ipc.js`, and `renderer/core/native/clash-api-client.js` as needed. Native operations get a fixed host-owned handler/client. Test frame authorization, cancellation and bounded public errors. | `unit/clash-api-ipc.test.js`, `unit/native-admin-ipc.test.js` |
-| Profile parser or download policy | `workers/utility/features/profiles/`, shared download policy and the host's fixed worker composition; test parser order, rejected documents, size/time limits and atomic replacement. | `unit/profile-parser.test.js`, `unit/profile-download-policy.test.js`, `unit/profile-download-ipc.test.js` |
+| Scheduled subscription updates | `renderer/features/home/startup-adapter.js` schedules both the first check and the one-minute interval. `profile-update-controller.js` decides which subscriptions are due. `event-subscriptions.js` binds events and owns timer cleanup. | `unit/home-startup-controller.test.js`, `unit/home-profile-update.test.js`, `unit/home-event-subscriptions.test.js` |
+| Profiles and manual refresh | `renderer/features/profiles/profiles-page-options.js`, `profile-download-controller.js` and `profile-application-session.js`. Check an unsuccessful transfer, a changed target and a successful transfer followed by a rejected apply. | `integration/profiles-page.test.js`, `integration/subscription-feedback.test.js`, `integration/profile-switch-races.test.js` |
+| Graphical YAML editor | In `renderer/features/profiles/`, follow `profile-editor-page.js` to `profile-document-session.js` for file reads and writes and `profile-config-reader.js` for validation. Check references after renaming or deleting a node. | `unit/profile-references.test.js` |
+| Wake and reconnect | In `renderer/features/home/`, trace `isAppSuspend` in `profile-watch-options.js` to `resumed()` in `profile-observers.js` and the readiness probe in `core-run-controller.js`. For repeated file notifications, follow `captureFileReview` from `profile-file-monitor.js` to the [conditional profile read](ipc-contracts.md#conditional-writes-and-notifications). | `unit/home-profile-observers.test.js`, `wakeFixture` and the file burst tests in `integration/profile-switch-races.test.js` |
+| Tray menus | `main/entry/start-application.js` supplies `trayActions` to both menus. In `main/features/tray/`, `build-context-menu.js` and `build-static-tray-menu.js` share `buildMoreItems` from `tray-menu-items.js`. Keep each menu's own state, order, labels and callbacks. | `unit/tray-menu.test.js`, `unit/tray-localization.test.js` |
+| Local YAML and profile application | `renderer/features/profiles/prepare-profile.js` checks the mapping before submission. See [application outcomes](../architecture/electron.md#applying-a-profile-and-refreshing-pages). | `unit/profile-application.test.js`, `integration/profile-switch-races.test.js` |
+| Download policy and errors | `workers/utility/features/profiles/profile-download-plan.js`, `shared/core/network/profile-download-failure.js` and `main/features/profiles/profile-download-commit.js`. Check parser order, rejected documents, size/time limits and atomic replacement. | `unit/profile-parser.test.js`, `unit/profile-download-policy.test.js`, `unit/profile-download-ipc.test.js`, `integration/profile-worker-commit.test.js` |
 | Connections processing | `shared/features/connections/connection-model.js`, `workers/browser/connections-worker.js`, renderer connection client/page; preserve bounded visible results and pending updates. | `unit/connection-model.test.js`, `unit/connections-worker-boundary.test.js`, `integration/connections-worker.test.js` |
 | Saved script execution | `workers/utility/features/scripts/`, `main/features/scripts/register-user-script-ipc.js`; keep saved-source ownership, fixed utility entry, deadlines and named context operations. | `unit/user-script-runner.test.js`, `unit/user-script-ipc.test.js` |
 | Theme or component appearance | Edit owned files under `renderer/styles/theme`, `components` or `features`; preserve cascade position, scope attributes and relative URLs. | `architecture/styles.test.js`, affected component/page test, real renderer visual check |
 | Localized label | Both catalogs under `shared/core/i18n/locales/`; read through the production translator during render or computation so language changes preserve drafts. Register intentional additions in the catalog preservation test instead of replacing baseline hashes. | `unit/i18n.test.js`, `integration/i18n-hotload.test.js` |
-| Core selection or lifecycle | `shared/core/clash-core/` policies, host `main/features/clash-core/` and service composition; preserve Mihomo defaults, saved Clash choices, explicit shared data directory and packaged allow-lists. | `unit/core-capabilities.test.js`, `unit/service-mode.test.js`, `integration/core-api-compatibility.test.js` |
+| Core selection or lifecycle | `shared/core/clash-core/` policies, host `main/features/clash-core/` and service composition; preserve Mihomo defaults, saved Clash choices, explicit shared data directory and packaged allow-lists. | `unit/core-capabilities.test.js`, `unit/service-mode.test.js`, `integration/core-api-compatibility.test.js` and [launch and helper checks](native-dependencies.md#service-helper-ownership) |
 | Package assets or runtime paths | `main/entry/resolve-runtime-paths.js`, `scripts/build/build-renderer.js`, `scripts/build/package-application.js`; check both development and ASAR paths, generated assets and resource URL bases. | `unit/package-layout.test.js`, `unit/package-application.test.js`, `unit/sandboxed-renderer-loader.test.js` |
 
-For a boolean setting, a default such as `settings.showExampleBadge !== false`
-preserves an explicit opt-out. Add coverage for absent, true and false values,
-failed persistence and the actual control callback. UI-only settings should not
-acquire a new IPC channel when the existing settings repository already owns the
-write.
+### Choosing where a preference belongs
+
+Keep durable GUI defaults in `shared/features/settings/settings-defaults.js`.
+For instance, a default-on boolean should preserve a saved `false`. Test
+absent, enabled and disabled values, failed persistence and the control's
+actual callback. Verify the saved value with a fresh store. A browser cache
+key in `renderer/features/settings/local-storage-keys.js` has a separate
+lifetime. Reuse the existing settings repository for ordinary UI settings.
+
+For an ordinary template switch, `switchControl` in
+`renderer/features/settings/render-helpers.js` binds a callback that assigns
+`viewModel.settings[key]`. `renderer/entry/global-mixin.js` supplies the proxy
+from `renderer/features/settings/settings-proxy.js`. Allowed edits go through
+`PATCH_SETTINGS` in `renderer/entry/create-renderer-store.js`.
+`renderer/features/application-state/settings-state-controller.js` queues writes
+and commits `SET_SETTINGS_OBJECT` after a confirmed save in the current directory.
+On rejection the proxy calls the mixin's `reportSettingsSaveFailure`.
+See `integration/settings-page.test.js` for controls and
+`integration/renderer-store.test.js` for queued edits and failed saves.
+
+If a network setting can interfere with a pending operation, review
+`renderer/features/settings/proxy-operation-guards.js` and test a control
+opened before the busy period. The main process still owns authorization.
+See [preference persistence](../architecture/electron.md#settings-files-and-background-jobs)
+for the distinction between a failed write, an unknown result and a first edit.
+
+### Subscription feedback
+
+Selecting a local profile uses its saved file without starting a subscription
+download. A successful download can trigger a separate application attempt.
+`renderer/entry/create-pages.js` supplies `downloadProfile` to Profiles and Home.
+
+- On a manual HTTP failure, `renderer/features/profiles/profile-download-controller.js`
+  calls `$alert` for the active request. `profiles-page-options.js` supplies the
+  sanitized message. `integration/security-settings.test.js` checks a loopback
+  HTTPS 404 directly and through a CONNECT proxy.
+- For scheduled checks, follow `renderer/features/home/profile-update-controller.js`
+  through `profile-update-adapter.js` to `reportFailure` in `runtime-composition.js`.
+  It logs a generic warning and calls `notify`. `renderer/features/renderer-ui/native-actions.js`
+  checks `showNotifications` before creating a `Notification`.
+  See `integration/subscription-feedback.test.js` for both preference values.
 
 ## Source, output and validation
 
@@ -228,6 +299,10 @@ For example, the General section binds its notification switch with
 key to build the Vue props and event handlers. For an action that must pause
 during proxy changes, pass `true` as the third argument to `actionControl`.
 List its method in `proxy-operation-guards.js` so direct calls follow the same rule.
+
+Home's `startTime` comes from `renderer/features/home/startup-environment-adapter.js`.
+The traffic display measures elapsed time for this renderer session. Reloading
+the dashboard resets it even if the main process is still running.
 
 Each call to `startRenderer` owns its IPC subscriptions, scheduler and Monaco
 registrations. The root releases these resources after its children unmount.

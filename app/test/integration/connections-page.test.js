@@ -84,6 +84,47 @@ test("Connections page: extracted owner sorts, filters and formats connection da
     assert.equal(page.components.ConnectionInfoView.__scopeId, "data-v-947c6bac");
 });
 
+test("the smoke must wait for copyable details of the selected connection", async () => {
+    const {
+        waitForConnectionCopy,
+        waitForAuditCondition
+    } = require("../fixtures/electron-security-smoke/interaction-audit");
+    const writes = [];
+    const page = createPage({ clipboard: { writeText: (text) => writes.push(text) } });
+    const details = mountView(page.components.ConnectionInfoView, {
+        props: { connection: null, formatSpeed: () => "" },
+        store: Vuex.createStore({ getters: { theme: () => "dark" } })
+    });
+    const [selected, other] = largeConnections(2);
+    const selection = {};
+    page.methods.handleItemSelected.call(selection, selected);
+    await Vue.nextTick();
+    assert.ok(details.vm.$el.querySelector(".content-list"));
+    assert.equal(details.vm.$el.querySelector(".item-value > div"), null);
+    let checks = 0;
+    const copy = await waitForConnectionCopy(selection, details.vm, async (button, label) => {
+        assert.equal(label, "connection copy");
+        assert.ok(!button());
+        await details.setProps({ connection: other });
+        assert.ok(details.vm.$el.querySelector(".item-value > div"));
+        assert.ok(!button());
+        await details.setProps({ connection: selected });
+        assert.ok(button());
+        checks++;
+    });
+    assert.equal(checks, 1);
+    assert.ok(copy, "connection copy");
+    copy.click();
+    assert.deepEqual(writes, [selected.metadata.host]);
+    await details.setProps({ connection: null });
+    assert.ok(details.vm.$el.querySelector(".item-value > div"), "closed rows retain their last rendered details");
+    await assert.rejects(
+        waitForConnectionCopy(selection, details.vm, (button, label) => waitForAuditCondition(button, label, 0)),
+        /Interaction audit: connection copy/
+    );
+    assert.deepEqual(writes, [selected.metadata.host]);
+});
+
 test("Connections page: stream lifecycle delegates raw snapshots and ignores retired sockets", () => {
     let messageHandler;
     let terminated = 0;

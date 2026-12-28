@@ -2,6 +2,8 @@
 "use strict";
 const { IPC_CHANNELS } = require("../../../shared/core/ipc/contracts");
 const { bindClientMethods, unwrapResponse, responseRecord } = require("./client-support");
+const { RequestIds } = require("./request-ids");
+/** @typedef {{id:number,observed:boolean,replacementPending?:boolean,state:"writing"|"written"|"queued",claim:()=>boolean}} EditorWrite */
 /** @typedef {import("../../../shared/core/ipc/contracts").ProfileEntry} ProfileEntry */
 /** @typedef {import("../../../shared/core/ipc/contracts").ProfileList} ProfileList */
 /** @typedef {ReturnType<typeof import("../../../shared/core/native/operation-activity").createOperationActivity>} OperationActivity */
@@ -32,18 +34,22 @@ class SettingsRepositoryClient {
             release?.();
         }
     }
-    /** @param {string} home @param {(language:unknown)=>unknown} [onProfileLanguage] */
-    async loadAsync(home, onProfileLanguage) {
-        return this.#settings(await this.#async("settings-load", { home }), onProfileLanguage);
+    /** @param {string} home @param {(language:unknown)=>unknown} [onProfileLanguage] @param {boolean} [requireReadable] */
+    async loadAsync(home, onProfileLanguage, requireReadable) {
+        return this.#settings(
+            await this.#async("settings-load", requireReadable ? { home, requireReadable } : { home }),
+            onProfileLanguage
+        );
     }
-    /** @param {string} home @param {Record<string,unknown>} settings @returns {Promise<void>} */
-    async saveAsync(home, settings) {
-        await this.#async("settings-save", { home, settings });
+    /** @param {string} home @param {Record<string,unknown>} settings @param {boolean} [createOnly] @returns {Promise<void>} */
+    async saveAsync(home, settings, createOnly) {
+        await this.#async("settings-save", createOnly ? { home, settings, createOnly } : { home, settings });
     }
 }
 class ProfilesRepositoryClient {
     #deps;
-    /** @type {{ready:Promise<void>,close:()=>Promise<void>}|undefined} */
+    #editIds = new RequestIds();
+    /** @type {{ready:Promise<void>,close:()=>Promise<void>,directory:string,edits:Map<string,EditorWrite>,onChange:(filename:string,shouldApply?:()=>boolean)=>unknown}|undefined} */
     #watch;
     /** @param {RepositoryDependencies} dependencies */
     constructor(dependencies) {
@@ -55,7 +61,9 @@ class ProfilesRepositoryClient {
             "removeAsync",
             "openDirectory",
             "readProfile",
+            "reviewProfile",
             "writeProfile",
+            "claimEdit",
             "createLocal",
             "importDialog",
             "deleteProfile",
@@ -115,9 +123,9 @@ class ProfilesRepositoryClient {
     loadAsync(profilesPath) {
         return this.#index("load", profilesPath);
     }
-    /** @param {string} profilesPath @param {ProfileList} profiles @returns {Promise<void>} */
-    saveAsync(profilesPath, profiles) {
-        return this.#index("save", profilesPath, { profiles });
+    /** @param {string} profilesPath @param {ProfileList} profiles @param {import("../../../shared/features/profiles/profiles-repository").PreviousSelection} [previous] @returns {Promise<void>} */
+    saveAsync(profilesPath, profiles, previous) {
+        return this.#index("save", profilesPath, previous === undefined ? { profiles } : { profiles, previous });
     }
     /** @param {string} profilesPath @param {string} time @returns {Promise<ProfileList>} */
     removeAsync(profilesPath, time) {
@@ -131,9 +139,65 @@ class ProfilesRepositoryClient {
     readProfile(profilesPath, time) {
         return this.#files("read-profile", profilesPath, { time });
     }
-    /** @param {string} profilesPath @param {string} time @param {string} source @returns {Promise<void>} */
-    writeProfile(profilesPath, time, source) {
-        return this.#files("write-profile", profilesPath, { time, source });
+    /** @param {string} profilesPath @param {string} time @param {string} [version] */
+    async reviewProfile(profilesPath, time, version) {
+        const value = await this.#files("read-profile", profilesPath, { time, review: version ?? true });
+        if (value === null && version) return null;
+        const file = responseRecord(value);
+        if (typeof file.unavailable === "string" && /^[0-9a-f]{64}$/.test(file.unavailable))
+            return { unavailable: file.unavailable };
+        if (
+            typeof file.source !== "string" ||
+            typeof file.version !== "string" ||
+            !/^[0-9a-f]{64}$/.test(file.version) ||
+            typeof file.writeVersion !== "string" ||
+            !/^[0-9a-f]{64}$/.test(file.writeVersion)
+        )
+            throw Error("Invalid profile review");
+        return { source: file.source, version: file.version, writeVersion: file.writeVersion };
+    }
+    /** @param {string} profilesPath @param {string} time @param {string} source @param {"editor"} [origin] @returns {Promise<void>} */
+    async writeProfile(profilesPath, time, source, origin) {
+        const watch = this.#watch;
+        if (origin !== "editor" || !watch || watch.directory !== profilesPath)
+            return this.#files("write-profile", profilesPath, { time, source });
+        // Either the graphical editor's completion or the native event may
+        // arrive first. A missing completion leaves the event free to apply.
+        let applied = false;
+        /** @type {EditorWrite} */
+        const edit = {
+            id: this.#editIds.next(),
+            observed: false,
+            state: "writing",
+            claim() {
+                if (applied) return false;
+                applied = true;
+                return true;
+            }
+        };
+        watch.edits.set(time, edit);
+        try {
+            await this.#files("write-profile", profilesPath, { time, source, editId: edit.id });
+            edit.state = "written";
+        } catch (error) {
+            if (watch.edits.get(time) === edit) watch.edits.delete(time);
+            throw error;
+        }
+    }
+    /** @param {string} profilesPath @param {string} time @param {"leave"} [reason] */
+    claimEdit(profilesPath, time, reason) {
+        const watch = this.#watch;
+        const edit = watch?.directory === profilesPath ? watch.edits.get(time) : undefined;
+        if (reason === "leave") return edit?.state === "queued" && edit.claim();
+        if (!watch || !edit) return true;
+        // Use the monitor's existing per-file debounce for both signals.
+        // Another editor may have replaced the file before the native event
+        // arrives. An immediate reload here would apply that replacement twice.
+        if (edit.state === "written") {
+            edit.state = "queued";
+            if (!edit.observed) watch.onChange(time, edit.claim);
+        }
+        return false;
     }
     /** @param {string} profilesPath @param {string} [sourceTime] @param {string} [source] @returns {Promise<string>} */
     createLocal(profilesPath, sourceTime, source) {
@@ -175,34 +239,76 @@ class ProfilesRepositoryClient {
     deleteDiff(profilesPath, time) {
         return this.#files("delete-diff", profilesPath, { time });
     }
-    /** @param {string} profilesPath @param {(filename:string)=>unknown} onChange */
+    /** @param {string} profilesPath @param {(filename:string,shouldApply?:()=>boolean)=>unknown} onChange */
     watch(profilesPath, onChange) {
         let closed = false;
         let started = false;
         // The host owns one watch per dashboard. Retire the previous watch
         // before starting a replacement, including when setup is still pending.
         const previous = this.#watch?.close();
-        /** @type {import("../../../shared/core/ipc/contracts").IpcListener} */ const receive = (_event, filename) => {
-            if (!closed && typeof filename === "string") onChange(filename);
+        /** @type {Map<string,EditorWrite>} */
+        const edits = new Map();
+        /** @type {import("../../../shared/core/ipc/contracts").IpcListener} */ const receive = (
+            _event,
+            filename,
+            kind,
+            replacedEdit
+        ) => {
+            if (!closed && typeof filename === "string") {
+                const edit = edits.get(filename);
+                if (
+                    edit &&
+                    ((kind === "replaced-edit" && edit.id === replacedEdit) ||
+                        (kind === undefined && edit.replacementPending))
+                ) {
+                    // A plain event alone may predate the write. Within a
+                    // confirmed replacement burst only the last callback runs.
+                    edit.replacementPending = true;
+                    onChange(filename, () => {
+                        edit.replacementPending = false;
+                        edit.observed = true;
+                        edit.claim();
+                        return true;
+                    });
+                    return;
+                }
+                // A later event supersedes an observed save, even if the editor
+                // is still waiting for its reply. Unknown edits still refresh.
+                if (edit && edit.id === kind) edit.observed = true;
+                else if (edit?.observed || edit?.state === "queued") edit.claim();
+                onChange(
+                    filename,
+                    kind === "download" ? () => false : edit && edit.id === kind ? edit.claim : undefined
+                );
+            }
         };
-        this.#deps.ipcRenderer.on(IPC_CHANNELS.PROFILE_FILES_CHANGED, receive);
         const start = async () => {
             if (closed) return;
+            // Events carry no directory. Subscribe after the old stop but
+            // before requesting the new watch, which can notify before ready.
+            this.#deps.ipcRenderer.on(IPC_CHANNELS.PROFILE_FILES_CHANGED, receive);
             await this.#files("watch", profilesPath);
             started = true;
         };
         const ready = (previous ? previous.then(start) : start()).then(() => undefined);
         ready.catch(() => {
             closed = true;
+            watch.directory = "";
+            edits.clear();
             this.#deps.ipcRenderer.removeListener(IPC_CHANNELS.PROFILE_FILES_CHANGED, receive);
         });
         /** @type {Promise<void> | undefined} */
         let closing;
         const watch = {
+            directory: profilesPath,
+            edits,
+            onChange,
             ready,
             close: () => {
                 if (closing) return closing;
                 closed = true;
+                watch.directory = "";
+                edits.clear();
                 this.#deps.ipcRenderer.removeListener(IPC_CHANNELS.PROFILE_FILES_CHANGED, receive);
                 // Close after initialization acknowledges, even if the caller
                 // leaves immediately. Otherwise a late setup could leak a watch.

@@ -4,6 +4,11 @@
 applications are written below `app/build`; that directory is ignored by Git and must
 not be committed.
 
+Start with the [contribution guide](../CONTRIBUTING.md) and the
+[source runtime guide](../docs/development/local-runtime.md). A packaged build
+is optional for most code changes. For a quick check after installation, run
+`node --test app/test/unit/profiles-page-options.test.js` from the repository root.
+
 ## Requirements
 
 - Node.js 18 or newer for development and tests
@@ -103,10 +108,18 @@ Each target contains `Country.mmdb`, `clash-darwin`, `sysproxy`, and Service Mod
 helper binaries; the locked Mihomo dependency is prepared automatically.
 The packager validates those files and marks native executables as executable; an
 incomplete target fails with an explicit list instead of producing a broken app.
-Code signing, notarization, and DMG creation are separate release steps and are not
-performed by this local packaging command.
+Leave `CFW_CODESIGN_IDENTITY` unset for local unsigned packaging. Supplying
+it on macOS requests signing by Electron Packager before the final native
+files are copied. Follow the [macOS release steps](../docs/development/macos-packaging.md)
+to verify the final app and helpers, disk image and notarization separately.
 
-Each invocation receives a unique output directory:
+The packager reads the pinned Electron version and can require upstream
+checksum retrieval even with a cached ZIP. See
+[Electron package inputs](../docs/development/native-dependencies.md#electron-package-inputs).
+Building for a different target cannot verify native startup, service behavior
+or executable modes on that host.
+
+Each invocation receives a unique output directory.
 
 ```text
 app/build/packages/<target>/<UTC timestamp>-<process id>/

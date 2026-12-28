@@ -92,7 +92,7 @@ function applicationStartup({ failWindow = false, lock = true } = {}) {
         registerWlanStatus: () => () => {},
         registerShutdownHandler: () => calls.push("shutdown-handler"),
         registerDownloadIpc: register("download"),
-        registerCoreIpc: register("core"),
+        registerApplicationCapabilities: register("capabilities"),
         registerWindowControlIpc: register("window-ipc"),
         registerTrayStatusIpc: register("tray-ipc"),
         registerNotificationIpc: register("notification"),
@@ -139,6 +139,7 @@ function applicationStartup({ failWindow = false, lock = true } = {}) {
     });
     const load = (name) => {
         if (name === "electron") return electron;
+        if (name === "../core/native/quit-cleanup") return require("../../main/src/main/core/native/quit-cleanup");
         if (name === "axios") return { default: {} };
         if (name === "../features/application/fix-shell-path") return () => shell.promise;
         if (name.startsWith(".")) return exportsByModule;

@@ -237,9 +237,11 @@ test("window lifecycle unbinds all owned notifications after the native window c
             }
         }
     };
+    let requiresDesktop = false;
     const owner = registerMainWindowLifecycle({
         mainWindow: window,
         app,
+        requiresDesktop: () => requiresDesktop,
         getTray: () => true,
         platform: "darwin",
         globalShortcut: {
@@ -259,6 +261,13 @@ test("window lifecycle unbinds all owned notifications after the native window c
     });
     assert.deepEqual(effects, ["dock-show", "blur", "hide", "dock-hide"]);
     assert.equal(prevented, 1);
+    assert.equal(messages.at(-1)[1], "close");
+    const sent = messages.length;
+    requiresDesktop = true;
+    window.emit("close", { preventDefault: () => prevented++ });
+    assert.equal(messages.length, sent, "do not ask Home to exit while its network resources are in use");
+    assert.deepEqual(effects.slice(-3), ["blur", "hide", "dock-hide"]);
+    assert.equal(prevented, 2);
     app.isQuiting = true;
     window.emit("close", {
         preventDefault() {
@@ -266,7 +275,7 @@ test("window lifecycle unbinds all owned notifications after the native window c
         }
     });
     assert.deepEqual(effects.slice(-2), ["unmaximize", "unregister"]);
-    assert.equal(prevented, 1);
+    assert.equal(prevented, 2);
     window.emit("closed");
     assert.equal(window.eventNames().length, 0);
     const count = messages.length;

@@ -64,6 +64,15 @@ class MixedPortRecovery {
         return false;
     }
 
+    /** Recheck after disk I/O. A saved value alone cannot prove the listener is still active.
+     * @param {PortApi} clashApi
+     */
+    async readActiveMixedPort(clashApi) {
+        const config = await clashApi.getConfig({ timeout: 1000 }).catch(() => null);
+        const value = config?.status === 200 ? config.data?.["mixed-port"] : undefined;
+        return value === 0 ? 0 : typeof value === "number" ? parsePort(value) : null;
+    }
+
     /** @param {Omit<PortApply,"port"> & {delay?:number}} options */
     async confirmMixedPortConflict({ clashApi, sleep, attempts = 3, delay = 150 }) {
         for (let attempt = 0; attempt < attempts; attempt += 1) {
@@ -93,6 +102,7 @@ module.exports = {
     isTcpPortAvailable: policy.isTcpPortAvailable.bind(policy),
     findAvailableTcpPort: policy.findAvailableTcpPort.bind(policy),
     applyAndVerifyMixedPort: policy.applyAndVerifyMixedPort.bind(policy),
+    readActiveMixedPort: policy.readActiveMixedPort.bind(policy),
     confirmMixedPortConflict: policy.confirmMixedPortConflict.bind(policy),
     recoverWithRandomPort: policy.recoverWithRandomPort.bind(policy)
 };

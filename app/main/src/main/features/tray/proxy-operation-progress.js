@@ -11,8 +11,8 @@ const CHANNELS = {
     mixin: IPC_CHANNELS.MIXIN_CHANGED,
     mode: IPC_CHANNELS.MODE_CHANGED
 };
-/** @typedef {import('./build-static-tray-menu').TrayMenuState} TrayMenuState */
-/** @typedef {import('./build-static-tray-menu').TrayTemplateItem & {id:string}} ProxyTemplate */
+/** @typedef {import('./tray-menu-items').TrayMenuState} TrayMenuState */
+/** @typedef {import('./tray-menu-items').TrayTemplateItem & {id:string}} ProxyTemplate */
 /** @typedef {{requestProxyOperation:(operation:string,target:unknown)=>unknown,getProxyProgressIcon?:()=>unknown}} ProxyActions */
 /** @typedef {{busy:boolean,operation?:string,target?:unknown,requestId?:number|null}} OperationSnapshot */
 /** @typedef {{id?:string,enabled?:boolean,visible?:boolean,checked?:boolean,icon?:unknown,submenu?:{items:ProgressItem[]}}} ProgressItem */
@@ -156,6 +156,8 @@ class TrayProxyProgress {
     /** @param {OperationSnapshot} snapshot */
     apply(snapshot) {
         const state = this.dependencies.state;
+        // A profile change can begin and end while a tray selection is in flight.
+        if (snapshot.busy && !state.proxyBusy) state.selectionRevision = (state.selectionRevision || 0) + 1;
         state.proxyBusy = snapshot.busy;
         state.proxyOperation = typeof snapshot.operation === "string" ? snapshot.operation : "";
         state.proxyTarget = snapshot.target;

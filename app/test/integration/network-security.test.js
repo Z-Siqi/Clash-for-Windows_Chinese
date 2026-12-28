@@ -126,11 +126,7 @@ test("compressed subscription responses are bounded before parsing or writing pr
         path,
         yaml,
         Console,
-        getLanguage: () => ({
-            downloadProfile: () => "Download",
-            failedWithError: () => " failed: ",
-            unknowErr: () => "Unknown error"
-        }),
+        getLanguage: () => require("../../main/src/shared/core/i18n/language").createTranslator(1),
         parseContentDisposition: () => null
     });
     const result = await parser.downloadProfile({ url: `http://127.0.0.1:${port}/profile.yaml` });

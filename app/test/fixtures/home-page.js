@@ -77,7 +77,9 @@ function homePageDependencies(overrides = {}) {
         getPort: async () => 1234,
         downloadProfile: async () => ({}),
         net: { isIP: () => true },
-        runMacCommand: async () => ({ success: false }),
+        macDns: require("./mac-dns")
+            .dnsFixture(overrides.runMacCommand || (async () => ({ success: false })))
+            .connect().client.dns,
         checkMixedPort: async () => true,
         uuid: { v4: () => "uuid" },
         getWlanInterfaces: () => [],
@@ -89,8 +91,9 @@ function homePageDependencies(overrides = {}) {
         languageKey: "language",
         getLanguage: () => labels,
         refreshRendererProfile: async () => {},
+        reviewPendingProfile: require("../../main/src/renderer/entry/refresh-profile").reviewPendingProfile,
         createRendererConfiguration: () => ({}),
-        persistSelection: async () => {},
+        saveProxyGroupSelection: async () => {},
         createClashServiceApi: () => ({}),
         createTunRuntime: () => ({}),
         createClashCoreRuntime: () => ({}),
@@ -123,4 +126,11 @@ function homePage(overrides = {}) {
     return page;
 }
 
-module.exports = { EmptyComponent, homePage, homePageDependencies };
+// Exercise owners with the same input groups as Home, without mounting a second renderer.
+function homeRuntime(home, overrides = {}) {
+    const { HomeRuntime } = require("../../main/src/renderer/features/home/home-runtime");
+    const { createHomeRuntimeDependencies } = require("../../main/src/renderer/features/home/runtime-composition");
+    return new HomeRuntime(home, createHomeRuntimeDependencies(homePageDependencies(overrides), {}));
+}
+
+module.exports = { EmptyComponent, homePage, homePageDependencies, homeRuntime };

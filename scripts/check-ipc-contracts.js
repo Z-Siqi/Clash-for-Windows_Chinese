@@ -46,10 +46,30 @@ const forwarders = {
     ],
     "main/core/native/authorized-ipc.js": ["this.dependencies.ipcMain:handle", "this.dependencies.ipcMain:on"],
     "main/core/native/ipc-sender.js": ["target:send"],
-    "main/entry/register-core-ipc.js": ["ipcMain:handle"],
     "main/entry/start-application.js": ["sendToRenderer:event"],
-    "renderer/features/home/subscriptions.js": ["this.ipc:on", "this.ipc:removeListener"]
+    "renderer/features/home/event-subscriptions.js": ["this.ipc:on", "this.ipc:removeListener"]
 };
+
+// Only the direct first parameter of the host's handle(channel, handler)
+// adapter is dynamic. Other registrations here must use the channel catalog.
+function activityRegistration(nodes) {
+    for (const method of nodes) {
+        if (method.type !== "ObjectMethod" || method.key.name !== "handle" || method.params.length !== 2) continue;
+        const [channel] = method.params;
+        const [statement] = method.body.body;
+        const call = statement?.expression;
+        if (
+            channel.type === "Identifier" &&
+            method.body.body.length === 1 &&
+            call?.type === "CallExpression" &&
+            expressionKey(call.callee) === "ipcMain.handle" &&
+            call.arguments.length === 2 &&
+            call.arguments[0].type === "Identifier" &&
+            call.arguments[0].name === channel.name
+        )
+            return call;
+    }
+}
 
 function inspectIpcSource(source, filename) {
     const relative = filename.replaceAll("\\", "/").replace(/^.*app\/main\/src\//, "");
@@ -57,6 +77,8 @@ function inspectIpcSource(source, filename) {
     const ast = parse(source, { sourceType: "script" });
     const nodes = [];
     walk(ast, (node) => nodes.push(node));
+    const activity =
+        relative === "main/entry/register-application-capabilities.js" ? activityRegistration(nodes) : undefined;
     const roles = new Map();
     const channels = new Map();
     const aliases = new Map();
@@ -194,15 +216,23 @@ function inspectIpcSource(source, filename) {
     }
     // The sandbox adapter cannot load shared modules. Verify its complete local
     // catalog instead of granting it a general namespace exception.
-    if (relative === "preload/speed-indicator.js") {
+    const indicator = relative === "preload/speed-indicator.js";
+    if (indicator) {
         const declaration = nodes.find((node) => node.type === "VariableDeclarator" && node.id.name === "IPC_CHANNELS");
         const entries = declaration?.init?.arguments?.[0]?.properties;
-        const expected = ["ENHANCED_TRAY_CLICK", "SPEED_UPDATE_WIN"];
+        const expected = ["WINDOW_CONTROL", "SPEED_UPDATE_WIN"];
         if (
-            !entries ||
+            !Array.isArray(entries) ||
+            expressionKey(declaration.init.callee) !== "Object.freeze" ||
             entries.length !== expected.length ||
-            entries.some(
-                (entry) => !expected.includes(entry.key.name) || IPC_CHANNELS[entry.key.name] !== entry.value.value
+            !expected.every((key) =>
+                entries.some(
+                    (entry) =>
+                        !entry.computed &&
+                        entry.key?.name === key &&
+                        entry.value?.type === "StringLiteral" &&
+                        entry.value.value === IPC_CHANNELS[key]
+                )
             )
         ) {
             fail(declaration || ast.program, "sandbox IPC names must exactly match the reviewed shared catalog");
@@ -260,7 +290,7 @@ function inspectIpcSource(source, filename) {
             !["invoke", "sendSync", "handle", "handleOnce", "send"].includes(target.name)
         )
             continue;
-        const forwarding = forwarders[relative]?.includes(`${target.owner}:${target.name}`);
+        const forwarding = node === activity || forwarders[relative]?.includes(`${target.owner}:${target.name}`);
         if (target.name === "*" && !forwarding) {
             fail(node, "computed IPC method dispatch belongs in the validated transport");
             continue;
@@ -283,6 +313,17 @@ function inspectIpcSource(source, filename) {
                       ? "send"
                       : "registration";
         for (const name of names) {
+            if (indicator) {
+                const imageUpdate = name === IPC_CHANNELS.SPEED_UPDATE_WIN && target.name === "on" && args.length === 2;
+                const show =
+                    name === IPC_CHANNELS.WINDOW_CONTROL &&
+                    target.name === "invoke" &&
+                    args.length === 2 &&
+                    args[1]?.type === "StringLiteral" &&
+                    args[1].value === "show";
+                if (!imageUpdate && !show)
+                    fail(node, "indicator IPC permits only speed updates and a fixed show request");
+            }
             const definition = IPC_DEFINITIONS[name];
             const valid =
                 direction === "event"
@@ -296,6 +337,8 @@ function inspectIpcSource(source, filename) {
             sites.push({ channel: name, direction, line: node.loc.start.line });
         }
     }
+    if (indicator && (sites.length !== 2 || new Set(sites.map((site) => site.channel)).size !== 2))
+        fail(ast.program, "indicator IPC requires exactly one update listener and one show request");
     return { errors: [...new Set(errors)], sites };
 }
 

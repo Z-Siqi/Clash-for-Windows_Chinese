@@ -70,7 +70,7 @@ function fixture(overrides = {}) {
             calls.push(["diff", options]);
             return "accepted diff";
         },
-        refreshProfile: (...args) => {
+        updateSubscription: (...args) => {
             calls.push(["refresh", ...args]);
         }
     };
@@ -90,7 +90,7 @@ test("raw text editing persists accepted code and external opening bypasses the 
     assert.deepEqual(f.calls, [["external", "isolated", "one.yml"]]);
 });
 
-test("raw editor dismissal and failed reads never replace saved text", async () => {
+test("raw editor dismissal stays silent and a failed read only reports the failure", async () => {
     const f = fixture();
     f.view.$code = async () => {
         throw Error("dismissed");
@@ -105,7 +105,7 @@ test("raw editor dismissal and failed reads never replace saved text", async () 
         throw Error("read failed");
     };
     await f.owner.open(f.view, f.profile);
-    assert.deepEqual(f.calls, []);
+    assert.deepEqual(f.calls, [["dialog", { message: "profileReadFailed", buttons: ["ok"] }]]);
 });
 
 test("Diff edits await durable persistence before requesting refresh of the same profile", async () => {

@@ -8,7 +8,7 @@ const Vue = require("vue");
 const { homePage } = require("../fixtures/home-page");
 const { trackProfileRefresh } = require("../../main/src/shared/core/network/profile-refresh-state");
 const { createToggle } = require("../../main/src/renderer/features/renderer-ui/components/toggle");
-const { renderHomePage } = require("../../main/src/renderer/features/home/page-render");
+const { render: renderHomePage } = require("../../main/src/renderer/features/home/page.template.html");
 
 function deferred() {
     let resolve, reject;
@@ -42,6 +42,7 @@ function model(overrides = {}) {
             isTunEnable: false,
             isMixinEnable: false,
             isSystemProxyOn: false,
+            clashStatus: "connected",
             isLaunching: false,
             isInitializing: false,
             settings: { legacyTapMode: "enabled", tapAllowMulticast: false },
@@ -58,7 +59,7 @@ function model(overrides = {}) {
         methods: {
             ...page.methods,
             updateTrayIcon() {},
-            chagneIsTunEnable({ isTun }) {
+            changeIsTunEnable({ isTun }) {
                 this.isTunEnable = isTun;
             },
             changeIsMixinEnable({ isMixin }) {
@@ -87,6 +88,42 @@ test("TUN burst clicks share one apply and remain locked through the Vue watcher
     assert.equal(h.vm.isTunEnable, true);
     assert.equal(h.vm.proxyBusy, false);
     assert.equal(h.vm.profileApplyCount, 0);
+});
+
+test("TUN waits for its watcher settings write instead of observing an earlier successful refresh", async () => {
+    for (const failedWrite of [false, true]) {
+        const h = model();
+        const blocked = deferred(),
+            entered = deferred();
+        let writes = 0,
+            settled = false;
+        trackProfileRefresh(h.vm.clashApi, Promise.resolve({ success: true }));
+        h.vm.flushSettings = async () => {
+            if (++writes === 2) {
+                entered.resolve();
+                await blocked.promise;
+            }
+        };
+        const operation = h.vm.requestProfileToggle("tun", true).finally(() => {
+            settled = true;
+        });
+        await entered.promise;
+        await new Promise((resolve) => setImmediate(resolve));
+        assert.equal(settled, false);
+        assert.equal(h.vm.proxyBusy, true);
+        if (failedWrite) blocked.reject(Error("private settings"));
+        else {
+            blocked.resolve();
+            h.gate.resolve({ success: false, coreState: "not-submitted", message: "file unavailable" });
+        }
+        assert.equal(await operation, false);
+        assert.equal(h.vm.isTunEnable, false);
+        assert.equal(h.vm.proxyBusy, false);
+        assert.equal(h.vm.profileApplyCount, 0);
+        assert.deepEqual(h.calls, failedWrite ? [] : [true]);
+        assert.equal(h.notifications.length, 1);
+        assert.doesNotMatch(JSON.stringify(h.notifications), /private/);
+    }
 });
 
 test("manual profile selection holds the shared lock through apply and cleanup, then releases on success or failure", async () => {
@@ -179,6 +216,8 @@ test("resume restores TAP through the profile queue instead of starting an indep
     let refreshes = 0;
     const model = {
         tun2socks: { pid: 123 },
+        clashStatus: "connected",
+        createClashCoreRuntime: () => ({ getStatus: async () => ({ connected: true }) }),
         async refreshProfile() {
             refreshes++;
         },
@@ -190,7 +229,7 @@ test("resume restores TAP through the profile queue instead of starting an indep
         }
     };
     page.watch.isAppSuspend.call(model, true);
-    page.watch.isAppSuspend.call(model, false);
+    await page.watch.isAppSuspend.call(model, false);
     assert.equal(refreshes, 1);
 });
 
@@ -279,12 +318,18 @@ test("an external interface change during core apply still queues the new config
 });
 
 test("a synchronous refresh failure cannot leave the proxy controls permanently busy", async () => {
+    let attempts = 0;
     const h = model({
         refreshRendererProfile() {
+            attempts++;
             throw Error("refresh unavailable");
         }
     });
-    await assert.rejects(h.vm.refreshProfile(), /refresh unavailable/);
+    const result = await h.vm.refreshProfile();
+    assert.equal(attempts, 1);
+    assert.deepEqual(result, { success: false, coreState: "unknown", message: "profileCoreUnknown" });
+    assert.equal(h.vm.profileActivation.phase, "unknown");
+    assert.doesNotMatch(JSON.stringify([result, h.vm.profileActivation, h.notifications]), /refresh unavailable/);
     assert.equal(h.vm.profileApplyCount, 0);
     assert.equal(h.vm.proxyBusy, false);
 });
@@ -358,6 +403,74 @@ test("routing changes share the proxy lock and a rejected tray request acknowled
     assert.ok(
         messages.some(([channel, state]) => channel === "proxy-operation-state" && !state.busy && state.requestId === 7)
     );
+});
+
+test("routing mode alerts for the current failure only, including during settings flush and preference save", async () => {
+    for (const reason of ["current", "revision", "core", "directory", "url", "flush", "save"]) {
+        const h = model();
+        const request = deferred();
+        const saving = deferred();
+        let sent = 0;
+        h.vm.profiles = { index: 0, files: [{ time: "a.yaml", url: "" }] };
+        h.vm.profilesPath = "A";
+        h.vm.setMode = () => {
+            sent++;
+            if (reason === "save") {
+                h.vm.modeChangeTask = request.promise;
+                saving.resolve();
+                return true;
+            }
+            return request.promise;
+        };
+        if (reason === "flush") h.vm.flushSettings = () => request.promise;
+        const response = h.vm.requestRoutingMode("global");
+        if (reason === "revision") h.vm.profileApplyRevision++;
+        if (reason === "core") h.vm.clashApi = {};
+        if (reason === "directory" || reason === "flush") h.vm.profilesPath = "B";
+        if (reason === "url") h.vm.profiles.files[0].url = "https://example.invalid/sub";
+        if (reason === "save") {
+            await saving.promise;
+            await Vue.nextTick();
+            h.vm.coreRunRevision++;
+            request.reject(new Error("retired save"));
+        } else request.resolve(false);
+        assert.equal(await response, false, reason);
+        assert.equal(sent, reason === "flush" ? 0 : 1, reason);
+        assert.equal(h.notifications.length, reason === "current" ? 1 : 0, reason);
+        assert.equal(h.vm.proxyBusy, false, reason);
+    }
+});
+
+test("wake readiness cannot retire an explicit mode request during settings flush or PATCH", async () => {
+    for (const stage of ["flush", "patch"]) {
+        const status = deferred(),
+            writing = deferred(),
+            finished = deferred();
+        const h = model({ sleep: async () => finished.promise });
+        h.vm.profiles = { files: [], index: -1 };
+        h.vm.createClashCoreRuntime = () => ({ getStatus: () => status.promise });
+        let patches = 0;
+        if (stage === "flush") h.vm.flushSettings = () => writing.promise;
+        h.vm.setMode = async () => {
+            patches++;
+            if (stage === "patch") await writing.promise;
+            return true;
+        };
+        const wake = h.page.watch.isAppSuspend.call(h.vm, false);
+        assert.equal(h.vm.proxyBusy, false);
+        const operation = h.vm.requestRoutingMode("global");
+        status.resolve({ connected: true });
+        await new Promise(setImmediate);
+        assert.equal(h.calls.length, 0, stage);
+        writing.resolve();
+        assert.equal(await operation, true, stage);
+        assert.equal(patches, 1);
+        finished.resolve();
+        h.gate.resolve({ success: true });
+        await wake;
+        assert.equal(h.calls.length, 1);
+        assert.equal(h.vm.proxyBusy, false);
+    }
 });
 
 test("routing mode remains busy until connection cleanup and saved mode effects finish", async () => {

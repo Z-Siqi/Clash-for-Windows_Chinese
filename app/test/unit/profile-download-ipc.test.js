@@ -6,6 +6,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
 const { EventEmitter } = require("node:events");
+if (!globalThis.crypto) globalThis.crypto = require("node:crypto").webcrypto;
 const yaml = require("../../main/node_modules/yaml");
 const { registerProfileDownloadIpc } = require("../../main/src/main/entry/register-profile-download-ipc");
 const { createProfileDownloadClient } = require("../../main/src/renderer/core/native/profile-download-client");
@@ -171,6 +172,26 @@ test("profile download host authenticates frames and loads only saved parser pol
     });
     const event = { sender: webContents, senderFrame: mainFrame };
     const request = { id: 1, home, url: "https://example.test/profile", headersString: "" };
+    const { assertIpcMessage } = require("../../main/src/shared/core/ipc/contracts");
+    const channel = "profile-download";
+    const guarded = { ...request, time: "one.yml", headersDigest: "0".repeat(64) };
+    assert.doesNotThrow(() => assertIpcMessage(channel, "invoke", [request]));
+    assert.doesNotThrow(() => assertIpcMessage(channel, "invoke", [guarded]));
+    for (const headersDigest of [false, {}, null, "", "X".repeat(64), "0".repeat(65)]) {
+        const invalid = { ...guarded, headersDigest };
+        assert.throws(() => assertIpcMessage(channel, "invoke", [invalid]), { code: "CFW_INVALID_IPC_MESSAGE" });
+        assert.throws(() => handlers[channel](event, invalid), /request/);
+    }
+    assert.throws(() => handlers[channel](event, { ...request, headersDigest: guarded.headersDigest }), /request/);
+    assert.throws(() => handlers[channel]({ ...event, sender: {} }, guarded), /sender/);
+    webContents.mainFrame = {};
+    assert.throws(() => handlers[channel](event, guarded), /sender/);
+    webContents.mainFrame = mainFrame;
+    const retiring = handlers[channel](event, guarded);
+    webContents.mainFrame = {};
+    await assert.rejects(retiring, { message: "Profile download worker failed", code: "CFW_PROFILE_DOWNLOAD_FAILED" });
+    webContents.mainFrame = mainFrame;
+    assert.equal(kills, 0);
     assert.throws(() => handlers["profile-download"]({ ...event, senderFrame: {} }, request), /sender/);
     assert.throws(() => handlers["profile-download"](event, { ...request, home: root }), /home/);
     assert.throws(() => handlers["profile-download"](event, { ...request, url: "file:///arbitrary" }), /request/);
@@ -237,6 +258,7 @@ test("download results target current profile identity when renderer indices cha
             async invoke() {
                 return {
                     result: { success: true, targetIndex: 0 },
+                    sourceDigest: "1".repeat(64),
                     mutations: [
                         { type: "CHANGE_PROFILE", payload: { index: 0, profile: { time: "one.yml", url: "target" } } }
                     ]
@@ -273,9 +295,40 @@ test("download failures expose localized safe messages and distinguish a deliber
     }
 });
 
+test("worker and IPC failures are rebuilt from known causes without data, messages or arbitrary codes", async () => {
+    const marker = "CFW_UNTRUSTED_PRIVATE_DIAGNOSTIC";
+    const request = { language: 1, url: "https://example.invalid/profile" };
+    const commit = new ProfileDownloadCommit({});
+    for (const failure of [
+        { success: false, message: marker, code: marker, httpStatus: marker },
+        { success: false, message: marker, code: "CFW_PROFILE_HTTP", httpStatus: 401 }
+    ]) {
+        const response = { result: failure, mutations: [] };
+        const raw = await commit.commit(request, "folder", "new.yml", response, () => true);
+        const client = createProfileDownloadClient({
+            getLanguage: () => 1,
+            store: { state: { app: { clashPath: "fixture", profiles: { files: [] } } } },
+            ipcRenderer: { invoke: async () => response }
+        });
+        for (const result of [raw.result, await client.downloadProfile(request)]) {
+            assert.ok(!JSON.stringify(result).includes(marker));
+            assert.equal(result.success, false);
+            if (failure.httpStatus === 401) assert.match(result.message, /401/);
+        }
+    }
+});
+
 test("profile worker uses parser policy from the host snapshot and produces portable update results", async (t) => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "cfw-profile-worker-"));
-    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const closedLogs = [];
+    t.after(async () => {
+        // The parser waits for finish, which can precede file handle closure on Windows.
+        const logs = await Promise.all(closedLogs);
+        fs.rmSync(root, { recursive: true, force: true });
+        assert.equal(logs.length, 1);
+        assert.equal(logs[0].closed, true);
+        assert.ifError(logs[0].errored);
+    });
     let handler;
     const messages = [];
     let parseCalls = 0;
@@ -292,7 +345,11 @@ test("profile worker uses parser policy from the host snapshot and produces port
             path,
             yaml,
             axios: { get: async () => ({ status: 200, headers: {}, data: "proxies: []" }) },
-            Console: class {},
+            Console: class {
+                constructor(stream) {
+                    closedLogs.push(new Promise((resolve) => stream.once("close", () => resolve(stream))));
+                }
+            },
             compileScript: (code) => {
                 assert.match(code, /saved code/);
                 return {
@@ -387,7 +444,7 @@ test("failed atomic profile replacement retains old content and publishes no met
                 result = message;
             }
         },
-        createLanguage: () => ({ downloadProfile: () => "Download", failedWithError: () => "Failed" }),
+        createLanguage: require("../../main/src/shared/core/i18n/language").createTranslator,
         parserDependencies: {
             fs: {
                 ...fs,
@@ -443,6 +500,7 @@ test("download mutations never match unrelated local files by an absent URL", as
             async invoke() {
                 return {
                     result: { success: true },
+                    sourceDigest: "1".repeat(64),
                     mutations: [{ type: "APPEND_PROFILE", payload: { profile: { time: "new.yml", name: "new" } } }]
                 };
             }
@@ -473,6 +531,7 @@ test("download queues a filename patch and preserves unrelated edits", async () 
             async invoke() {
                 return {
                     result: { success: true },
+                    sourceDigest: "1".repeat(64),
                     mutations: [
                         {
                             type: "CHANGE_PROFILE",
@@ -487,11 +546,21 @@ test("download queues a filename patch and preserves unrelated edits", async () 
         }
     });
     const result = await client.downloadProfile({ url: "target" });
+    assert.equal(commits[0].payload.matchesSource(), true);
     assert.deepEqual(commits[0], {
         type: "PATCH_PROFILE",
-        payload: { time: "one.yml", patch: { homeWeb: "updated" } }
+        payload: {
+            time: "one.yml",
+            matchesSource: commits[0].payload.matchesSource,
+            current: commits[0].payload.current,
+            onPublished: commits[0].payload.onPublished,
+            sourceDigest: "1".repeat(64),
+            patch: { homeWeb: "updated" }
+        }
     });
     assert.equal(files[1].name, "new name");
     assert.equal(files[1].homeWeb, "updated");
+    files[1].headers = "X-Fixture: changed";
+    assert.equal(commits[0].payload.matchesSource(), false);
     assert.equal(result.targetIndex, 1);
 });

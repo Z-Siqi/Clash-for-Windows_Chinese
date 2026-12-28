@@ -1,15 +1,15 @@
 // @ts-check
 "use strict";
 const { IPC_CHANNELS } = require("../../../shared/core/ipc/contracts");
-const { parsePort } = require("../../../shared/core/network/tcp-port");
+const { parsePort, storedMixedPort } = require("../../../shared/core/network/tcp-port");
 const { sendToRenderer } = require("../../core/native/ipc-sender");
 const { DashboardDocumentLifetime } = require("../../core/native/dashboard-document-lifetime");
 /** @typedef {import('../../core/native/authorized-ipc').MainIpcEvent & {sender:import('../../core/native/ipc-sender').RendererTarget & import('../../core/native/dashboard-document-lifetime').DocumentOwner & {mainFrame:unknown,isDestroyed:()=>boolean}}} ConfigurationEvent */
-/** @typedef {{home:string,id:number,url:string,token:string,key:string,value:unknown,replaceWintun?:boolean,lightweightMode?:boolean}} ConfigurationRequest */
+/** @typedef {{home:string,id:number,url:string,token:string,key:string,value:unknown,replaceWintun?:boolean,lightweightMode?:boolean,expectedMixedPort?:number|"missing"}} ConfigurationRequest */
 /**
  * @typedef {{initialize:(home:string,assets:string)=>Promise<void>,loadAsync:(home:string)=>Promise<Record<string,
  * unknown>>,metadataAsync:(home:string)=>Promise<{geoipModifiedAt:number}>,resetAsync:(home:string)=>Promise<void>,
- * updateValueAsync:(home:string,key:string,value:unknown)=>Promise<unknown>,
+ * updateValueAsync:(home:string,key:string,value:unknown,condition?:import("../../../shared/core/storage/yaml-file").YamlEditCondition)=>Promise<unknown>,
  * randomizePorts:(options:{clashPath:string,confData:Record<string,unknown>,settings:Record<string,unknown>,
  * devMode:boolean,lightweightMode:boolean,getPort:()=>Promise<number>,onChange:(value:Record<string,
  * unknown>)=>void})=>Promise<unknown>}} ConfigurationRepository
@@ -109,8 +109,27 @@ class CoreConfigurationService {
         if (operation === "load") return config.loadAsync(home);
         if (operation === "metadata") return config.metadataAsync(home);
         if (operation === "reset") return config.resetAsync(home);
-        if (operation === "update-value")
-            return config.updateValueAsync(home, request.key, this.#policy.normalize(request.key, request.value));
+        if (operation === "update-value") {
+            const { key, expectedMixedPort } = request;
+            const value = this.#policy.normalize(key, request.value);
+            if (expectedMixedPort === undefined) return config.updateValueAsync(home, key, value);
+            if (
+                key !== "mixed-port" ||
+                (typeof request.value !== "number" && typeof request.value !== "string") ||
+                (expectedMixedPort !== "missing" &&
+                    (typeof expectedMixedPort !== "number" || storedMixedPort(expectedMixedPort) === null))
+            )
+                throw Error("Invalid mixed port comparison");
+            return config.updateValueAsync(home, key, value, {
+                matches: (existing) => storedMixedPort(existing) === expectedMixedPort,
+                async authorize() {
+                    if ((await directories.home(request.home)) !== home)
+                        throw Error("Core configuration directory changed");
+                    await directories.localFile(home, "config.yaml");
+                    if (!current()) throw Error("Core configuration document was replaced");
+                }
+            });
+        }
         if (operation === "update-geoip") {
             if (
                 platform === "win32" ||

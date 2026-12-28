@@ -218,7 +218,7 @@ test("Shared UI: script editor uses semantic API and reports errors without leav
             monaco,
             overrides: {
                 utilities: { showMessageBox: (options) => dialogs.push(options) },
-                preferenceKeys: { TEST_SCRIPT_CONTENT: "script" },
+                localStorageKeys: { TEST_SCRIPT_CONTENT: "script" },
                 cache: { get: (key) => cache.get(key), put: (key, value) => cache.set(key, value) }
             }
         })["script-editor"]

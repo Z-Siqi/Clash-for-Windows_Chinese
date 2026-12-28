@@ -2,7 +2,12 @@
 
 // Runs in the private browser world against the fixture's temporary profile.
 // Native effects are replaced by main.js/native-boundaries.js, not by the UI.
-async function verifyInteractionAudit(platform, verifyProxyNodeSelection, waitForAuditCondition) {
+async function verifyInteractionAudit(
+    platform,
+    verifyProxyNodeSelection,
+    waitForAuditCondition,
+    waitForConnectionCopy
+) {
     const root = globalThis.__CFW_PROBE__.root();
     const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
     const tick = async () => {
@@ -162,7 +167,17 @@ async function verifyInteractionAudit(platform, verifyProxyNodeSelection, waitFo
         // Flush model-triggered Home watchers before checking their operation state.
         await tick();
         for (let attempt = 0; attempt < 120 && busy(); attempt++) await wait(25);
-        assert(!busy(), "asynchronous setting operation completes");
+        if (busy()) {
+            // Report only fixed flags. A dialog or controller response may contain user data.
+            const flags = [
+                home.proxyOperation === "mode" && "mode",
+                !!home.profileApplyCount && "applying",
+                !!home.modeWritePending && "writing",
+                !!activePlugin() && "dialog",
+                home.profileActivation?.phase === "unknown" && "unknown"
+            ].filter(Boolean);
+            assert(false, `asynchronous setting operation completes (${flags.join(", ")})`);
+        }
         await tick();
     }
     async function models(vm, prefix, visited = new Set()) {
@@ -528,7 +543,14 @@ async function verifyInteractionAudit(platform, verifyProxyNodeSelection, waitFo
             0,
             profiles.profiles.findIndex((profile) => profile.url)
         );
-        profiles.profiles[remoteIndex].homeWeb = "https://example.test/";
+        const accepted = await profiles.patchProfile({
+            time: profiles.profiles[remoteIndex].time,
+            patch: { homeWeb: "https://example.test/" }
+        });
+        assert(
+            accepted === true && profiles.profiles[remoteIndex].homeWeb === "https://example.test/",
+            "fixture profile metadata is saved"
+        );
         await tick();
         const card = profiles.$el.querySelectorAll(".list-item")[remoteIndex];
         assert(card, "profile fixture card");
@@ -709,7 +731,7 @@ async function verifyInteractionAudit(platform, verifyProxyNodeSelection, waitFo
             .children(connections)
             .find((child) => child.$options.name === "ConnectionInfoView");
         assert(details?.$el.querySelector(".content-list"), "connection details");
-        const copy = details.$el.querySelector(".item-value > div");
+        const copy = await waitForConnectionCopy(connections, details, waitForAuditCondition);
         assert(copy, "connection copy");
         copy.click();
         details.$emit("close");
@@ -832,4 +854,17 @@ async function waitForAuditCondition(confirmed, label, timeoutMs = 3000) {
     }
 }
 
-module.exports = { verifyInteractionAudit, waitForAuditCondition };
+// Selecting a row mounts the modal before the worker returns its details.
+// A stale row can leave a visible copy button, so check the selected ID too.
+async function waitForConnectionCopy(page, details, wait) {
+    const id = page.detailConnectionId;
+    const button = () =>
+        id &&
+        page.detailConnectionId === id &&
+        details.connection?.id === id &&
+        details.$el.querySelector(".item-value > div");
+    await wait(button, "connection copy");
+    return button();
+}
+
+module.exports = { verifyInteractionAudit, waitForAuditCondition, waitForConnectionCopy };

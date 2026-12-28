@@ -6,12 +6,12 @@ const { mountView } = require("../fixtures/mount-view");
 const Vue = require("vue");
 const { homePage } = require("../fixtures/home-page");
 const { homeWorkflowInjection } = require("../../main/src/shared/core/runtime/home-workflow-contract");
-const { createGeneralPageWorkflow } = require("../../main/src/renderer/features/clash-core/general-page-workflow");
+const { createGeneralPageOptions } = require("../../main/src/renderer/features/clash-core/general-page-options");
 
 test("cached routes track their own Home across decoy ancestors and concurrent Homes", async (t) => {
     const options = homePage();
     const calls = [];
-    const workflow = createGeneralPageWorkflow({ cache: { get() {} }, keys: {}, connectedStatus: "connected" });
+    const workflow = createGeneralPageOptions({ cache: { get() {} }, keys: {}, connectedStatus: "connected" });
     const route = {
         name: "FixtureRoute",
         inject: homeWorkflowInjection,
@@ -112,7 +112,6 @@ test("error repair emits a General-owned action and log opening uses the injecte
         defineComponent,
         Vuex,
         components: {},
-        workflow: {},
         scheduler: { add: () => "timer", stop() {} },
         getLanguage: () => new Proxy({}, { get: () => () => "label" }),
         utilities: { showMessageBox: async () => ({ response: 1 }) }

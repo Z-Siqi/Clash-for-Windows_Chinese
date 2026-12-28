@@ -107,7 +107,11 @@ test("worker plans commit only to the current authorized subscription", { timeou
                                 assert.ok(entry);
                                 entry.started.resolve();
                                 await entry.release.promise;
-                                return { status: 200, data: "updated " + name, headers: {} };
+                                return {
+                                    status: name === "http-error" ? 404 : 200,
+                                    data: "updated " + name,
+                                    headers: {}
+                                };
                             }
                         }
                     }
@@ -129,6 +133,20 @@ test("worker plans commit only to the current authorized subscription", { timeou
             time: b.time,
             headersString: "X-Request: " + name
         });
+
+    const failed = gate("http-error");
+    const rejected = start(21, "http-error");
+    await failed.started.promise;
+    failed.release.resolve();
+    const failure = await rejected;
+    assert.equal(failure.result.success, false);
+    assert.ok(!JSON.stringify(failure).includes(url));
+    assert.equal(failure.result.httpStatus, 404);
+    assert.ok(failure.result.message.includes("404"));
+    assert.deepEqual(failure.mutations, []);
+    assert.equal(fs.readFileSync(bFile, "utf8"), "original B");
+    assert.deepEqual((await profiles.loadAsync(folder)).files, [a, b]);
+    assert.ok(!fs.readdirSync(folder).some((name) => /\.(base|change)\.yml$/.test(name)));
 
     const first = gate("first");
     const firstTask = start(1, "first");
