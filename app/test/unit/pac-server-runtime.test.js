@@ -32,16 +32,21 @@ function createFixture(t, defaultPac) {
         runtime,
         getServer: () => server,
         close,
-        request(port, resource) {
+        request(port, resource, headers) {
             return new Promise((resolve, reject) => {
-                http.get({ host: "127.0.0.1", port, path: resource, agent }, (response) => {
+                http.get({ host: "127.0.0.1", port, path: resource, headers, agent }, (response) => {
                     let body = "";
                     response.on("data", (chunk) => {
                         body += chunk;
                     });
                     response.on("error", reject);
                     response.on("end", () =>
-                        resolve({ status: response.statusCode, body, type: response.headers["content-type"] })
+                        resolve({
+                            status: response.statusCode,
+                            body,
+                            type: response.headers["content-type"],
+                            location: response.headers.location
+                        })
                     );
                 }).on("error", reject);
             });
@@ -58,7 +63,8 @@ test("PAC runtime binds loopback, renders current persisted settings and closes 
     assert.deepEqual(await request(port, "/pac"), {
         status: 200,
         body: "PROXY 127.0.0.1:7891",
-        type: "application/x-ns-proxy-autoconfig"
+        type: "application/x-ns-proxy-autoconfig",
+        location: undefined
     });
     assert.equal((await request(port, "/other")).status, 404);
     mixedPort = 7892;
@@ -74,8 +80,25 @@ test("PAC runtime binds loopback, renders current persisted settings and closes 
     assert.deepEqual(await request(replacementPort, "/pac"), {
         status: 200,
         body: "DIRECT",
-        type: "application/x-ns-proxy-autoconfig"
+        type: "application/x-ns-proxy-autoconfig",
+        location: undefined
     });
+});
+
+test("PAC responses use the saved proxy settings independently of Host and forwarding headers", async (t) => {
+    const { runtime, request } = createFixture(t, "DIRECT");
+    const port = await runtime.start({
+        getSettings: () => ({ pacContentText: "PROXY 127.0.0.1:%mixed-port%" }),
+        getMixedPort: () => 7890
+    });
+    const headers = { Host: "client.example.test", "X-Forwarded-Host": "proxy.example.test" };
+    assert.deepEqual(await request(port, "/pac?t=123", headers), {
+        status: 200,
+        body: "PROXY 127.0.0.1:7890",
+        type: "application/x-ns-proxy-autoconfig",
+        location: undefined
+    });
+    assert.equal((await request(port, "/other?next=/pac", headers)).status, 404);
 });
 
 test("PAC legacy fallback metadata and listener survive core unavailability and a mixed-port change", async (t) => {

@@ -50,7 +50,7 @@
     "@electron/asar": "4.3.4",
     "@electron/packager": "20.3.0",
     "@types/content-disposition": "0.5.9",
-    "@types/koa": "2.15.4",
+    "@types/koa": "3.0.6",
     "@types/lodash": "4.17.28",
     "@types/mousetrap": "1.6.15",
     "@types/node": "18.19.130",
@@ -76,6 +76,9 @@
   "overrides": {
     "cross-spawn": "7.1.1",
     "dompurify": "3.5.0",
+    "jsdom@26.1.0": {
+      "parse5": "8.1.1"
+    },
     "@electron/asar": {
       "glob": "14.0.6",
       "minimatch": "11.0.12"

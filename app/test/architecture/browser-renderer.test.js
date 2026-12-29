@@ -28,7 +28,10 @@ test("the production browser renderer manifest excludes native transports and ca
             /app\/main\/src\/(?:main|preload|workers\/utility)\//,
             "browser inputs must remain outside native process sources"
         );
-        assert.doesNotMatch(file, /node_modules\/(?:@vue\/compiler-[^/]+|vue-template-compiler|source-map-js)\//);
+        assert.doesNotMatch(
+            file,
+            /node_modules\/(?:@vue\/compiler-[^/]+|vue-template-compiler|source-map-js|jsdom|parse5)\//
+        );
         assert.doesNotMatch(file, /vue\/dist\/vue\.common(?:\.prod)?\.js$/);
     }
     const preload = fs.readFileSync(path.join(root, "app/main/src/preload/dashboard.js"), "utf8");

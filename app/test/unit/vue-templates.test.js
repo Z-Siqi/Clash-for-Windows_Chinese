@@ -16,6 +16,15 @@ const {
     templateCompilerInputs
 } = require("../../../scripts/build/vue-templates");
 
+test("the Vue DOM fixture round-trips HTML text with unpaired UTF-16 units and valid pairs", () => {
+    const label = "A\udc00\udc01 & \ud83d\ude00";
+    const element = document.createElement("div");
+    element.textContent = label;
+    const copy = document.createElement("div");
+    copy.innerHTML = element.innerHTML;
+    assert.equal(copy.textContent, label);
+});
+
 function fixture(context) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "cfw-vue-template-"));
     const rendererRoot = path.join(root, "app/main/src/renderer");

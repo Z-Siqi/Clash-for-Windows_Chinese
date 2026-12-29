@@ -1,13 +1,13 @@
 {
     "version": 1,
-    "lockSha256": "ebaf7af76f666fbf6575e405c7f586bb3af76d41fd3d64fffcc0208c423597f1",
+    "lockSha256": "36bd0d82795639a7de75539ae7bbba703d47e0adf4c144a54726c51d1aa8a0d4",
     "upstreamTree": {
-        "sha256": "7f3bf928ce8cb8fe18a1697b27d0ba86415b3c49ca04d87eb5f40886d213b083",
-        "files": 3077
+        "sha256": "d793424e98f4ffc295d8b5a14c384c9725242beb5be9067c0385eabb0c147248",
+        "files": 3069
     },
     "patchedTree": {
-        "sha256": "3a51664020a65c8aad1b8f917aadb2fefcb4e9c23b88ea25fb936234215b5bf6",
-        "files": 3077
+        "sha256": "8c913d125411816d62fa86b5f5352c972589c0324a201228ab19b1afdb10fcb0",
+        "files": 3069
     },
     "legacyTree": {
         "sha256": "43c9dadca125e93596419664ddf7c96b2dd2234b65c8a1e3d5b62285b6822a3a",
@@ -32,13 +32,17 @@
         }
     ],
     "packagedTree": {
-        "sha256": "3d6e0502060e1d317d3359b6614f5cfcf9ee22fe9e50a03fcac9fa6fda02a279",
-        "files": 3076
+        "sha256": "846efdb53cd3d5cbca43afe2d296cf1dc3eb806c453502867aec28904c3b000e",
+        "files": 3068
     },
     "packagingOmissions": [
         "combined-stream/yarn.lock"
     ],
     "previousTrees": [
+        {
+            "sha256": "3a51664020a65c8aad1b8f917aadb2fefcb4e9c23b88ea25fb936234215b5bf6",
+            "files": 3077
+        },
         {
             "sha256": "69157c44b3a279317664fc6467b4686289b2f203f7b4afc8245dd2609a8173ac",
             "files": 3077

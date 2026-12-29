@@ -2,7 +2,34 @@
 
 require("./compiled-templates");
 
-const { JSDOM } = require("jsdom");
+function loadJsdom() {
+    if (process.features.require_module) return require("jsdom");
+
+    // jsdom 26 loads parse5 synchronously. Older Node versions need its ESM
+    // entry bundled as CommonJS only while this test fixture loads jsdom.
+    const { Module, createRequire } = require("node:module");
+    const entry = createRequire(require.resolve("jsdom")).resolve("parse5");
+    if (require.cache[entry]) return require("jsdom");
+    const { outputFiles } = require("esbuild").buildSync({
+        entryPoints: [entry],
+        platform: "node",
+        target: "node18",
+        format: "cjs",
+        bundle: true,
+        write: false
+    });
+    const parser = new Module(entry);
+    parser._compile(outputFiles[0].text, entry);
+    parser.loaded = true;
+    require.cache[entry] = parser;
+    try {
+        return require("jsdom");
+    } finally {
+        delete require.cache[entry];
+    }
+}
+
+const { JSDOM } = loadJsdom();
 
 // Vue's DOM renderer captures document on first import. Node's test runner
 // isolates files in separate processes, so each suite owns its browser globals.
