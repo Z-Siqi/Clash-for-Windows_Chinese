@@ -56,6 +56,13 @@ Disable Loading Ads Link defaults to enabled. Changes apply while running:
 disabled advertisement requests are skipped, cached advertisements are cleared,
 and responses arriving after disabling are discarded.
 
+Subscription downloads send per-profile and global request headers to the
+initial origin. Direct and proxied downloads keep those headers on same-origin
+redirects. A change of scheme, host (including a subdomain) or port removes
+all user-supplied headers for the rest of the chain, even on a return to the
+original origin. The built-in User-Agent and Pragma remain available unless
+overridden. Use a flat YAML header map in Settings. Nested maps are ignored.
+
 Subscription Download Exceptions can raise resource limits for a trusted, exact
 download URL and its redirect chain. Other initial URLs retain the defaults.
 The editor validates the following YAML before saving; invalid manual settings

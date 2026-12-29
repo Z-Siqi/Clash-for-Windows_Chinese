@@ -1,6 +1,7 @@
 "use strict";
 
 const { ProfileDownloadPlanner } = require("../../main/src/workers/utility/features/profiles/profile-download-plan");
+const { ProfileRequests } = require("../../main/src/workers/utility/features/profiles/profile-requests");
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
@@ -43,6 +44,33 @@ test("Profile header values preserve colons and blank lines without relaxing mal
     });
     assert.deepEqual(parseHeaderString("X-Empty:\n"), { "X-Empty": "" });
     assert.deepEqual(parseHeaderString("malformed"), {});
+});
+
+test("subscription header policy tracks overrides and rejects nested Axios header maps", () => {
+    const settings = {
+        headersText: yaml.stringify({
+            headers: {
+                " USER-AGENT ": "global-client",
+                "X-Global": "global",
+                common: { "X-Hidden": "nested" },
+                get: { "X-Other": "nested" }
+            }
+        })
+    };
+    const requests = new ProfileRequests({ store: { state: { app: { settings } } }, yaml });
+    const options = requests.subscriptionHeaderOptions({ "User-Agent": "profile-client", "X-Profile": "profile" });
+    assert.deepEqual(options.headers, {
+        pragma: "no-cache",
+        "user-agent": "global-client",
+        "X-Profile": "profile",
+        "X-Global": "global"
+    });
+    assert.deepEqual(options.sensitiveHeaders.sort(), ["user-agent", "x-global", "x-profile"]);
+    settings.headersText = "headers: [";
+    assert.deepEqual(requests.subscriptionHeaderOptions(), {
+        headers: { pragma: "no-cache", "user-agent": releaseConfig.subscriptionUserAgent },
+        sensitiveHeaders: []
+    });
 });
 
 test("profile parser commands retain nested names, generated proxy lists and scalar types", () => {

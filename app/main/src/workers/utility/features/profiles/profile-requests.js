@@ -17,8 +17,8 @@ class ProfileRequests {
         this.HttpsProxyAgent = deps.HttpsProxyAgent;
     }
     /** @param {Record<string,string>} [extra] */
-    configuredHeaders(extra = {}) {
-        /** @type {Record<string,string>} */
+    subscriptionHeaderOptions(extra = {}) {
+        /** @type {Record<string, import("axios").AxiosHeaderValue | Record<string, unknown>>} */
         let custom = {};
         const text = this.store.state.app.settings.headersText;
         if (text)
@@ -27,15 +27,22 @@ class ProfileRequests {
             } catch (_error) {
                 /* Malformed optional headers use the fixed safe default headers below. */
             }
-        // HTTP header names are case-insensitive; custom UAs must replace the default.
-        /** @type {Record<string,string>} */
+        /** @type {Record<string, import("axios").AxiosHeaderValue>} */
         const headers = { pragma: "no-cache", "user-agent": releaseConfig.subscriptionUserAgent };
+        // Any user-defined header can carry credentials. Keep only the built-in defaults public.
+        /** @type {Set<string>} */
+        const sensitiveHeaders = new Set();
         for (const values of [extra, custom]) {
-            for (const [name, value] of Object.entries(values)) {
-                headers[name.toLowerCase() === "user-agent" ? "user-agent" : name] = value;
+            for (const [rawName, value] of Object.entries(values)) {
+                // Axios flattens nested YAML maps such as "common" into untracked header names.
+                if (value && typeof value === "object" && !Array.isArray(value)) continue;
+                const name = rawName.trim();
+                const key = name.toLowerCase();
+                headers[key === "user-agent" ? key : name] = value;
+                sensitiveHeaders.add(key);
             }
         }
-        return headers;
+        return { headers, sensitiveHeaders: [...sensitiveHeaders] };
     }
     /** @param {string} url @param {((options:import("node:https").AgentOptions)=>import("node:https").Agent)} [createAgent] */
     certificateOptions(url, createAgent) {
@@ -70,7 +77,7 @@ class ProfileRequests {
                 ...certificate,
                 httpAgent: agents.httpAgent,
                 ...this.downloadLimits(url),
-                headers: this.configuredHeaders(headers),
+                ...this.subscriptionHeaderOptions(headers),
                 responseType: "text",
                 transformResponse: [/** @param {unknown} value */ (value) => value]
             });
@@ -91,7 +98,7 @@ class ProfileRequests {
                 ...certificate,
                 httpAgent: agents.httpAgent,
                 ...this.downloadLimits(url),
-                headers: this.configuredHeaders(headers),
+                ...this.subscriptionHeaderOptions(headers),
                 responseType: "text",
                 transformResponse: [/** @param {unknown} value */ (value) => value],
                 proxy: false

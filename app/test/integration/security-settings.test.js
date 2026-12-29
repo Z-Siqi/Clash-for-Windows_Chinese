@@ -101,6 +101,44 @@ function profile(t, settings, confData = {}) {
 }
 
 for (const throughProxy of [false, true]) {
+    test(`subscription redirects strip user headers on a port change (${throughProxy ? "CONNECT proxy" : "direct"})`, async (t) => {
+        const visits = [];
+        const target = await listen(
+            t,
+            https.createServer(tls, (request, response) => {
+                visits.push(request.headers);
+                response.end("proxies: []\n");
+            })
+        );
+        const destination = `https://127.0.0.1:${target}/profile`;
+        const source = await listen(
+            t,
+            https.createServer(tls, (request, response) => {
+                visits.push(request.headers);
+                response.writeHead(302, { Location: request.url === "/start" ? "/next" : destination });
+                response.end();
+            })
+        );
+        const origin = `https://127.0.0.1:${source}`;
+        let tunnels = 0;
+        const proxyPort = throughProxy ? await connectProxy(t, () => tunnels++) : undefined;
+        const settings = {
+            updateProfileThroughClashProxy: throughProxy,
+            unsafeURLsText: yaml.stringify({ urls: [`${origin}/start`, `${origin}/next`, destination] }),
+            headersText: "headers:\n  X-Global: fixture\n  USER-AGENT: custom-client"
+        };
+        const parser = profile(t, settings, { "mixed-port": proxyPort });
+        const result = await downloadResult(parser, { url: `${origin}/start`, headersString: "X-Account: fixture" });
+        assert.equal(result.success, true, result.message);
+        if (throughProxy) assert.ok(tunnels >= 2, "both origins must use the CONNECT proxy");
+        assert.equal(visits.length, 3);
+        for (const name of ["x-account", "x-global", "user-agent"]) {
+            assert.ok(Object.hasOwn(visits[0], name));
+            assert.equal(visits[1][name], visits[0][name]);
+            assert.equal(Object.hasOwn(visits[2], name), false, name);
+        }
+    });
+
     test(`real loopback HTTPS 404 reaches the subscription card without private content (${throughProxy ? "CONNECT proxy" : "direct"})`, async (t) => {
         const marker = randomUUID();
         let received = 0,
