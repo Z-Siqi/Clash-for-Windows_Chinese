@@ -3,6 +3,8 @@
         <div>{{ labels.imageIsOnWay() }}</div>
     </div>
     <img
+        role="button"
+        tabindex="0"
         v-show="isLoaded"
         class="ad-img clickable"
         :src="src"
@@ -10,7 +12,7 @@
         @error="imgFailed"
         @click="$emit('click')"
     />
-    <div v-show="isFailed" class="ad-img error-img clickable" @click="$emit('click')">
+    <div role="button" tabindex="0" v-show="isFailed" class="ad-img error-img clickable" @click="$emit('click')">
         <div>{{ labels.imageFailedLoad() }}</div>
     </div>
 </div>

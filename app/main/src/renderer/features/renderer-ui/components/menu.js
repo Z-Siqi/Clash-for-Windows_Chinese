@@ -118,6 +118,7 @@ function createMenu({ escCaptureComponent, getLanguage }) {
                                     {
                                         ref: "menu",
                                         class: "card-content",
+                                        role: "menu",
                                         style: viewModel.contentStyles,
                                         onScroll: viewModel.handleMenuScroll
                                     },
@@ -134,6 +135,8 @@ function createMenu({ escCaptureComponent, getLanguage }) {
                                                         {
                                                             key: item.text,
                                                             class: "item clickable",
+                                                            role: "menuitem",
+                                                            tabindex: 0,
                                                             onClick: () => viewModel.handleItemSelect(item)
                                                         },
                                                         [

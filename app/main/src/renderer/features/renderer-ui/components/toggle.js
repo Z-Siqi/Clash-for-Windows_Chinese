@@ -39,6 +39,7 @@ function createToggle() {
                 {
                     class: ["main", { "cfw-toggle-pending": viewModel.loading }],
                     role: "switch",
+                    tabindex: viewModel.disabled || viewModel.loading ? -1 : 0,
                     "aria-checked": String(!!viewModel.on),
                     "aria-busy": String(viewModel.loading),
                     "aria-disabled": String(viewModel.disabled || viewModel.loading),

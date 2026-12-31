@@ -1,12 +1,18 @@
 <div class="main-connection-view relative" @click="isShowTypeFilter = false">
     <EscCapture
         v-if="isShowTypeFilter"
+        ref="searchFilter"
+        role="dialog"
+        :aria-label="labels.search()"
         class="translate-y-[2px] flex min-w-[500px] w-[calc(100%-200px)] h-[calc(100%-300px)] min-h-[400px] absolute rounded overflow-hidden z-10 shadow-lg text-sm border border-[color:var(--bc)] left-1/2 -translate-x-1/2 top-[32px]"
         @click.stop
         @esc="isShowTypeFilter = false"
     >
         <div class="bg-[color:var(--bgc)] w-fit flex flex-col flex-shrink-0 items-center overflow-y-auto">
             <div
+                role="button"
+                tabindex="0"
+                :aria-pressed="String(filterTypeIndex === index)"
                 v-for="(filterType, index) in filterTypes"
                 :key="filterType.key"
                 :data-connection-field="filterType.key"
@@ -27,6 +33,8 @@
             <div :style="{ height: data.labelRange.height + 'px', position: 'relative' }">
                 <div :style="{ position: 'absolute', width: '100%', top: data.labelRange.offset + 'px' }">
                     <div
+                        role="button"
+                        tabindex="0"
                         v-for="value in connTypeLabels"
                         :key="value"
                         class="hover:bg-[color:var(--proxy-item-bgc)] font-normal px-2 clickable"
@@ -47,13 +55,19 @@
                 ref="search-text-input"
                 v-model="searchText"
                 class="search-box"
-                :type="labels.text()"
+                type="text"
                 :placeholder="labels.search()"
+                :aria-label="labels.search()"
+                aria-haspopup="dialog"
+                :aria-expanded="String(isShowTypeFilter)"
+                @keydown="searchKeyDown"
                 @click.stop="showSearchFilter()"
-                @change="isShowTypeFilter = false"
             />
             <span
+                role="button"
+                tabindex="0"
                 v-if="searchText"
+                :aria-label="labels.clear()"
                 class="icon text-sm absolute right-2 h-full flex top-0 items-center clickable"
                 @click.stop="showSearchFilter(true)"
                 >close</span
@@ -79,13 +93,15 @@
             >
             <div class="flex-grow" />
             <div
+                role="button"
+                tabindex="0"
                 class="close-all-btn"
                 :class="isPause ? 'button-resume' : 'button-pause'"
                 @click="handleSwitchPauseStatus"
             >
                 {{ isPause ? labels.resume() : labels.pause() }}
             </div>
-            <div class="close-all-btn" @click="handleCloseAllConnections">
+            <div role="button" tabindex="0" class="close-all-btn" @click="handleCloseAllConnections">
                 {{ labels.closeAll() }} <span>({{ data.count }})</span>
             </div>
         </div>
@@ -99,6 +115,8 @@
         <div :style="{ height: data.range.height + 'px', position: 'relative' }">
             <div :style="{ position: 'absolute', width: '100%', top: data.range.offset + 'px' }">
                 <div
+                    role="button"
+                    tabindex="0"
                     v-for="connection in orderedConnections"
                     :key="connection.id"
                     class="conn-item"
@@ -134,9 +152,12 @@
                         </div>
                     </div>
                     <div
+                        role="button"
+                        tabindex="0"
                         v-if="!connection.closed && !isPause"
                         class="close-btn"
                         style="flex-shrink: 0"
+                        :aria-label="labels.closeConnection()"
                         @click.stop="handleCloseConnection(connection.id)"
                     >
                         <span class="icon text flex justify-center items-center w-full h-full">block</span>

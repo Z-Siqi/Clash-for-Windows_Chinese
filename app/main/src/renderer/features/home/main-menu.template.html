@@ -4,6 +4,7 @@
         ref="list"
         v-model="tabs"
         class="menu"
+        data-keyboard-group
         :animation="200"
         :delay-on-touch-only="true"
         :disabled="!isAllowSort"
@@ -12,7 +13,19 @@
         item-key="path"
     >
         <template #item="{ element: tab, index }">
-            <li :key="tab.path" class="item" :class="itemStyle(index)" @click="itemClick(tab)">
+            <li
+                role="button"
+                tabindex="0"
+                :aria-current="index === selectedIdx ? 'page' : undefined"
+                :title="labels.keyboardSort()"
+                aria-haspopup="menu"
+                aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Shift+F10"
+                @keydown="reorderTab($event,index)"
+                :key="tab.path"
+                class="item"
+                :class="itemStyle(index)"
+                @click="itemClick(tab)"
+            >
                 <div class="clickable flex items-center justify-center gap-1">
                     <span
                         class="text-xs absolute left-3 transition-all"
@@ -31,5 +44,7 @@
         </template>
     </draggable>
     <run-time-view class="running-time" :start-time="startTime" />
-    <div v-if="isAllowSort" class="stop-btn" @click="isAllowSort = false">{{ labels.stopSorting() }}</div>
+    <div role="button" tabindex="0" v-if="isAllowSort" class="stop-btn" @click="isAllowSort = false">
+        {{ labels.stopSorting() }}
+    </div>
 </div>

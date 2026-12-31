@@ -4,6 +4,7 @@
 const { h, toDisplayString, renderList, resolveComponent, withDirectives, vModelText } = require("vue");
 
 const { RouterSession } = require("./router-session");
+const { dialogBindings } = require("../../core/ui/dialog-focus");
 const { dnsHijackAddresses } = require("../../core/network/dns-hijack");
 const {
     clientPolicyIdentity,
@@ -122,7 +123,10 @@ function createRouterPage({ defineComponent, Vuex, getLanguage, cache, keys, dhc
             return h(
                 "div",
                 {
-                    class: "main-router-config-view bg-[color:var(--mask-c)]",
+                    ...dialogBindings(() => viewModel.$emit("close")),
+                    role: "dialog",
+                    "aria-modal": "true",
+                    class: "no-esc main-router-config-view bg-[color:var(--mask-c)]",
                     onClick: () => viewModel.$emit("close")
                 },
                 [
@@ -142,6 +146,7 @@ function createRouterPage({ defineComponent, Vuex, getLanguage, cache, keys, dhc
                                     class: "clickable",
                                     readonly: "",
                                     value: viewModel.selectedName,
+                                    role: "button",
                                     onClick: viewModel.handleInterfaceSelect
                                 })
                             ]),
@@ -184,6 +189,8 @@ function createRouterPage({ defineComponent, Vuex, getLanguage, cache, keys, dhc
                                 "div",
                                 {
                                     class: "btn clickable",
+                                    role: "button",
+                                    tabindex: 0,
                                     onClick: viewModel.handleContinueClick
                                 },
                                 [labels.continueAction()]
@@ -355,6 +362,8 @@ function createRouterPage({ defineComponent, Vuex, getLanguage, cache, keys, dhc
                         "div",
                         {
                             class: ["btn", [viewModel.serverRunning ? "btn-stop" : "btn-start"]],
+                            role: "button",
+                            tabindex: 0,
                             onClick: viewModel.handleStartDHCPServer
                         },
                         [`\n      ${toDisplayString(viewModel.buttonText)}\n    `]
@@ -393,6 +402,8 @@ function createRouterPage({ defineComponent, Vuex, getLanguage, cache, keys, dhc
                                               "div",
                                               {
                                                   class: "btn",
+                                                  role: "button",
+                                                  tabindex: 0,
                                                   onClick: () => viewModel.handleGotoConnections(client.chaddr)
                                               },
                                               ["\n         连接\n        "]
@@ -403,6 +414,8 @@ function createRouterPage({ defineComponent, Vuex, getLanguage, cache, keys, dhc
                                         "div",
                                         {
                                             class: "btn hijack-button",
+                                            role: "button",
+                                            tabindex: 0,
                                             onClick: () => viewModel.handleClientHijack(client)
                                         },
                                         [

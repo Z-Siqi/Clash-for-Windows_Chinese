@@ -165,6 +165,30 @@ test("Chinese IME composition emits only the completed input value", () => {
     unmount();
 });
 
+test("shortcut input starts from the keyboard, cancels with Escape and leaves Tab to the browser", async (t) => {
+    const { KeyCapture } = createSettingsPageComponents({
+        defineComponent,
+        Vuex: { mapState: () => ({}) },
+        getLanguage: () => createTranslator(1)
+    });
+    const changes = [];
+    const view = mountComponent(KeyCapture, { props: { value: "Ctrl+a", onChange: (value) => changes.push(value) } });
+    t.after(view.unmount);
+    const input = view.element.querySelector("input");
+    const key = (name) =>
+        input.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }));
+    assert.equal(key("Enter"), false);
+    await Vue.nextTick();
+    assert.equal(view.vm.isRecording, true);
+    assert.equal(key("Tab"), true);
+    key("x");
+    key("Escape");
+    await Vue.nextTick();
+    assert.equal(view.vm.shortcut, "Ctrl+a");
+    assert.equal(view.vm.isRecording, false);
+    assert.deepEqual(changes, []);
+});
+
 test("shortcut capture ignores held-key repeats instead of saving an invalid repeated accelerator", () => {
     const { KeyCapture } = createSettingsPageComponents({
         defineComponent,

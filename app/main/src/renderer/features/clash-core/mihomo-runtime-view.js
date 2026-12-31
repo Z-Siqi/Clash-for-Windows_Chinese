@@ -28,6 +28,7 @@ function createMihomoRuntimeView({ defineComponent, EscCapture, getLanguage, sho
             emits: ["close"],
             components: { EscCapture },
             props: {
+                openStream: /** @type {import("vue").PropType<import("./mihomo-runtime").OpenStream>} */ (Function),
                 api: {
                     type: /** @type {import("vue").PropType<import("./mihomo-runtime").RuntimeApi>} */ (Object),
                     required: true
@@ -41,6 +42,7 @@ function createMihomoRuntimeView({ defineComponent, EscCapture, getLanguage, sho
                 return {
                     pending: false,
                     message: "",
+                    memory: /** @type {number|null} */ (null),
                     snapshot: /** @type {Snapshot|null} */ (null),
                     rules: /** @type {readonly LiveRule[]} */ ([]),
                     showRules: false,
@@ -100,6 +102,9 @@ function createMihomoRuntimeView({ defineComponent, EscCapture, getLanguage, sho
                         } else {
                             this.snapshot = null;
                             this.snapshot = await runtimeFor(this).load(this.profile);
+                            runtimeFor(this).watchMemory(this.openStream, (bytes) => {
+                                this.memory = bytes;
+                            });
                         }
                         return "";
                     });
@@ -173,6 +178,9 @@ function createMihomoRuntimeView({ defineComponent, EscCapture, getLanguage, sho
             },
             mounted() {
                 void this.refresh();
+            },
+            deactivated() {
+                this.close();
             },
             beforeUnmount() {
                 runtimeFor(this).retire();

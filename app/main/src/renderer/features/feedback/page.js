@@ -185,6 +185,8 @@ function createFeedbackPage({ defineComponent, escCaptureComponent, getLanguage,
                     "div",
                     {
                         class: linkClass,
+                        role: "button",
+                        tabindex: 0,
                         onClick: () => view.select(index)
                     },
                     [text]
@@ -257,6 +259,8 @@ function createFeedbackPage({ defineComponent, escCaptureComponent, getLanguage,
                                 "div",
                                 {
                                     class: linkClass,
+                                    role: "button",
+                                    tabindex: 0,
                                     onClick: () => {
                                         view.isShowDisclaimerStatement = true;
                                     }
@@ -279,6 +283,8 @@ function createFeedbackPage({ defineComponent, escCaptureComponent, getLanguage,
                             "div",
                             {
                                 class: linkClass,
+                                role: "button",
+                                tabindex: 0,
                                 onClick: () => {
                                     view.isShowAds = true;
                                 }

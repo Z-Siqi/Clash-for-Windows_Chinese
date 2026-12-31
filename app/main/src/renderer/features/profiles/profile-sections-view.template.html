@@ -1,0 +1,105 @@
+<div
+    class="main profile-sections"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="section-title"
+    v-bind="dialogBindings(close)"
+>
+    <div class="form-header">
+        <h2 id="section-title">{{ draft ? titles[draft.section.key] : labels.profileSections() }}</h2>
+        <div class="btns">
+            <button type="button" class="btn cancel" ref="back" @click="close">
+                {{ draft ? labels.cancel() : labels.close() }}
+            </button>
+            <button type="button" v-if="draft" class="btn confirm" @click="accept">{{ labels.ok() }}</button>
+        </div>
+    </div>
+    <div v-if="message" role="alert" id="section-error">{{ message }}</div>
+    <div class="form-scroll" v-show="!draft">
+        <p class="form-help">{{ labels.profileSectionsHint() }}</p>
+        <section v-for="{section,names} in menu" :key="section.key" :data-section="section.key">
+            <div class="section-row">
+                <h3>{{titles[section.key]}} <small>{{section.key}}</small></h3>
+                <button
+                    type="button"
+                    class="btn cancel"
+                    :aria-label="(section.collection ? labels.add() : labels.edit()) + ' ' + titles[section.key]"
+                    @click="edit($event,section,null)"
+                >
+                    {{section.collection ? labels.add() : labels.edit()}}
+                </button>
+            </div>
+            <div v-for="(name,index) in names" :key="name + '/' + index" class="section-item">
+                <span>{{name}}</span>
+                <button
+                    type="button"
+                    class="btn cancel"
+                    :aria-label="labels.edit() + ' ' + name"
+                    @click="edit($event,section,name)"
+                >
+                    {{labels.edit()}}
+                </button>
+            </div>
+        </section>
+    </div>
+    <div v-if="draft" class="form-scroll" ref="form" @input="clearError">
+        <p class="form-help">{{hint}}</p>
+        <div class="option-grid option-keys">
+            <label class="option-control" v-if="draft.section.collection">
+                <span>{{labels.name()}}</span>
+                <input
+                    type="text"
+                    name="name"
+                    v-model="draft.name"
+                    :disabled="draft.existing!==null"
+                    autocomplete="off"
+                    spellcheck="false"
+                    :aria-invalid="invalid==='name'"
+                />
+            </label>
+            <label class="option-control" v-for="field in draft.section.fields" :key="field.name">
+                <span
+                    >{{ field.name }} <small v-if="field.kind==='mapping'">{{labels.profileSectionMap()}}</small
+                    ><small v-if="field.kind==='sequence'">{{labels.profileSectionList()}}</small></span
+                >
+                <select
+                    v-if="field.choices"
+                    :name="field.name"
+                    v-model="draft.inputs[field.name]"
+                    :aria-invalid="invalid===field.name"
+                >
+                    <option value="">{{labels.profileSectionUnset()}}</option>
+                    <option
+                        v-if="draft.initial[field.name] && !field.choices.includes(draft.initial[field.name])"
+                        :value="draft.initial[field.name]"
+                    >
+                        {{draft.initial[field.name]}}
+                    </option>
+                    <option v-for="choice in field.choices" :key="choice" :value="choice">{{choice}}</option>
+                </select>
+                <textarea
+                    v-else-if="field.kind==='mapping' || field.kind==='sequence'"
+                    :name="field.name"
+                    v-model="draft.inputs[field.name]"
+                    autocomplete="off"
+                    spellcheck="false"
+                    :placeholder="field.example"
+                    :aria-invalid="invalid===field.name"
+                ></textarea>
+                <input
+                    v-else
+                    type="text"
+                    :name="field.name"
+                    v-model="draft.inputs[field.name]"
+                    autocomplete="off"
+                    spellcheck="false"
+                    :placeholder="field.example"
+                    :aria-invalid="invalid===field.name"
+                />
+            </label>
+        </div>
+        <button type="button" v-if="draft.existing!==null" class="btn cancel remove-section" @click="remove">
+            {{confirming ? labels.profileSectionDelete() : labels.delete()}}
+        </button>
+    </div>
+</div>

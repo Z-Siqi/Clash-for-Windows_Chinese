@@ -19,7 +19,7 @@ export type ApplyResult = {
     coreApplied?: boolean;
     changed?: boolean;
     tapFailed?: boolean;
-    failedEffects?: ("mode" | "dns" | "tap-start" | "tap-stop")[];
+    failedEffects?: ("mode" | "dns" | "lan" | "tap-start" | "tap-stop")[];
     warnings?: string[];
 };
 
@@ -42,10 +42,14 @@ export type ApplyDependencies = PreparationDependencies & {
     readProfileSource: (folder: string, name: string) => Promise<string>;
     clashApi: {
         putConfig: (
-            payload: { payload: string },
+            payload: { payload: string; lan?: object },
             options: { validateStatus: () => boolean; timeout: number }
         ) => Promise<{ status: number; data?: unknown }>;
         getProxies(): Promise<{ status: number; data: Record<string, unknown> }>;
+        getProxyProviders(options: {
+            timeout: number;
+            signal?: AbortSignal;
+        }): Promise<{ status: number; data: Record<string, unknown> }>;
         selectProxy: (group: string, proxy: string) => unknown;
     };
     effects: ApplyEffects;

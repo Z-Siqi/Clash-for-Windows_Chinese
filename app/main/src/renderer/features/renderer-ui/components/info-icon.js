@@ -65,6 +65,11 @@ function createInfoIcon({ utilities, window, schedule = setTimeout, cancel = cle
                 "div",
                 {
                     class: "info-icon-main",
+                    tabindex: 0,
+                    onFocusin: viewModel.handleMouseEnter,
+                    onFocusout: (/** @type {FocusEvent} */ event) => {
+                        if (!viewModel.$el.contains(event.relatedTarget)) viewModel.handleMouseLeave();
+                    },
                     onMouseenter: viewModel.handleMouseEnter,
                     onMouseleave: viewModel.handleMouseLeave
                 },
@@ -74,6 +79,7 @@ function createInfoIcon({ utilities, window, schedule = setTimeout, cancel = cle
                         {
                             ref: "content",
                             class: "content",
+                            inert: !viewModel.isShowContent,
                             style: {
                                 ...viewModel.contentPosition,
                                 borderRadius: viewModel.rounded ? "8px" : undefined

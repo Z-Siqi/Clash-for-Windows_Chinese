@@ -8,6 +8,7 @@
 /** @typedef {import("../../core/ui/component-contract").PageBase} PageBase */
 
 const { markRaw } = require("vue");
+const { composing, consume, releaseInput } = require("../../core/ui/keyboard-navigation");
 /** @type {typeof import("vue").defineComponent} */
 const vueComponent = require("vue").defineComponent;
 
@@ -362,10 +363,33 @@ function createConnectionsPage({
                 if (field) this.searchText = `${field.key}=${value}`;
                 this.isShowTypeFilter = false;
             },
-            showSearchFilter(clear = false) {
+            searchKeyDown(/** @type {KeyboardEvent} */ event) {
+                if (event.defaultPrevented || composing(event)) return;
+                if (event.key === "Escape") {
+                    if (!this.isShowTypeFilter) return releaseInput(event);
+                    // A mouse click can keep the input active beside its popup.
+                    // Unmount first so dialog cleanup cannot restore the focus being released.
+                    consume(event);
+                    this.isShowTypeFilter = false;
+                    const input = /** @type {HTMLInputElement} */ (event.currentTarget);
+                    this.$nextTick(() => input.blur());
+                } else if (event.key === "Tab") {
+                    this.isShowTypeFilter = false;
+                } else if (event.key === "ArrowDown" && !event.shiftKey && !event.metaKey && !event.ctrlKey) {
+                    consume(event);
+                    if (!event.repeat) this.showSearchFilter(false, true);
+                }
+            },
+            showSearchFilter(clear = false, enter = false) {
                 if (clear) this.searchText = "";
+                const input = /** @type {HTMLElement|undefined} */ (this.$refs["search-text-input"]);
+                input?.focus();
                 this.isShowTypeFilter = true;
-                /** @type {HTMLElement|undefined} */ (this.$refs["search-text-input"])?.focus();
+                this.$nextTick(() => {
+                    const popup = /** @type {{$el:HTMLElement}|undefined} */ (this.$refs.searchFilter)?.$el;
+                    if (enter) popup?.focus();
+                    else if (popup && popup.ownerDocument.activeElement === popup) input?.focus();
+                });
             },
             viewQuery() {
                 return {

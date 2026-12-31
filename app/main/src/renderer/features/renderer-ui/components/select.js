@@ -27,6 +27,9 @@ function createSelect({ Vuex, escCaptureComponent, selectViewComponent, utilitie
                 "div",
                 {
                     class: "main-check-box",
+                    role: "checkbox",
+                    tabindex: 0,
+                    "aria-checked": String(viewModel.checked),
                     onClick: () => viewModel.$emit("change", !viewModel.checked)
                 },
                 [
@@ -236,6 +239,8 @@ function createSelect({ Vuex, escCaptureComponent, selectViewComponent, utilitie
                                               "div",
                                               {
                                                   class: "flex gap-3 mb-[10px]",
+                                                  role: "button",
+                                                  tabindex: 0,
                                                   onClick: viewModel.reactionClick
                                               },
                                               renderList(viewModel.reactionList, (reaction) =>
@@ -344,6 +349,8 @@ function createSelect({ Vuex, escCaptureComponent, selectViewComponent, utilitie
                                                         }
                                                     ],
                                                     style: viewModel.itemStyles[index],
+                                                    role: "button",
+                                                    tabindex: 0,
                                                     onClick: () => viewModel.handleItemSelect(index)
                                                 },
                                                 [item ? h("span", [toDisplayString(item)]) : null]

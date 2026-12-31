@@ -23,6 +23,7 @@ const CLASH_API_OPERATIONS = Object.freeze({
     healthCheckProxyProvider: [1, 1],
     getProvider: [2, 2],
     testProxyDelay: [1, 1],
+    testGroupDelay: [1, 1],
     testProviderProxyDelay: [2, 2],
     queryDns: [2, -1],
     flushFakeIpCache: [0, 0],

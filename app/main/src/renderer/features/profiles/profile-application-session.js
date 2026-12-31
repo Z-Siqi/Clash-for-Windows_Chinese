@@ -1,5 +1,6 @@
 // @ts-check
 "use strict";
+const { lanForProfile } = require("../../../shared/core/network/profile-lan-policy");
 
 const { createProfileApplication, ProfileApplication } = require("./profile-application");
 const { ProfileTarget } = require("./profile-target");
@@ -790,12 +791,17 @@ class ProfileRefreshSession {
                     (key) => Object.keys(previousPolicy.config[key] || {}).length > 0
                 );
                 let status;
+                let lanUnconfirmed = false;
                 try {
                     const rollback = await clashApi.putConfig(
-                        { payload: previousPolicy.submitted },
+                        {
+                            payload: previousPolicy.submitted,
+                            ...lanForProfile(previousPolicy.config, vm.settings.proxyCore)
+                        },
                         { validateStatus: () => true, timeout: configApplyTimeout({ hasProviders }) }
                     );
                     status = rollback?.status;
+                    lanUnconfirmed = rollback?.data?.lanUnconfirmed === true;
                 } catch {
                     return unknown();
                 }
@@ -807,8 +813,16 @@ class ProfileRefreshSession {
                 this.#acceptedPolicy = previousPolicy;
                 this.#completedPolicy = undefined;
                 unrestored = undefined;
-                const warnings = [...(result.warnings || [])];
+                // The rejected profile's field and provider warnings no longer
+                // describe the restored configuration.
+                const warnings =
+                    previousStatus?.directory === profilesPath &&
+                    previousStatus.coreRevision === coreRunRevision &&
+                    previousStatus.runningTime === previousPolicy.profileTime
+                        ? [...(previousStatus.warnings || [])]
+                        : [];
                 const failures = [];
+                if (lanUnconfirmed) failures.push(labels.profileLanFailed());
                 const restoring = () => isCurrent() && previousPolicy.target.matches(vm);
                 try {
                     vm.setCurrentProfilePayload({ payload: previousPolicy.config });
@@ -892,7 +906,7 @@ class ProfileRefreshSession {
                     actualState: switches(previousPolicy),
                     acceptedProfileTime: previousPolicy.profileTime,
                     ...(rolledBack ? { restoredProfileTime: previousPolicy.profileTime } : {}),
-                    ...(warnings.length ? { warnings } : {}),
+                    warnings: warnings.length ? warnings : undefined,
                     message: [result.message, labels.profilePreviousAccepted(), ...failures].join("\n")
                 };
             } else if (result.coreState === "accepted" && !result.superseded) {

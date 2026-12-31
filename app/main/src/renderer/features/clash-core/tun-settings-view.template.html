@@ -12,6 +12,24 @@
                     <div>DNS IPv6</div>
                     <SwitchView :on="ipv6" @change="setTunField('ipv6', $event)" />
                 </div>
+                <div v-if="modernTun" class="flex">
+                    <div>cache-algorithm</div>
+                    <SelectView
+                        :items="[labels.default(),...cacheAlgorithms.slice(1)]"
+                        :index="cacheAlgorithms.indexOf(mihomoTun.cacheAlgorithm)"
+                        @select="setModernField('cacheAlgorithm',cacheAlgorithms[$event])"
+                    />
+                </div>
+                <div v-if="modernTun" class="flex">
+                    <div>cache-max-size</div>
+                    <input
+                        v-model="mihomoTun.cacheMaxSize"
+                        type="text"
+                        inputmode="numeric"
+                        aria-label="cache-max-size"
+                        :placeholder="labels.default()"
+                    />
+                </div>
                 <div>
                     <div>{{ labels.serversDNS() }}</div>
                     <EditList
@@ -42,6 +60,24 @@
                         :index="mihomoTun.redirHost ? 1 : 0"
                         :items="['fake-ip','redir-host']"
                         @select="setModernField('redirHost',$event===1)"
+                    />
+                </div>
+                <div v-if="modernTun && !mihomoTun.redirHost" class="flex">
+                    <div>fake-ip-range</div>
+                    <input
+                        v-model.trim="mihomoTun.fakeIpRange"
+                        type="text"
+                        aria-label="fake-ip-range"
+                        placeholder="198.18.0.1/16"
+                    />
+                </div>
+                <div v-if="modernTun && !mihomoTun.redirHost" class="flex">
+                    <div>fake-ip-range6</div>
+                    <input
+                        v-model.trim="mihomoTun.fakeIpRange6"
+                        type="text"
+                        aria-label="fake-ip-range6"
+                        placeholder="fdfe:dcba:9876::1/64"
                     />
                 </div>
                 <div v-if="modernTun && !mihomoTun.redirHost" class="flex">
@@ -124,12 +160,42 @@
                     <SelectView :index="stackIndex" :items="stackChoices" @select="setStack" />
                 </div>
                 <div v-if="modernTun" class="flex">
+                    <div>device</div>
+                    <input v-model="mihomoTun.device" type="text" aria-label="device" :placeholder="labels.default()" />
+                </div>
+                <div v-if="modernTun" class="flex">
+                    <div>MTU</div>
+                    <input
+                        v-model="mihomoTun.mtu"
+                        type="text"
+                        inputmode="numeric"
+                        aria-label="MTU"
+                        :placeholder="labels.default()"
+                    />
+                </div>
+                <div v-if="modernTun" class="flex">
                     <div>auto-route</div>
                     <SwitchView :on="mihomoTun.autoRoute" @change="setModernField('autoRoute',$event)" />
                 </div>
                 <div v-if="modernTun" class="flex">
                     <div>strict-route</div>
                     <SwitchView :on="mihomoTun.strictRoute" @change="setModernField('strictRoute',$event)" />
+                </div>
+                <div v-if="modernTun">
+                    <div>include-interface</div>
+                    <EditList
+                        :list="mihomoTun.includeInterface"
+                        :place-holder="labels.interfaceName()"
+                        @changed="setModernField('includeInterface',$event)"
+                    />
+                </div>
+                <div v-if="modernTun">
+                    <div>exclude-interface</div>
+                    <EditList
+                        :list="mihomoTun.excludeInterface"
+                        :place-holder="labels.interfaceName()"
+                        @changed="setModernField('excludeInterface',$event)"
+                    />
                 </div>
                 <div v-if="modernTun">
                     <div>route-address</div>
@@ -190,9 +256,11 @@
         </div>
         <div v-if="tunError" class="tun-error" role="alert">{{ tunError }}</div>
         <div class="btns">
-            <div class="btn clickable" @click="handleReset">{{ labels.reset() }}</div>
-            <div class="btn clickable" @click="handleOpenDocument">{{ labels.docs() }}</div>
+            <div role="button" tabindex="0" class="btn clickable" @click="handleReset">{{ labels.reset() }}</div>
+            <div role="button" tabindex="0" class="btn clickable" @click="handleOpenDocument">{{ labels.docs() }}</div>
             <div
+                role="button"
+                :tabindex="!!(proxyBusy || tunError) ? -1 : 0"
                 class="btn clickable"
                 :class="{ 'cfw-operation-disabled': proxyBusy || tunError }"
                 :aria-disabled="String(!!(proxyBusy || tunError))"

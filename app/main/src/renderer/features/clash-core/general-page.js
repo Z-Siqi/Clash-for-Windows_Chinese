@@ -2,7 +2,13 @@
 "use strict";
 const { defineComponent: defineOptions } = require("vue");
 const { TunSettingsWorkflow } = require("./tun-settings-workflow");
-const { TUN_STACKS, FILTER_MODES, mihomoTunOptions, tunSettingsError } = require("../../core/network/mihomo-tun");
+const {
+    TUN_STACKS,
+    FILTER_MODES,
+    CACHE_ALGORITHMS,
+    mihomoTunOptions,
+    tunSettingsError
+} = require("../../core/network/mihomo-tun");
 
 const { render: renderErrorView } = require("./error-view.template.html");
 const { render: renderEditList } = require("./edit-list.template.html");
@@ -125,6 +131,7 @@ function createGeneralPage({
     const EditList = defineComponent(
         defineOptions({
             name: "EditListView",
+            computed: { labels: () => getLanguage() },
 
             emits: ["changed"],
             props: {
@@ -157,6 +164,7 @@ function createGeneralPage({
     const EditObject = defineComponent(
         defineOptions({
             name: "EditObjectView",
+            computed: { labels: () => getLanguage() },
             components: { EditList },
 
             emits: ["changed"],
@@ -238,6 +246,9 @@ function createGeneralPage({
                 },
                 filterModes() {
                     return FILTER_MODES;
+                },
+                cacheAlgorithms() {
+                    return CACHE_ALGORITHMS;
                 },
                 tunError() {
                     if (
@@ -504,6 +515,7 @@ function createGeneralPage({
                     "filesPath",
                     "mixedPort",
                     "clashAxiosClient",
+                    "clashWSClient",
                     "controllerPort",
                     "secret"
                 ]),

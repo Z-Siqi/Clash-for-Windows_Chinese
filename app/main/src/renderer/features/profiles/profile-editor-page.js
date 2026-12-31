@@ -40,10 +40,13 @@ const { render: renderAppendProxyView } = require("./append-proxy-view.template.
 const { render: renderProfileEditor } = require("./profile-editor-page.template.html");
 
 const { ProfileDocumentSession } = require("./profile-document-session");
+const { createProfileSections } = require("./profile-sections-view");
 const { requiresResolver } = require("./dns-references");
 const { vmessFormValues } = require("./profile-node-policy");
 const { formInputs } = require("./profile-form-inputs");
 const { describeGroupIcon } = require("../../core/ui/group-icon");
+const { dialogBindings } = require("../../core/ui/dialog-focus");
+const { reorderByKey } = require("../../core/ui/keyboard-navigation");
 const { profileConfig, emptyStaticGroup, GROUP_TYPES } = require("./profile-config-reader");
 
 const { parsePort } = require("../../../shared/core/network/tcp-port");
@@ -265,6 +268,7 @@ function createProfileEditor({ defineComponent, getLanguage, buildProxyConfig, p
                 }
             },
             methods: {
+                dialogBindings,
                 /** @param {string} name */
                 inputAttributes(name) {
                     const required = this.requirements.required.has(name);
@@ -547,11 +551,16 @@ function createProfileEditor({ defineComponent, getLanguage, buildProxyConfig, p
         vueComponent({
             emits: ["done", "error", "cancel"],
             props: { profileName: { type: String, required: true } },
-            components: { draggable, AppendProxyView },
+            components: {
+                draggable,
+                AppendProxyView,
+                ProfileSections: createProfileSections({ defineComponent, getLanguage, yaml })
+            },
             data() {
                 return {
                     conf: /** @type {import("./profile-policy-types").ProfileConfig|null} */ (null),
                     addType: -1,
+                    showSections: false,
                     addData: /** @type {Record<string,unknown>|null} */ (null),
                     removedNames: /** @type {string[]} */ ([]),
                     referenceBusy: false,
@@ -563,6 +572,9 @@ function createProfileEditor({ defineComponent, getLanguage, buildProxyConfig, p
             computed: {
                 proxyCore() {
                     return this.$store?.state.app.settings?.proxyCore;
+                },
+                supportsSections() {
+                    return isMihomo(this.proxyCore);
                 },
                 remoteIcons() {
                     return this.$store?.state.app.settings?.allowRemoteGroupIcons === true;
@@ -603,6 +615,59 @@ function createProfileEditor({ defineComponent, getLanguage, buildProxyConfig, p
                 }
             },
             methods: {
+                /** @param {KeyboardEvent} event @param {"proxies"|"proxy-groups"} list @param {number} index @param {number} [group] */
+                reorder(event, list, index, group) {
+                    const config = this.conf;
+                    if (!config || this.saveDisabled || event.currentTarget !== event.target) return;
+                    if (group !== undefined) {
+                        const target = config[GROUPS]?.[group];
+                        if (target?.proxies)
+                            reorderByKey(event, target.proxies, index, (items) => {
+                                target.proxies = items;
+                            });
+                    } else if (list === "proxies" && config.proxies)
+                        reorderByKey(event, config.proxies, index, (items) => {
+                            config.proxies = items;
+                        });
+                    else if (list === GROUPS && config[GROUPS])
+                        reorderByKey(event, config[GROUPS], index, (items) => {
+                            config[GROUPS] = items;
+                        });
+                },
+                /** @param {number} index */
+                async addMember(index) {
+                    const config = this.conf;
+                    const group = config?.[GROUPS]?.[index];
+                    if (!group || !config || this.saveDisabled) return;
+                    const labels = getLanguage();
+                    const names = [...this.specialProxies, ...(config[GROUPS] || []), ...(config.proxies || [])]
+                        .map((item) => item.name)
+                        .filter((name) => name !== group.name && !group.proxies?.includes(name));
+                    if (!names.length) return;
+                    const operation = documents.capture(this);
+                    this.referenceBusy = true;
+                    try {
+                        const [action, choice] = await this.$select({
+                            title: labels.addGroupMember({ name: group.name }),
+                            choiceTitle: labels.proxies(),
+                            choiceItems: names,
+                            items: [labels.cancel(), labels.add()]
+                        });
+                        if (
+                            action === 1 &&
+                            Number.isInteger(choice) &&
+                            names[choice] &&
+                            operation.current() &&
+                            group === this.conf?.[GROUPS]?.[index]
+                        ) {
+                            group.proxies = [...(group.proxies || []), names[choice]];
+                        }
+                    } catch (_cancelled) {
+                        // Closing the choice dialog leaves the group untouched.
+                    } finally {
+                        if (operation.current()) this.referenceBusy = false;
+                    }
+                },
                 /** @param {{name:string}} proxy */
                 proxy2group(proxy) {
                     return proxy.name;
@@ -799,6 +864,7 @@ function createProfileEditor({ defineComponent, getLanguage, buildProxyConfig, p
                     this.removedNames = [];
                     this.referenceBusy = false;
                     this.addType = -1;
+                    this.showSections = false;
                     try {
                         const config = await documents.read(this);
                         if (!config) return;

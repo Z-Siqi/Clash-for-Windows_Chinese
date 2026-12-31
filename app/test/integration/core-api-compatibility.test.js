@@ -8,7 +8,9 @@ const { copyNativeBinary, removeNativeFixture } = require("../fixtures/copy-nati
 const http = require("node:http");
 const net = require("node:net");
 const dgram = require("node:dgram");
-const { createHash, randomInt } = require("node:crypto");
+const { createHash, randomInt, randomBytes } = require("node:crypto");
+const controllerKey = randomBytes(24).toString("hex");
+const authHeaders = () => ({ Authorization: "Bearer " + controllerKey });
 const os = require("node:os");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
@@ -106,7 +108,7 @@ function request(port, method, pathname, payload) {
                 path: pathname,
                 method,
                 headers: {
-                    Authorization: "Bearer compatibility-test",
+                    ...authHeaders(),
                     ...(body
                         ? {
                               "Content-Type": "application/json",
@@ -389,7 +391,7 @@ async function verifyCore(t, coreName, relativeBinary) {
         [
             `mixed-port: ${initialMixedPort}`,
             `external-controller: 127.0.0.1:${controllerPort}`,
-            "secret: compatibility-test",
+            "secret: " + controllerKey,
             "mode: direct",
             "log-level: info",
             "proxies: []",
@@ -765,14 +767,134 @@ async function verifyCore(t, coreName, relativeBinary) {
         for (const { name } of sample.proxies) assert.ok(table[name], name);
         await verifyMeanDelay(coreName, api, store, home);
         await verifyHttpTextDraft(api, home, coreName);
+        await verifyProfileCompatibility(api, coreName, home);
         if (coreName === "mihomo") {
             await verifyDnsSelector(api);
             await verifyDynamicRules(api, home, binary);
             await verifyMihomoRuntime(api, home);
+            await verifyMemoryStream(controllerPort);
         }
     } finally {
         await stopChild(child);
         removeNativeFixture(home);
+    }
+}
+
+async function verifyProfileCompatibility(api, core, home) {
+    const { createTranslator } = require("../../main/src/shared/core/i18n/language");
+    const { reviewCompatibility } = require("../../main/src/renderer/features/profiles/profile-compatibility");
+    const { lanForProfile } = require("../../main/src/shared/core/network/profile-lan-policy");
+    const labels = createTranslator(1);
+    const initial = (await api.getConfig()).data;
+    const node = { type: "vmess", uuid: "00000000-0000-4000-8000-000000000000", server: "127.0.0.1", port: 9 };
+    const file = path.join(home, "nodes.yaml");
+    const text = yaml.stringify({
+        proxies: [
+            { ...node, name: "Local" },
+            ...(core === "mihomo"
+                ? [
+                      { ...node, name: "Empty", alterId: "", cipher: "" },
+                      { ...node, name: "Alias", "alter-id": "" }
+                  ]
+                : []),
+            { ...node, name: "Explicit", alterID: 0, Cipher: "auto" },
+            { type: "http", name: "Other", server: "127.0.0.1", port: 9 }
+        ]
+    });
+    fs.writeFileSync(file, text);
+    let version = 1;
+    const server = http.createServer((_req, res) =>
+        res.end(yaml.stringify({ proxies: [{ ...node, name: "Remote" + version, "alter-id": 0 }] }))
+    );
+    await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
+    try {
+        const modern = core === "mihomo";
+        const lan = { "lan-allowed-ips": ["127.0.0.1/32", "2001:0db8::/64"], "lan-disallowed-ips": ["192.0.2.0/24"] };
+        const config = {
+            ...(modern ? lan : {}),
+            "proxy-providers": {
+                local: { type: "file", path: "./nodes.yaml", "health-check": { enable: false } },
+                remote: {
+                    type: "http",
+                    proxy: "DIRECT",
+                    path: "./remote.yaml",
+                    url: "http://127.0.0.1:" + server.address().port + "/nodes",
+                    ...(modern ? { override: { "override-expr": ['.name += "-custom"'] } } : {}),
+                    "health-check": { enable: false },
+                    interval: 3600
+                }
+            },
+            "proxy-groups": [{ name: "Selection", type: "select", use: ["local", "remote"] }],
+            rules: ["IP-CIDR,127.0.0.1/32,DIRECT,src,no-resolve", "IP-CIDR6,::1/128,DIRECT,src", "MATCH,REJECT"]
+        };
+        const reviewed = reviewCompatibility(config, core, process.platform, labels);
+        assert.deepEqual(reviewed.errors, []);
+        const response = await api.putConfig({
+            payload: yaml.stringify(reviewed.config),
+            ...lanForProfile(reviewed.config, core)
+        });
+        assert.equal(response.status, 204);
+        assert.ok(!response.data?.lanUnconfirmed);
+        const names = async (provider) =>
+            (await api.getProxyProviders()).data.providers[provider].proxies.map((row) => row.name);
+        assert.deepEqual(
+            await names("local"),
+            modern ? ["Local", "Empty", "Alias", "Explicit", "Other"] : ["Local", "Explicit", "Other"]
+        );
+        assert.deepEqual(await names("remote"), [modern ? "Remote1-custom" : "Remote1"]);
+        assert.equal(fs.readFileSync(file, "utf8"), text);
+        const rules = (await api.getRules()).data.rules;
+        assert.equal(rules[0].type.toLowerCase(), "srcipcidr");
+        assert.equal(rules[1].type.toLowerCase(), "srcipcidr");
+        if (modern) {
+            version++;
+            assert.equal((await api.updateProxyProvider("remote")).status, 204);
+            assert.deepEqual(await names("remote"), ["Remote2-custom"]);
+            const active = (await api.getConfig()).data;
+            assert.equal(active["mixed-port"], initial["mixed-port"]);
+            assert.equal(active["allow-lan"], initial["allow-lan"]);
+            assert.deepEqual(active["lan-allowed-ips"], ["127.0.0.1/32", "2001:db8::/64"]);
+            assert.deepEqual(active["lan-disallowed-ips"], lan["lan-disallowed-ips"]);
+            const origin = "127.0.0.1:" + server.address().port;
+            const port = active["mixed-port"];
+            assert.equal(await proxyResponse(port, origin), 200);
+            const limited = { "lan-allowed-ips": ["192.0.2.0/24"], rules: ["MATCH,DIRECT"] };
+            const applied = await api.putConfig({ payload: yaml.stringify(limited), ...lanForProfile(limited, core) });
+            assert.equal(applied.status, 204);
+            assert.ok(!applied.data?.lanUnconfirmed);
+            await assert.rejects(proxyResponse(port, origin), { code: /^ECONNRESET$|^EPIPE$/ });
+            assert.equal((await api.putConfig({ payload: yaml.stringify({ rules: ["MATCH,DIRECT"] }) })).status, 204);
+            assert.equal(await proxyResponse(port, origin), 200);
+            const restored = (await api.getConfig()).data;
+            assert.deepEqual(restored["lan-allowed-ips"], initial["lan-allowed-ips"]);
+            assert.deepEqual(restored["lan-disallowed-ips"] || [], initial["lan-disallowed-ips"] || []);
+        }
+    } finally {
+        server.closeAllConnections?.();
+        await new Promise((resolve) => server.close(resolve));
+    }
+}
+
+async function verifyMemoryStream(port) {
+    const WebSocket = require("../../main/node_modules/ws");
+    const socket = new WebSocket("ws://127.0.0.1:" + port + "/memory", { headers: authHeaders() });
+    let timer;
+    try {
+        await new Promise((resolve, reject) => {
+            timer = setTimeout(() => reject(Error("Missing nonzero memory sample")), 8000);
+            socket.on("error", () => reject(Error("Memory stream failed")));
+            socket.on("message", (data) => {
+                try {
+                    const { inuse } = JSON.parse(data.toString());
+                    if (Number.isSafeInteger(inuse) && inuse > 0) resolve();
+                } catch {
+                    reject(Error("Invalid memory sample"));
+                }
+            });
+        });
+    } finally {
+        clearTimeout(timer);
+        socket.terminate();
     }
 }
 
@@ -784,6 +906,13 @@ async function verifyMihomoRuntime(api, home) {
             mihomoTun: {
                 stackType: 2,
                 strictRoute: true,
+                mtu: "1400",
+                device: "test-tun",
+                excludeInterface: ["cfw-test"],
+                fakeIpRange: "198.18.0.1/16",
+                fakeIpRange6: "fdfe:dcba:9876::1/64",
+                cacheAlgorithm: "arc",
+                cacheMaxSize: "1024",
                 routeAddress: ["10.0.0.0/8", "2001:db8::/32"],
                 routeExcludeAddress: ["10.1.0.0/16"],
                 filterMode: "rule",
@@ -801,6 +930,15 @@ async function verifyMihomoRuntime(api, home) {
     const config = {
         tun: { ...tun, enable: false },
         dns,
+        proxies: [
+            {
+                name: "SMUX test",
+                type: "socks5",
+                server: "127.0.0.1",
+                port: 12345,
+                smux: { enabled: true, protocol: "smux" }
+            }
+        ],
         rules: ["DOMAIN,one.example,REJECT", "MATCH,DIRECT"],
         "proxy-groups": [{ name: "observed", type: "select", proxies: ["DIRECT"] }]
     };
@@ -1137,18 +1275,12 @@ async function verifyHttpMrsCache(api, home, initial, updated) {
     }
 }
 
-// Exercise real routing through the existing mixed listener. The origin,
-// client and DNS override all stay on loopback.
-async function verifyRuleTraffic(api, port, expectedHits) {
-    const { liveRules } = require("../../main/src/renderer/features/clash-core/mihomo-runtime");
+async function proxyResponse(port, host) {
     // Keep this request alive until the full response arrives on Windows.
     // Each check gets a new tunnel so the core makes a new routing decision.
     const agent = createLoopbackHttpAgent();
-    const origin = http.createServer((_request, response) => response.writeHead(204).end());
-    await new Promise((resolve, reject) => origin.once("error", reject).listen(0, "127.0.0.1", resolve));
     try {
-        const host = "localhost:" + origin.address().port;
-        const status = await new Promise((resolve, reject) => {
+        return await new Promise((resolve, reject) => {
             const client = http.get(
                 {
                     hostname: "127.0.0.1",
@@ -1166,13 +1298,31 @@ async function verifyRuleTraffic(api, port, expectedHits) {
             client.on("error", reject);
             client.setTimeout(5000, () => client.destroy(Error("Local rule check timed out")));
         });
-        assert.equal(status, 204);
-        assert.deepEqual(
-            liveRules((await api.getRules()).data.rules).map((rule) => rule.hits),
-            expectedHits
-        );
     } finally {
         agent.destroy();
+    }
+}
+
+// Exercise real routing through the existing mixed listener. The origin,
+// client and DNS override all stay on loopback.
+async function verifyRuleTraffic(api, port, expectedHits) {
+    const { liveRules } = require("../../main/src/renderer/features/clash-core/mihomo-runtime");
+    const origin = http.createServer((_request, response) => response.writeHead(204).end());
+    await new Promise((resolve, reject) => origin.once("error", reject).listen(0, "127.0.0.1", resolve));
+    try {
+        const host = "localhost:" + origin.address().port;
+        const status = await proxyResponse(port, host);
+        assert.equal(status, 204);
+        const rows = liveRules((await api.getRules()).data.rules);
+        assert.deepEqual(
+            rows.map((rule) => rule.hits),
+            expectedHits
+        );
+        for (const row of rows) {
+            if (row.hits) assert.ok(row.hitAt > 0);
+            if (row.misses) assert.ok(row.missAt > 0);
+        }
+    } finally {
         origin.closeAllConnections?.();
         await new Promise((resolve) => origin.close(resolve));
     }
@@ -1239,17 +1389,25 @@ async function verifyMeanDelay(core, api, store, home) {
         await verifyProxyPageDelays(core, api, url, home);
         if (core === "mihomo") {
             const payload = yaml.stringify({
-                "proxy-groups": ["url-test", "fallback"].map((type) => ({
-                    name: type,
-                    type,
-                    url,
-                    interval: 600,
-                    lazy: true,
-                    proxies: ["REJECT", "DIRECT"]
-                })),
+                "proxy-groups": [
+                    { type: "select", name: "Manual Group", proxies: ["DIRECT", "REJECT"] },
+                    ...["url-test", "fallback"].map((type) => ({
+                        name: type,
+                        type,
+                        url,
+                        interval: 600,
+                        lazy: true,
+                        proxies: ["REJECT", "DIRECT"]
+                    }))
+                ],
                 rules: ["MATCH,DIRECT"]
             });
             assert.equal((await api.putConfig({ payload })).status, 204);
+            const groupOptions = { params: { url, timeout: 2000 } };
+            const delays = await api.testGroupDelay("Manual Group", groupOptions);
+            assert.equal(delays.status, 200);
+            assert.ok(delays.data.DIRECT > 0);
+            assert.equal(delays.data.REJECT, undefined);
             const { ProfileApplication } = require("../../main/src/renderer/features/profiles/profile-application");
             const profiles = () => store.state.app.profiles;
             const time = profiles().files[profiles().index].time;
@@ -1262,6 +1420,7 @@ async function verifyMeanDelay(core, api, store, home) {
                 });
             for (const group of ["url-test", "fallback"]) {
                 assert.equal((await api.selectProxy(group, "DIRECT")).status, 204);
+                assert.equal((await api.testGroupDelay(group, groupOptions)).status, 409);
                 assert.equal((await api.getProxies()).data.proxies[group].fixed, "DIRECT");
                 assert.equal(await save(group, "DIRECT"), true);
                 assert.equal((await api.unpinProxy(group)).status, 204);

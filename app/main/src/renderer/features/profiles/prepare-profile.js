@@ -11,54 +11,52 @@ const { parseProfileYaml } = require("../../../shared/core/clash-core/profile-ya
 /** @typedef {{content:ProfileConfig,url:string,name?:string}} MixinPayload */
 
 const { isTapDns } = require("../../../shared/core/network/legacy-tap-policy");
+const { isEqual, cloneDeep } = require("lodash");
 const { profileField, providerPathKey } = require("../../../shared/core/clash-core/profile-fields");
+
+// Only display known key names. Extension keys can contain private data.
+const networkFields = {
+    tun: new Set(
+        [
+            "enable device stack dns-mode dns-hijack auto-route auto-detect-interface mtu gso gso-max-size",
+            "inet4-address inet6-address iproute2-table-index iproute2-rule-index auto-redirect",
+            "auto-redirect-input-mark auto-redirect-output-mark auto-redirect-iproute2-fallback-rule-index",
+            "loopback-address strict-route route-address route-address-set route-exclude-address",
+            "route-exclude-address-set include-interface exclude-interface include-uid include-uid-range",
+            "exclude-uid exclude-uid-range exclude-src-port exclude-src-port-range exclude-dst-port",
+            "exclude-dst-port-range include-android-user include-package exclude-package include-mac-address",
+            "exclude-mac-address endpoint-independent-nat udp-timeout icmp-timeout disable-icmp-forwarding",
+            "congestion-controller file-descriptor inet4-route-address inet6-route-address",
+            "inet4-route-exclude-address inet6-route-exclude-address recvmsgx sendmsgx processors-per-channel"
+        ]
+            .join(" ")
+            .split(" ")
+    ),
+    dns: new Set(
+        [
+            "enable prefer-h3 ipv6 ipv6-timeout use-hosts use-system-hosts respect-rules nameserver fallback",
+            "fallback-filter fallback-lazy-query listen listen-routing-mark enhanced-mode fake-ip-range",
+            "fake-ip-range6 fake-ip-filter fake-ip-filter-mode fake-ip-ttl default-nameserver cache-algorithm",
+            "cache-max-size nameserver-policy proxy-server-nameserver proxy-server-nameserver-policy",
+            "direct-nameserver direct-nameserver-follow-policy"
+        ]
+            .join(" ")
+            .split(" ")
+    )
+};
 
 /** @param {ProfileConfig} profile @param {ProfileConfig} effective */
 function replacedNetworkFields(profile, effective) {
-    const changed = [];
-    for (const [section, keys] of /** @type {const} */ ([
-        [
-            "tun",
-            [
-                "stack",
-                "strict-route",
-                "auto-route",
-                "auto-redirect",
-                "route-address",
-                "route-exclude-address",
-                "route-address-set",
-                "route-exclude-address-set"
-            ]
-        ],
-        [
-            "dns",
-            [
-                "respect-rules",
-                "proxy-server-nameserver",
-                "proxy-server-nameserver-policy",
-                "direct-nameserver",
-                "direct-nameserver-follow-policy",
-                "fake-ip-filter-mode",
-                "enhanced-mode"
-            ]
-        ]
-    ])) {
-        if (!profile[section] || profile[section] === effective[section]) continue;
-        for (const key of keys) {
-            const prior = profile[section]?.[key],
-                final = effective[section]?.[key];
-            if (prior === undefined || prior === final) continue;
-            if (
-                Array.isArray(prior) &&
-                Array.isArray(final) &&
-                prior.length === final.length &&
-                prior.every((entry, index) => entry === final[index])
-            )
-                continue;
-            changed.push(section + "." + key);
+    const changed = new Set();
+    for (const section of /** @type {const} */ (["tun", "dns"])) {
+        const before = profile[section];
+        if (!before || before === effective[section]) continue;
+        for (const [key, prior] of Object.entries(before)) {
+            if (!isEqual(prior, effective[section]?.[key]))
+                changed.add(section + "." + (networkFields[section].has(key) ? key : "*"));
         }
     }
-    return changed;
+    return [...changed];
 }
 
 /** Owns profile parsing, local Mixin authorization and provider-path preparation. */
@@ -145,6 +143,11 @@ class ProfilePreparation {
             config = { ...config };
             delete config["cfw-tap"];
         }
+        // A JavaScript Mixin may edit either section in place.
+        const originalNetwork =
+            mixinEnabled && Number(settings.mixinType) === 1 && settings.mixinCode
+                ? cloneDeep({ tun: config.tun, dns: config.dns })
+                : config;
         let tapAuthorized = false;
         if (tunConfig) config = { ...config, ...tunConfig };
         if (mixinEnabled) {
@@ -190,7 +193,7 @@ class ProfilePreparation {
         }
         config = ProfilePreparation.normalizeLegacyDnsFilters(config);
         const hasProviders = ProfilePreparation.secureProviderPaths(config, hash, this.#dependencies);
-        const replaced = replacedNetworkFields(/** @type {ProfileConfig} */ (parsed), config);
+        const replaced = replacedNetworkFields(originalNetwork, config);
         return { config, hasProviders, tapAuthorized, ...(replaced.length ? { replaced } : {}) };
     }
 }

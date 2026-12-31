@@ -177,15 +177,31 @@ function createInput({ Vuex, escCaptureComponent, getLanguage }) {
                                         : null,
                                     " ",
                                     h("div", { class: "card-btns" }, [
-                                        h("div", { class: "btn btn-cancel", onClick: viewModel.handleCancel }, [
-                                            labels.cancel()
-                                        ]),
+                                        h(
+                                            "div",
+                                            {
+                                                role: "button",
+                                                tabindex: 0,
+                                                class: "btn btn-cancel",
+                                                onClick: viewModel.handleCancel
+                                            },
+                                            [labels.cancel()]
+                                        ),
                                         " ",
-                                        h("div", { class: "btn btn-ok", onClick: viewModel.handleDone }, [
-                                            toDisplayString(
-                                                viewModel.confirmText == null ? labels.ok() : viewModel.confirmText
-                                            )
-                                        ])
+                                        h(
+                                            "div",
+                                            {
+                                                role: "button",
+                                                tabindex: 0,
+                                                class: "btn btn-ok",
+                                                onClick: viewModel.handleDone
+                                            },
+                                            [
+                                                toDisplayString(
+                                                    viewModel.confirmText == null ? labels.ok() : viewModel.confirmText
+                                                )
+                                            ]
+                                        )
                                     ])
                                 ])
                             ]

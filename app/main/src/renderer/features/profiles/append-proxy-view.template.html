@@ -1,4 +1,11 @@
-<div id="main-append-proxy-view" class="main" role="dialog" aria-labelledby="proxy-input-title">
+<div
+    id="main-append-proxy-view"
+    class="main"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="proxy-input-title"
+    v-bind="dialogBindings(() => $emit('input-cancel'))"
+>
     <div class="form-header">
         <h2 id="proxy-input-title" v-if="type === 0">
             {{ data ? labels.editProxyGroupTitle() : labels.newProxyGroupTitle() }}

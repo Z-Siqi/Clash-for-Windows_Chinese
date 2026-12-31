@@ -246,7 +246,13 @@ test("Mihomo runtime compares submitted and live values, confirms writes and nev
         type: "Domain",
         payload: "test" + index + ".example",
         proxy: "DIRECT",
-        extra: { disabled: false, hitCount: index, missCount: 1 }
+        extra: {
+            disabled: false,
+            hitCount: index,
+            missCount: 1,
+            hitAt: "2026-01-02T03:04:05.100123456Z",
+            missAt: "0001-01-01T00:00:00Z"
+        }
     }));
     const writes = [];
     const api = {
@@ -283,7 +289,24 @@ test("Mihomo runtime compares submitted and live values, confirms writes and nev
         getLanguage: () => labels,
         utilities: { showMessageBox: async () => ({ response: decision }) }
     }).components.MihomoRuntimeView;
-    const { vm, element, unmount } = mountComponent(component, { props: { api, profile: { "tcp-concurrent": true } } });
+    const callbacks = {};
+    let opened = 0,
+        closed = 0;
+    const openStream = (name) => {
+        assert.equal(name, "memory");
+        opened++;
+        return {
+            on(event, fn) {
+                callbacks[event] = fn;
+            },
+            terminate() {
+                closed++;
+            }
+        };
+    };
+    const { vm, element, unmount } = mountComponent(component, {
+        props: { api, openStream, profile: { "tcp-concurrent": true } }
+    });
     t.after(unmount);
     const settle = async () => {
         await new Promise((resolve) => setImmediate(resolve));
@@ -291,6 +314,13 @@ test("Mihomo runtime compares submitted and live values, confirms writes and nev
     };
     await settle();
     assert.match(element.textContent, /geo.example/);
+    callbacks.message('{"inuse":0}');
+    assert.equal(vm.memory, null);
+    callbacks.message('{"inuse":1572864}');
+    await Vue.nextTick();
+    assert.match(element.textContent, /1\.5 MiB/);
+    callbacks.message('{"inuse":"not-for-display"}');
+    assert.equal(vm.memory, null);
     assert.doesNotMatch(element.textContent, /private-marker|internal-marker|not-for-display|hidden-path/);
     const find = (key) =>
         [...element.querySelectorAll(".runtime-values")].find((row) => row.firstElementChild.textContent === key);
@@ -325,6 +355,9 @@ test("Mihomo runtime compares submitted and live values, confirms writes and nev
     await vm.changeTab();
     assert.equal(element.querySelectorAll(".runtime-rule").length, 40);
     assert.equal(vm.pages, 3);
+    assert.equal(vm.rows[0].hitAt, Date.parse("2026-01-02T03:04:05.100Z"));
+    assert.equal(vm.rows[0].missAt, null);
+    assert.match(element.textContent, /Last hit/);
     vm.query = "test79.";
     await Vue.nextTick();
     assert.equal(vm.rows.length, 1);
@@ -342,6 +375,11 @@ test("Mihomo runtime compares submitted and live values, confirms writes and nev
     await vm.refresh();
     assert.equal(vm.message, labels.runtimeFailed());
     assert.doesNotMatch(element.textContent, /internal-marker/);
+    vm.close();
+    assert.equal(opened, 1);
+    assert.equal(closed, 1);
+    callbacks.message('{"inuse":2048}');
+    assert.equal(vm.memory, null);
 });
 
 test("the sniffing switch explains an unloaded sniffer and remains usable after a temporary pause", async (t) => {

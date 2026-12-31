@@ -2,6 +2,7 @@
 "use strict";
 
 const { IPC_CHANNELS } = require("../../../shared/core/ipc/contracts");
+const { reorderByKey } = require("../../core/ui/keyboard-navigation");
 const { render: renderMainMenu } = require("./main-menu.template.html");
 const { render: renderStatusBar } = require("./status-bar.template.html");
 
@@ -70,6 +71,12 @@ function createMenuComponents({
             },
             methods: {
                 ...Vuex.mapMutations({ setMenuItems: "SET_MENU_ITEMS" }),
+                /** @this {import("./page-views").WidgetView} @param {KeyboardEvent} event @param {number} index */
+                reorderTab(event, index) {
+                    reorderByKey(event, this.tabs, index, (items) => {
+                        this.tabs = items;
+                    });
+                },
                 /** @this {import("./page-views").WidgetView} @param {{clientX: number, clientY: number}} event */
                 async handleRightClick(event) {
                     this.$menu(
@@ -120,6 +127,7 @@ function createMenuComponents({
                 };
             },
             computed: {
+                labels: () => getLanguage(),
                 ...Vuex.mapState({
                     mode: (state) => state.app.mode,
                     isSystemProxyOn: (state) => state.app.isSystemProxyOn,

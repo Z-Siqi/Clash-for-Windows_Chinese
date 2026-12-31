@@ -3,6 +3,7 @@
 
 const { h, Teleport } = require("vue");
 const { RouterView } = require("vue-router");
+const { installKeyboardNavigation } = require("../../core/ui/keyboard-navigation");
 
 /** @param {Record<string,import("vue").Component>} components */
 function createDialogHost(components) {
@@ -39,8 +40,16 @@ function createDialogHost(components) {
 
 /** @param {{document:Document,dialogs:ReturnType<typeof createDialogHost>,dispose?:()=>void}} dependencies */
 function createApplicationComponent({ document, dialogs, dispose }) {
+    /** @type {(()=>void)|undefined} */
+    let removeKeyboard;
     return {
         name: "Clash",
+        mounted() {
+            removeKeyboard = installKeyboardNavigation(document.body.ownerDocument);
+        },
+        beforeUnmount() {
+            removeKeyboard?.();
+        },
         // Child components release page resources before the application transport closes.
         unmounted() {
             dispose?.();

@@ -7,13 +7,14 @@ const {
     ruleTypes,
     builtinProxyTargets
 } = require("../../../shared/core/clash-core/core-capabilities");
-const { conditionKinds, parseRule } = require("./rule-syntax");
+const { conditionKinds, parseRule, legacySourceRule } = require("./rule-syntax");
 const { includesAllMembers } = require("./profile-config-reader");
 const {
     applyVmessDefaults,
     incompatibleCipher,
     requiresLegacyTls,
     legacyUuidInvalid,
+    prepareVmessProviders,
     legacyIgnoredOptions
 } = require("./profile-node-policy");
 const { profileField, isMrsProvider } = require("../../../shared/core/clash-core/profile-fields");
@@ -51,10 +52,8 @@ function reviewCompatibility(config, core, platform, labels) {
     if (nodes.some((node) => incompatibleCipher(node, core))) errors.push(labels.profileCipherUnsupported());
     if (isMihomo(core)) {
         const normalized = applyVmessDefaults(config);
-        if (normalized !== config) {
-            warnings.push(labels.profileVmessDefaults());
-            config = normalized;
-        }
+        if (normalized !== config) warnings.push(labels.profileVmessDefaults());
+        config = prepareVmessProviders(normalized);
         // Only include-all-proxies (also implied by include-all) synthesizes
         // an empty fallback when no static or provider members are available.
         if (
@@ -93,6 +92,23 @@ function reviewCompatibility(config, core, platform, labels) {
         )
             errors.push(labels.profileUidLinux());
     } else {
+        if (Array.isArray(config.listeners) && config.listeners.length) warnings.push(labels.profileLegacyListeners());
+        if (Array.isArray(config.rules)) {
+            const converted = [];
+            for (const line of config.rules) {
+                const rule = typeof line === "string" ? legacySourceRule(line) : line;
+                if (rule === null) {
+                    errors.push(labels.profileLegacySourceUnsupported());
+                    break;
+                }
+                converted.push(rule);
+            }
+            const original = config.rules;
+            if (converted.length === original.length && converted.some((line, index) => line !== original[index])) {
+                config = { ...config, rules: converted };
+                warnings.push(labels.profileLegacySourceConverted());
+            }
+        }
         if (nodes.some(requiresLegacyTls)) errors.push(labels.profileLegacyTls());
         if (nodes.some(legacyUuidInvalid)) errors.push(labels.profileLegacyUuid());
         const ignored = legacyIgnoredOptions(nodes);

@@ -161,6 +161,7 @@ test("the Linux status bar omits only pin when unsupported", async () => {
         mounted() {},
         beforeUnmount() {},
         computed: {
+            labels: component.computed.labels,
             isLinux: () => true,
             isWindows: () => false,
             theme: () => "light",
@@ -177,6 +178,8 @@ test("the Linux status bar omits only pin when unsupported", async () => {
         }
     });
     assert.equal(wrapper.text().includes("push_pin"), false);
+    assert.equal(wrapper.get(".clickable").attributes("aria-label"), "windowMinimize");
+    assert.equal(wrapper.get(".clickable").attributes("tabindex"), "0");
     await wrapper.get("[aria-hidden=true]").trigger("click");
     await wrapper.setData({ pinSupported: true });
     const pin = wrapper.findAll(".clickable").find((button) => button.text() === "push_pin");

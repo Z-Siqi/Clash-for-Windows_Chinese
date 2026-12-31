@@ -2,8 +2,8 @@
     <div class="header">
         <img class="w-[90px] h-[90px] mr-[20px]" :src="iconPath" />
         <div class="title">
-            <div class="title-name" @click="handleTitleClick">Clash for Windows</div>
-            <div class="version" @click="openGithubRelease">
+            <div role="button" tabindex="0" class="title-name" @click="handleTitleClick">Clash for Windows</div>
+            <div role="button" tabindex="0" class="version" @click="openGithubRelease">
                 {{ versionText }}
                 <div v-if="isShowNewIcon" class="new-version-tag">New</div>
             </div>
@@ -14,10 +14,21 @@
             <div class="item-left">{{ labels.port() }}</div>
             <div class="item-right">
                 <Hint class="mr-2" :hint="labels.terminal()"
-                    ><span class="icon control-icon" @click.stop="openCmdWithProxy">terminal</span></Hint
+                    ><span
+                        role="button"
+                        tabindex="0"
+                        :aria-label="labels.terminal()"
+                        class="icon control-icon"
+                        @click.stop="openCmdWithProxy"
+                        >terminal</span
+                    ></Hint
                 >
                 <Hint :hint="labels.randomMixedPort()"
                     ><span
+                        role="button"
+                        tabindex="0"
+                        :aria-pressed="String(settings.randomMixedPort)"
+                        :aria-label="labels.randomMixedPort()"
                         class="icon control-icon cursor-pointer"
                         :style="{ color: settings.randomMixedPort ? '#41b883' : '#b3b3b3' }"
                         @click="settings.randomMixedPort = !settings.randomMixedPort"
@@ -25,6 +36,8 @@
                     ></Hint
                 >
                 <div
+                    role="button"
+                    tabindex="0"
                     class="clickable"
                     :title="port === 0 ? labels.mixedPortUnavailable() : undefined"
                     @click="handleEditMixedPort"
@@ -49,7 +62,13 @@
                 >
             </div>
             <div class="item-right">
-                <div v-if="bindAddress" class="clickable mr-2" @click="handleEditBindAddress">
+                <div
+                    role="button"
+                    tabindex="0"
+                    v-if="bindAddress"
+                    class="clickable mr-2"
+                    @click="handleEditBindAddress"
+                >
                     {{ labels.bind() }}{{ bindAddress }}
                 </div>
                 <switch-view
@@ -60,7 +79,9 @@
         </div>
         <div class="item">
             <div class="item-left">{{ labels.logLevel() }}</div>
-            <div class="item-right"><div class="clickable" @click="handleEditLogLevel">{{ logLevelLabel }}</div></div>
+            <div class="item-right">
+                <div role="button" tabindex="0" class="clickable" @click="handleEditLogLevel">{{ logLevelLabel }}</div>
+            </div>
         </div>
         <div class="item">
             <div class="item-left">IPv6</div>
@@ -131,7 +152,7 @@
                 >
             </div>
             <div class="item-right">
-                <div class="clickable" @click="openExternalDashboard">
+                <div role="button" tabindex="0" class="clickable" @click="openExternalDashboard">
                     {{ clashCoreVersion }} ({{ controllerPort }})
                 </div>
             </div>
@@ -139,19 +160,25 @@
         <div class="item">
             <div class="item-left">{{ labels.homeDirectory() }}</div>
             <div class="item-right">
-                <div class="clickable" @click="handleHomeDirectoryOpen">{{ labels.openFolder() }}</div>
+                <div role="button" tabindex="0" class="clickable" @click="handleHomeDirectoryOpen">
+                    {{ labels.openFolder() }}
+                </div>
             </div>
         </div>
         <div v-if="!isWindows" class="item">
             <div class="item-left">{{ labels.geoIPDatabase() }} (Country.mmdb)</div>
             <div class="item-right">
-                <div class="clickable" @click="handleGeoipDatabaseUpdate">{{ geoipUpdateTime }}</div>
+                <div role="button" tabindex="0" class="clickable" @click="handleGeoipDatabaseUpdate">
+                    {{ geoipUpdateTime }}
+                </div>
             </div>
         </div>
         <div v-if="isWindows" class="item">
             <div class="item-left">{{ labels.loopbackUWP() }}</div>
             <div class="item-right">
-                <div class="clickable" @click="spawnLoopback">{{ labels.launchHelper() }}</div>
+                <div role="button" tabindex="0" class="clickable" @click="spawnLoopback">
+                    {{ labels.launchHelper() }}
+                </div>
             </div>
         </div>
         <div v-if="isWindows" class="item">
@@ -166,7 +193,15 @@
                 <TapStatusIcon v-else class="cfw-tap-status-home" :installed="tapInstalled" :mode="legacyTapMode" />
             </div>
             <div class="item-right">
-                <div class="clickable" @click="!proxyBusy && installTapDevice($event)">{{ labels.manage() }}</div>
+                <div
+                    role="button"
+                    :tabindex="proxyBusy ? -1 : 0"
+                    :aria-disabled="String(!!proxyBusy)"
+                    class="clickable"
+                    @click="!proxyBusy && installTapDevice($event)"
+                >
+                    {{ labels.manage() }}
+                </div>
             </div>
         </div>
         <div class="item">
@@ -183,7 +218,9 @@
                 >
             </Hint>
             <div style="flex-grow: 1" />
-            <div class="item-right clickable" @click="installService">{{ labels.manage() }}</div>
+            <div role="button" tabindex="0" class="item-right clickable" @click="installService">
+                {{ labels.manage() }}
+            </div>
         </div>
         <div class="item">
             <div class="item-left">
@@ -252,6 +289,8 @@
         </div>
     </div>
     <div
+        role="button"
+        tabindex="0"
         v-if="matchedSSID"
         class="font-normal text-xs flex items-center justify-center absolute bottom-3 left-[calc(50%+85px)] -translate-x-1/2 gap-x-1 rounded-md bg-[color:var(--proxy-item-bgc)] border-opacity-50 px-3 py-1 clickable !border-b-0"
         @click="handleEditSSIDStrategyText"
@@ -275,6 +314,7 @@
     <MihomoRuntimeView
         v-if="isMihomoRuntimeVisible && settings.proxyCore !== 'clash' && !proxyBusy && clashApi"
         :api="clashApi"
+        :open-stream="clashWSClient"
         :profile="currentProfilePayload || {}"
         @close="isMihomoRuntimeVisible = false"
     />

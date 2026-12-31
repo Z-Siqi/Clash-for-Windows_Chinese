@@ -123,9 +123,12 @@ test("controller streams accept only named loopback subscriptions and dashboard 
     assert.throws(() => handler({ ...event, senderFrame: {} }, "start", { id: 1, endpoint: "traffic" }), /main frame/);
     assert.throws(() => handler(event, "start", { id: 1, endpoint: "https://remote.test" }), /Unsupported/);
     assert.throws(() => handler(event, "start", { id: 1, endpoint: "logs", query: ["token=override"] }), /options/);
+    assert.throws(() => handler(event, "start", { id: 1, endpoint: "memory", query: ["level=info"] }), /options/);
     assert.equal(sockets.length, 0);
     handler(event, "start", { id: 1, endpoint: "logs", query: ["level=info", "format=structured"] });
     assert.equal(sockets[0].url, "ws://127.0.0.1:9090/logs?token=&level=info&format=structured");
+    handler(event, "start", { id: 2, endpoint: "memory" });
+    assert.equal(new URL(sockets[1].url).pathname, "/memory");
 });
 
 test("controller streams relay plain data, sanitize errors and close when the renderer goes away", () => {

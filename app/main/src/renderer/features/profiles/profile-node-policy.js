@@ -2,6 +2,7 @@
 "use strict";
 
 const { isMihomo } = require("../../../shared/core/clash-core/core-capabilities");
+const { profileField } = require("../../../shared/core/clash-core/profile-fields");
 /** @typedef {import("./profile-policy-types").ProfileConfig} ProfileConfig */
 /** @typedef {import("./profile-policy-types").ProfileObject} ProfileObject */
 
@@ -43,11 +44,17 @@ function setVmessOption(node, key, value) {
 /** @template {ProfileObject} T @param {T} node */
 function vmessDefaults(node) {
     if (node?.type !== "vmess") return node;
-    const alter = vmessValue(node, "alterId") === undefined;
+    const count = vmessValue(node, "alterId");
+    const alter = count == null || count === "";
     const security = vmessValue(node, "cipher");
     const cipher = security == null || security === "";
     if (!alter && !cipher) return node;
-    return { ...node, ...(alter ? { alterId: node["alter-id"] ?? 0 } : {}), ...(cipher ? { cipher: "auto" } : {}) };
+    const fallback = node["alter-id"];
+    return {
+        ...node,
+        ...(alter ? { alterId: fallback === "" ? 0 : (fallback ?? 0) } : {}),
+        ...(cipher ? { cipher: "auto" } : {})
+    };
 }
 
 /** @param {ProfileConfig} config */
@@ -69,6 +76,40 @@ function applyVmessDefaults(config) {
         if (result["proxy-providers"]) result["proxy-providers"][name] = { ...provider, payload };
     }
     return result;
+}
+
+// File and HTTP providers are parsed and refreshed by Mihomo itself. Use
+// its per-node overrides after the user's transforms, without reading local
+// files, taking over downloads or rewriting the cache. The decoder also
+// accepts case variants of alterId and cipher.
+const VMESS_DEFAULTS = [
+    '(select(.type == "vmess" and (to_entries | any_c((.key | downcase) == "alterid" and .value != null and .value != "") | not)) | .alterId) = ((.alter-id | select(. != "")) // 0)',
+    '(select(.type == "vmess" and (to_entries | any_c((.key | downcase) == "cipher" and .value != null and .value != "") | not)) | .cipher) = "auto"'
+];
+
+/** @param {ProfileConfig} config */
+function prepareVmessProviders(config) {
+    const providers = config["proxy-providers"];
+    if (!providers) return config;
+    let prepared = providers;
+    for (const [name, provider] of Object.entries(providers)) {
+        const type = profileField(provider, "type");
+        if (type !== "http" && type !== "file") continue;
+        const override = profileField(provider, "override");
+        if (override != null && (typeof override !== "object" || Array.isArray(override))) continue;
+        const expressions = profileField(override, "override-expr") ?? [];
+        if (
+            !Array.isArray(expressions) ||
+            VMESS_DEFAULTS.every((expr, index) => expressions.at(index - VMESS_DEFAULTS.length) === expr)
+        )
+            continue;
+        if (prepared === providers) prepared = { ...providers };
+        prepared[name] = {
+            ...provider,
+            override: { ...override, "override-expr": [...expressions, ...VMESS_DEFAULTS] }
+        };
+    }
+    return prepared === providers ? config : { ...config, "proxy-providers": prepared };
 }
 
 /** @param {ProfileObject} node @param {unknown} core */
@@ -121,6 +162,7 @@ module.exports = {
     vmessFormValues,
     setVmessOption,
     applyVmessDefaults,
+    prepareVmessProviders,
     incompatibleCipher,
     requiresLegacyTls,
     legacyUuidInvalid,

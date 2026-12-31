@@ -55,7 +55,7 @@ class ProviderSession {
     #generation;
     /** @type {ProviderView["currentProfilePayload"]} */
     #lastPayload;
-    /** @param {ProviderView} view @param {{path?:ProviderPath,onProxyProviderUpdated:()=>void,getLanguage:()=>Pick<import("../../../shared/core/i18n/language").TranslationClient,"couldNotUpdateProvider"|"providerRefreshFailed"|"providerSaveUnconfirmed"|"providers"|"profileViewDraft"|"close">,providerFiles:Pick<import("../../core/native/provider-file-client").ProviderFileClient,"open"|"read"|"write"|"reveal">}} dependencies */
+    /** @param {ProviderView} view @param {{path?:ProviderPath,onProxyProviderUpdated:()=>void,getLanguage:()=>Pick<import("../../../shared/core/i18n/language").TranslationClient,"couldNotUpdateProvider"|"providerRefreshFailed"|"providerNodesMissing"|"providerSaveUnconfirmed"|"providers"|"profileViewDraft"|"close">,providerFiles:Pick<import("../../core/native/provider-file-client").ProviderFileClient,"open"|"read"|"write"|"reveal">}} dependencies */
     constructor(view, dependencies) {
         this.#view = view;
         this.#dependencies = dependencies;
@@ -239,7 +239,7 @@ class ProviderSession {
             this.#patch(collection, name, generation, {
                 ...metadata,
                 isUpdating: false,
-                message: refreshed || signal.aborted ? "" : this.#refreshFailed()
+                message: refreshed ? this.#nodeWarning(refreshed) : signal.aborted ? "" : this.#refreshFailed()
             });
             return name;
         } catch (_error) {
@@ -255,6 +255,12 @@ class ProviderSession {
             if (accepted) return name;
         }
     }
+    /** @param {Provider} provider */
+    #nodeWarning(provider) {
+        return provider.vehicleType !== "Inline" && Array.isArray(provider.proxies) && !provider.proxies.length
+            ? this.#dependencies.getLanguage().providerNodesMissing({ total: 1 })
+            : "";
+    }
     /** @param {(Response)} response @param {boolean} proxy */
     #rows(response, proxy) {
         if (response.status !== 200) return [];
@@ -267,7 +273,7 @@ class ProviderSession {
                 ...provider,
                 ...(proxy ? { isChecking: false } : {}),
                 isUpdating: false,
-                message: ""
+                message: proxy ? this.#nodeWarning(provider) : ""
             }));
     }
     async fetch() {

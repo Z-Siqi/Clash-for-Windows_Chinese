@@ -4,11 +4,13 @@
 const { ProfilePreparation } = require("./prepare-profile");
 const { dnsHijackAddresses } = require("../../core/network/dns-hijack");
 const { reviewCompatibility } = require("./profile-compatibility");
+const { profileField } = require("../../../shared/core/clash-core/profile-fields");
 const { buildChoiceReview, matchingPinMembers, savedProxyChoices } = require("./proxy-group-preferences");
 const { createTranslator } = require("../../../shared/core/i18n/language");
 const { allowsLegacyTap, isTapDns } = require("../../../shared/core/network/legacy-tap-policy");
 const { normalizeCoreType, CORE_TYPES } = require("../../../shared/core/clash-core/core-selection");
 const { configApplyTimeout } = require("../../../shared/core/network/config-apply-policy");
+const { lanForProfile } = require("../../../shared/core/network/profile-lan-policy");
 
 /** @typedef {import("./profile-policy-types").ProfileConfig} ProfileConfig */
 /** @typedef {import("./prepare-profile").PreparationDependencies} PreparationDependencies */
@@ -115,8 +117,8 @@ class ProfileApplication {
     }
     // Retry only the already prepared body, never preparation, scripts or
     // post-acceptance effects. A later rejection cannot disprove a lost PUT.
-    /** @param {string} payload @param {boolean} hasProviders @param {boolean} requestedTun */
-    async #submit(payload, hasProviders, requestedTun) {
+    /** @param {{payload:string,lan?:object}} body @param {boolean} hasProviders @param {boolean} requestedTun */
+    async #submit(body, hasProviders, requestedTun) {
         const { clashApi } = this.#bindings;
         const { retry, onUnconfirmedPut, waitForReview } = this.#dependencies;
         const timeout = configApplyTimeout({ hasProviders });
@@ -135,14 +137,23 @@ class ProfileApplication {
                 if (!retry.current()) break;
             }
             try {
-                const response = await clashApi.putConfig(
-                    { payload },
-                    { validateStatus: () => true, timeout: attempt ? 10000 : timeout }
-                );
+                const response = await clashApi.putConfig(body, {
+                    validateStatus: () => true,
+                    timeout: attempt ? 10000 : timeout
+                });
                 const status = response?.status;
                 if (!Number.isInteger(status) || status < 100 || status > 599)
                     throw Object.assign(Error("Invalid Core response status"), { code: "CFW_INVALID_CORE_RESPONSE" });
-                if (!attempt || status === 204) return { status, retried: !!attempt };
+                if (!attempt || status === 204)
+                    return {
+                        status,
+                        retried: !!attempt,
+                        lanUnconfirmed:
+                            !!response.data &&
+                            typeof response.data === "object" &&
+                            "lanUnconfirmed" in response.data &&
+                            response.data.lanUnconfirmed === true
+                    };
                 rejected = status;
                 if (status === 401 || status === 403) break;
             } catch (error) {
@@ -153,6 +164,29 @@ class ProfileApplication {
             }
         }
         return { rejected };
+    }
+    // PUT /configs may succeed even if the core could not populate an
+    // external provider. An empty filtered set is not proof of a parse error.
+    /** @param {ProfileConfig} config @param {AbortSignal|undefined} signal
+     * @param {import("../../../shared/core/i18n/language").TranslationClient} labels */
+    async #checkProviders(config, signal, labels) {
+        const names = Object.entries(config["proxy-providers"] || {})
+            .filter(([, entry]) => ["file", "http"].includes(String(profileField(entry, "type"))))
+            .map(([name]) => name);
+        if (!names.length) return;
+        try {
+            const { status, data } = await this.#bindings.clashApi.getProxyProviders({ timeout: 5000, signal });
+            const providers = data?.providers;
+            if (status !== 200 || !providers || typeof providers !== "object") return labels.providerReadbackFailed();
+            const empty = names.filter((name) => {
+                const row = profileField(providers, name);
+                const nodes = profileField(row, "proxies");
+                return profileField(row, "name") !== name || !Array.isArray(nodes) || !nodes.length;
+            });
+            if (empty.length) return labels.providerNodesMissing({ total: empty.length });
+        } catch {
+            return labels.providerReadbackFailed();
+        }
     }
     /** @param {ApplyInput} input @returns {Promise<ApplyResult>} */
     async apply(input) {
@@ -270,7 +304,11 @@ class ProfileApplication {
             }
             // A transport error after dispatch cannot prove that Core rejected this payload.
             coreState = "unknown";
-            const { status, rejected, retried } = await this.#submit(submitted, hasProviders, tun.enable === true);
+            const { status, rejected, retried, lanUnconfirmed } = await this.#submit(
+                { payload: submitted, ...lanForProfile(config, input.settings.proxyCore) },
+                hasProviders,
+                tun.enable === true
+            );
             if (!status) {
                 if (!isCurrent()) return superseded();
                 const labels = this.#dependencies.getLanguage?.() || createTranslator(1);
@@ -302,6 +340,12 @@ class ProfileApplication {
             }
             effects.setPayload(config, { tapAuthorized, submitted });
             effects.setProvidersVisible(hasProviders);
+            if (lanUnconfirmed) failedEffects.push("lan");
+            if (hasProviders && normalizeCoreType(input.settings.proxyCore) === CORE_TYPES.MIHOMO) {
+                const warning = await this.#checkProviders(config, input.signal, labels);
+                if (!isCurrent()) return superseded();
+                if (warning) warnings.push(warning);
+            }
             if (Array.isArray(profile.selected)) {
                 // A stale group must not prevent the remaining groups or mode from restoring.
                 const { onUnrestored } = this.#dependencies;
@@ -371,7 +415,11 @@ class ProfileApplication {
             if (!isCurrent()) return superseded();
             if (failedEffects.length) {
                 const reasons = failedEffects.map((effect) =>
-                    effect === "mode" ? labels.profileModeFailed() : labels.profileDnsFailed()
+                    effect === "mode"
+                        ? labels.profileModeFailed()
+                        : effect === "lan"
+                          ? labels.profileLanFailed()
+                          : labels.profileDnsFailed()
                 );
                 return {
                     success: false,
@@ -419,6 +467,7 @@ class ProfileApplication {
                 else reason = labels.profileEffectsFailed();
                 if (failedEffects.includes("mode")) reason += `\n${labels.profileModeFailed()}`;
                 if (failedEffects.includes("dns")) reason += `\n${labels.profileDnsFailed()}`;
+                if (failedEffects.includes("lan")) reason += `\n${labels.profileLanFailed()}`;
                 if (tapOperation) failedEffects.push(tapOperation);
             } else if (key) reason = labels[key]();
             else if (name === "YAMLParseError") reason = labels.profileInvalidYaml();

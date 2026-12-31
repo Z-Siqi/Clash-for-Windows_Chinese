@@ -25,6 +25,14 @@
                             >{{labels.runtimeRuleStats({hits:row.hits, misses:row.misses})}} ·
                             {{display(!row.disabled)}}</small
                         >
+                        <div v-if="row.hitAt || row.missAt">
+                            <small v-if="row.hitAt"
+                                >{{labels.runtimeLastHit({time:new Date(row.hitAt).toLocaleString()})}}</small
+                            >
+                            <small v-if="row.missAt"
+                                >{{labels.runtimeLastMiss({time:new Date(row.missAt).toLocaleString()})}}</small
+                            >
+                        </div>
                     </div>
                     <button type="button" v-if="row.disabled!==null" :disabled="pending" @click="toggle(row)">
                         {{row.disabled ? labels.enable() : labels.runtimeDisable()}}
@@ -45,6 +53,7 @@
                     <span v-if="snapshot.groups!==null"
                         >{{labels.runtimeGroups({count:snapshot.groups,hidden:snapshot.hidden})}}</span
                     >
+                    <span v-if="memory!==null">{{labels.runtimeMemory({value:(memory/1048576).toFixed(1)})}}</span>
                 </div>
                 <div class="runtime-geo">
                     <div v-for="source in snapshot.sources" :key="source.name">

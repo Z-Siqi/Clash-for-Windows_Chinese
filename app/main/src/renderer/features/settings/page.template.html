@@ -3,8 +3,12 @@
         <div>{{ labels.settings() }}</div>
         <div class="btns">
             <div class="btn" v-bind="resetControl">{{ labels.resetAllSettings() }}</div>
-            <div class="btn clickable btn-force-quit" @click="viewModel.handleQuit(true)">{{ labels.forceQuit() }}</div>
-            <div class="btn clickable btn-quit" @click="viewModel.handleQuit()">{{ labels.quit() }}</div>
+            <div role="button" tabindex="0" class="btn clickable btn-force-quit" @click="viewModel.handleQuit(true)">
+                {{ labels.forceQuit() }}
+            </div>
+            <div role="button" tabindex="0" class="btn clickable btn-quit" @click="viewModel.handleQuit()">
+                {{ labels.quit() }}
+            </div>
         </div>
     </div>
     <div
@@ -16,12 +20,18 @@
         <component v-for="(section, index) in sectionNodes" :key="index" :is="section" />
     </div>
     <Navigator :list="viewModel.sections" @select="viewModel.handleNavigateToGroup" />
-    <div v-if="viewModel.isEditingExternal" class="edit-hint">
+    <div
+        v-if="viewModel.isEditingExternal"
+        class="edit-hint"
+        role="dialog"
+        aria-modal="true"
+        v-bind="dialogBindings(() => viewModel.cancelExternalEdit())"
+    >
         <div>
             {{ labels.externalEditorLaunching({ editor: ['', 'Visual Studio Code',
             labels.custom()][viewModel.settings.editor] }) }}
         </div>
         <div>{{ labels.closeEditingFileSave() }}</div>
-        <div class="btn" @click="viewModel.cancelExternalEdit">{{ labels.cancel() }}</div>
+        <div role="button" tabindex="0" class="btn" @click="viewModel.cancelExternalEdit">{{ labels.cancel() }}</div>
     </div>
 </div>

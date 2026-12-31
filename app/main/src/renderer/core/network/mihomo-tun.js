@@ -5,6 +5,7 @@ const { isIP } = require("../../../shared/core/network/browser-ip");
 
 const TUN_STACKS = ["gvisor", "system", "mixed", "mips"];
 const FILTER_MODES = ["blacklist", "whitelist", "rule"];
+const CACHE_ALGORITHMS = ["", "lru", "arc"];
 const domainRules = new Set([
     "DOMAIN",
     "DOMAIN-SUFFIX",
@@ -39,12 +40,25 @@ function asList(value) {
     return Array.isArray(value) ? value.filter((entry) => typeof entry === "string") : [];
 }
 
+/** @param {unknown} value */
+function textField(value) {
+    return typeof value === "number" || typeof value === "string" ? String(value) : "";
+}
 /** @param {Partial<MihomoTunOptions>} [stored] @returns {MihomoTunOptions} */
 function mihomoTunOptions(stored = {}) {
     return {
         stackType: typeof stored?.stackType === "number" && TUN_STACKS[stored.stackType] ? stored.stackType : null,
         autoRoute: stored?.autoRoute !== false,
         strictRoute: stored?.strictRoute === true,
+        device: textField(stored?.device),
+        mtu: textField(stored?.mtu),
+        includeInterface: asList(stored?.includeInterface),
+        excludeInterface: asList(stored?.excludeInterface),
+        cacheAlgorithm:
+            stored?.cacheAlgorithm && CACHE_ALGORITHMS.includes(stored.cacheAlgorithm) ? stored.cacheAlgorithm : "",
+        cacheMaxSize: textField(stored?.cacheMaxSize),
+        fakeIpRange: textField(stored?.fakeIpRange),
+        fakeIpRange6: textField(stored?.fakeIpRange6),
         routeAddress: asList(stored?.routeAddress),
         routeExcludeAddress: asList(stored?.routeExcludeAddress),
         routeAddressSet: asList(stored?.routeAddressSet),
@@ -68,6 +82,8 @@ function mihomoTunOptions(stored = {}) {
 /**
  * @typedef {{
  *   stackType: number | null, autoRoute: boolean, strictRoute: boolean,
+ *   device:string, mtu:string, includeInterface:string[], excludeInterface:string[],
+ *   cacheAlgorithm:string, cacheMaxSize:string, fakeIpRange:string, fakeIpRange6:string,
  *   routeAddress: string[], routeExcludeAddress: string[], routeAddressSet:string[], routeExcludeAddressSet:string[], respectRules: boolean,
  *   proxyServerNameserverPolicy:Record<string,string|string[]>,
  *   proxyServerNameserver: string[], directNameserver: string[], followPolicy: boolean,
@@ -87,6 +103,18 @@ function validPrefix(cidr) {
     );
 }
 
+/** Mihomo reserves four addresses and excludes the final address of each pool.
+ * @param {string} value @param {4|6} family */
+function validFakeRange(value, family) {
+    const [address, width] = value.split("/");
+    return validPrefix(value) && isIP(address) === family && Number(width) <= (family === 4 ? 29 : 125);
+}
+
+/** @param {string} value @param {number} maximum */
+function optionalPositive(value, maximum) {
+    return !value || (/^[1-9]\d*$/.test(value) && Number(value) <= maximum);
+}
+
 /** @param {Record<string,unknown> | undefined} dns */
 function missingProxyResolvers(dns) {
     const policy = dns?.["proxy-server-nameserver-policy"];
@@ -98,6 +126,21 @@ function missingProxyResolvers(dns) {
 
 /** @param {MihomoTunOptions} options @param {boolean} redirect @param {import("../../../shared/core/i18n/language").TranslationClient} labels */
 function tunSettingsError(options, redirect, labels) {
+    if (!optionalPositive(options.mtu, 65535)) return labels.tunMtuInvalid();
+    if (!optionalPositive(options.cacheMaxSize, 2147483647)) return labels.tunCacheSizeInvalid();
+    if (options.includeInterface.length && options.excludeInterface.length) return labels.tunInterfacesConflict();
+    if (
+        [...options.includeInterface, ...options.excludeInterface, ...(options.device ? [options.device] : [])].some(
+            (item) => !item.trim() || /[\r\n]/.test(item)
+        )
+    )
+        return labels.tunInterfaceInvalid();
+    if (
+        !options.redirHost &&
+        ((options.fakeIpRange && !validFakeRange(options.fakeIpRange, 4)) ||
+            (options.fakeIpRange6 && !validFakeRange(options.fakeIpRange6, 6)))
+    )
+        return labels.tunFakeRangeInvalid();
     if (redirect && !options.autoRoute) return labels.autoRedirectRequiresRoute();
     if (redirect && [...options.routeAddressSet, ...options.routeExcludeAddressSet].some((name) => !name.trim()))
         return labels.tunRouteSetInvalid();
@@ -132,6 +175,16 @@ function applyMihomoTunOptions({ tun, dns }, options, redirect = false) {
     if (options.stackType !== null) tun.stack = TUN_STACKS[options.stackType];
     tun["auto-route"] = options.autoRoute;
     if (options.strictRoute) tun["strict-route"] = true;
+    if (options.mtu) tun.mtu = Number(options.mtu);
+    if (options.device) tun.device = options.device.trim();
+    if (options.includeInterface.length) tun["include-interface"] = options.includeInterface;
+    if (options.excludeInterface.length) tun["exclude-interface"] = options.excludeInterface;
+    if (options.cacheAlgorithm) dns["cache-algorithm"] = options.cacheAlgorithm;
+    if (options.cacheMaxSize) dns["cache-max-size"] = Number(options.cacheMaxSize);
+    if (!options.redirHost) {
+        if (options.fakeIpRange) dns["fake-ip-range"] = options.fakeIpRange;
+        if (options.fakeIpRange6) dns["fake-ip-range6"] = options.fakeIpRange6;
+    }
     if (options.routeAddress.length) tun["route-address"] = options.routeAddress;
     if (options.routeExcludeAddress.length) tun["route-exclude-address"] = options.routeExcludeAddress;
     if (redirect && options.routeAddressSet.length) tun["route-address-set"] = options.routeAddressSet;
@@ -156,6 +209,8 @@ function applyMihomoTunOptions({ tun, dns }, options, redirect = false) {
 module.exports = {
     TUN_STACKS,
     FILTER_MODES,
+    CACHE_ALGORITHMS,
+    validFakeRange,
     mihomoTunOptions,
     tunSettingsError,
     missingProxyResolvers,

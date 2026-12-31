@@ -34,7 +34,7 @@ class ControllerApiRequestPolicy {
         if (name === "getProvider" && !["rules", "proxies"].includes(request.args[0]))
             throw Error("Unsupported provider type");
         if (
-            name === "unpinProxy" &&
+            (name === "unpinProxy" || name === "testGroupDelay") &&
             (typeof request.args[0] !== "string" || !request.args[0] || [".", ".."].includes(request.args[0]))
         )
             throw Error("Invalid proxy group");
@@ -56,6 +56,20 @@ class ControllerApiRequestPolicy {
         // caller requested an unlimited transport timeout.
         if (name === "putConfig" && !(options.timeout && options.timeout > 0)) options.timeout = 300000;
         if (name === "setRuleDisabled") options.timeout = Math.min(options.timeout || 10000, 10000);
+        if (name === "testGroupDelay") {
+            const { timeout, url } = this.#record(requestedOptions.params);
+            if (
+                typeof timeout !== "number" ||
+                !Number.isSafeInteger(timeout) ||
+                timeout < 1 ||
+                timeout > 30000 ||
+                typeof url !== "string" ||
+                !/^https?:\/\//i.test(url)
+            )
+                throw Error("Invalid group test");
+            options.timeout = timeout + 1000;
+            options.params = { timeout, url };
+        }
         const args = request.args.slice();
         if (optionIndex >= 0) args[optionIndex] = options;
         if (name === "testProxyDelay" && request.provider)
@@ -204,7 +218,8 @@ class ControllerApiGateway {
             if (request.operation === "putConfig") {
                 release = this.#dependencies.activity?.begin();
                 response = await this.#configuration.enqueue(invoke);
-            } else if (request.operation === "setRuleDisabled") response = await this.#configuration.enqueue(invoke);
+            } else if (request.operation === "setRuleDisabled" || request.operation === "testGroupDelay")
+                response = await this.#configuration.enqueue(invoke);
             else response = await invoke();
             if (!current()) throw Object.assign(Error("Obsolete controller request"), { code: "ERR_CANCELED" });
             if (request.operation === "putConfig" && response.status === 204)

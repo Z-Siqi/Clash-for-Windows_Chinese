@@ -251,7 +251,8 @@ function optionFields(type, group, core) {
         if (modern && type === "ss") fields += " plugin plugin-opts";
         if (modern && !["dns", "reject", "rematch"].includes(type))
             fields += " dialer-proxy interface-name ip-version routing-mark tfo mptcp";
-        if (modern && ["ss", "vmess", "vless", "trojan", "anytls"].includes(type)) fields += " smux";
+        // Mihomo wraps the outbound after parsing its protocol-specific fields.
+        if (modern && !endpointless.has(type) && Object.hasOwn(protocols, type)) fields += " smux";
     }
     return fields
         .split(" ")

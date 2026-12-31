@@ -17,6 +17,7 @@ const { createHomePage } = require("../features/home/page");
 const { createLogsPage } = require("../features/logs/page");
 const { MixinPreparation } = require("../features/mixin/mixin-preparation");
 const { createProfileEditor } = require("../features/profiles/profile-editor-page");
+const { reviewCoreChange } = require("../features/profiles/core-change-review");
 const { buildProxyConfig } = require("../features/profiles/proxy-editor-config");
 const { createRuleEditor } = require("../features/profiles/rule-editor-page");
 const { createProfilesPage } = require("../features/profiles/profiles-page");
@@ -352,6 +353,17 @@ function createRendererPages({ Vuex, modifyState, runtime, components, version }
         getLanguageIndex: languageIndex
     });
     const setting = createSettingsPage({
+        reviewCore: (core) =>
+            reviewCoreChange(core, {
+                state: store.state.app,
+                platform: runtime.processObject.platform,
+                repository: runtime.profilesRepository,
+                buildTunConfig,
+                yaml,
+                hash: utilities.hashText,
+                path,
+                labels: language()
+            }),
         openApplicationLog: runtime.openApplicationLog,
         externalEditor: runtime.externalEditor,
         profileDirectory: runtime.profileDirectory,

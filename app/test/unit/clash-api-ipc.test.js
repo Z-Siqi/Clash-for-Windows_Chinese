@@ -65,6 +65,29 @@ test("semantic controller IPC cannot override transport, endpoints or serialize 
     await assert.rejects(handler(event, "getProvider", { id: 2, args: ["../configs", "name"] }), /provider type/);
 });
 
+test("group delay uses only a checked name, HTTP target and bounded time budget", async () => {
+    const seen = [];
+    const { handler, event } = harness({
+        testGroupDelay(name, options) {
+            seen.push([name, options.timeout, options.params]);
+            return { status: 200, data: { DIRECT: 3 } };
+        }
+    });
+    const client = createClashApiClient({
+        ipcRenderer: { invoke: (_channel, ...args) => handler(event, ...args) },
+        isReady: () => true
+    });
+    const url = "http://127.0.0.1:11000/check";
+    const call = (name, timeout, endpoint = url) =>
+        client.testGroupDelay(name, { params: { url: endpoint, timeout, ignored: "unused" } });
+    await assert.rejects(call("..", 2000));
+    await assert.rejects(call("local", 0));
+    await assert.rejects(call("local", 100000));
+    await assert.rejects(call("local", 100, "file:///invalid"));
+    assert.equal((await call("local", 2500)).data.DIRECT, 3);
+    assert.deepEqual(seen, [["local", 3500, { timeout: 2500, url }]]);
+});
+
 test("live rule writes are validated and ordered after profile replacement through IPC", async () => {
     const calls = [];
     let finish;

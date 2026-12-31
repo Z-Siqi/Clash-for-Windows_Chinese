@@ -1,4 +1,10 @@
-<div class="main-more-hint" :class="{ clickable }" @click="$emit('click')">
+<div
+    :role="clickable ? 'button' : undefined"
+    :tabindex="clickable ? 0 : undefined"
+    class="main-more-hint"
+    :class="{ clickable }"
+    @click="$emit('click')"
+>
     <div class="text">{{ text }}</div>
     <div v-if="clickable" class="tirangle" />
 </div>

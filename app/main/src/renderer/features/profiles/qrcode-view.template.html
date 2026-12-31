@@ -1,8 +1,14 @@
-<div class="qrcode-view-main" @click="$emit('hide')">
+<div
+    class="qrcode-view-main"
+    role="dialog"
+    aria-modal="true"
+    v-bind="dialogBindings(() => $emit('hide'))"
+    @click="$emit('hide')"
+>
     <div class="content" @click.stop>
         <img :src="src" alt="" />
-        <div class="url" @click="handleGoToURL">{{ shorternFinalURL }}</div>
-        <div class="btn" @click="isWithSheme = !isWithSheme">
+        <div role="button" tabindex="0" class="url" @click="handleGoToURL">{{ shorternFinalURL }}</div>
+        <div role="button" tabindex="0" class="btn" @click="isWithSheme = !isWithSheme">
             {{ isWithSheme ? labels.delete() : labels.include() }} {{ labels.scheme() }}
         </div>
     </div>

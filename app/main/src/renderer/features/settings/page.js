@@ -9,6 +9,7 @@ const { createSettingsPageRender } = require("./page-render");
 
 /** @param {import("./settings-page-contract").SettingsPageDependencies} dependencies */
 function createSettingsPage({
+    reviewCore,
     defineComponent,
     cache,
     yaml,
@@ -60,6 +61,7 @@ function createSettingsPage({
         Info
     };
     const options = createSettingsPageOptions({
+        reviewCore,
         components,
         yaml,
         defaultBypass,

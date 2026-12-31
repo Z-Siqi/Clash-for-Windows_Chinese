@@ -6,8 +6,9 @@ const { render: renderKeyCapture } = require("./key-capture.template.html");
 const { render: renderMoreHint } = require("./more-hint.template.html");
 const { render: renderSeparator } = require("./separator.template.html");
 const { render: renderTrayOrder } = require("./tray-order.template.html");
+const { reorderByKey } = require("../../core/ui/keyboard-navigation");
 
-/** @typedef {{isRecording:boolean,keyChain:string[],value:string,placeholder?:string,shortcut:string,$emit:(event:"change",value:string)=>void}} KeyCaptureView */
+/** @typedef {{isRecording:boolean,keyChain:string[],value:string,placeholder?:string,shortcut:string,handleClick:()=>void,$emit:(event:"change",value:string)=>void}} KeyCaptureView */
 /** @typedef {{array:string[][],arr:string[][],$emit:(event:"drag",value:string[][])=>void}} TrayOrderView */
 /** @param {{defineComponent:import("../../core/ui/component-contract").DefineComponent,draggable:import("vue").Component,getLanguage:()=>import("./settings-page-contract").SettingsLabels,setShortcutRecording?:(active:boolean)=>unknown}} dependencies */
 function createSettingsPageComponents({
@@ -48,7 +49,7 @@ function createSettingsPageComponents({
                 isRecording(value) {
                     if (!value) {
                         setShortcutRecording(false);
-                        this.$emit("change", this.shortcut);
+                        if (this.shortcut !== this.value) this.$emit("change", this.shortcut);
                     }
                 }
             },
@@ -68,8 +69,20 @@ function createSettingsPageComponents({
             methods: {
                 /** @this {KeyCaptureView} @param {KeyboardEvent} event */
                 handleKeyDown(event) {
-                    if (!this.isRecording) return;
-                    if (event.keyCode === 13) this.isRecording = false;
+                    if (event.isComposing || event.keyCode === 229 || event.key === "Tab") return;
+                    if (!this.isRecording) {
+                        if (!event.repeat && (event.key === "Enter" || event.key === " ")) {
+                            event.preventDefault();
+                            this.handleClick();
+                        }
+                        return;
+                    }
+                    event.preventDefault?.();
+                    event.stopPropagation?.();
+                    if (event.key === "Escape") {
+                        this.keyChain = (this.value || "").split("+");
+                        this.isRecording = false;
+                    } else if (event.keyCode === 13 || event.key === "Enter") this.isRecording = false;
                     else if (event.key && !event.repeat) {
                         const keys = /** @type {Record<string,string>} */ ({
                             ArrowUp: "Up",
@@ -147,6 +160,21 @@ function createSettingsPageComponents({
                 return { array: this.arr };
             },
             methods: {
+                /** @this {TrayOrderView} @param {KeyboardEvent} event @param {number} list @param {number} index */
+                move(event, list, index) {
+                    reorderByKey(event, this.array[list], index, (items) => {
+                        const updated = this.array.slice();
+                        updated[list] = items;
+                        this.$emit("drag", updated);
+                    });
+                },
+                /** @this {TrayOrderView} @param {number} list @param {number} index */
+                transfer(list, index) {
+                    const updated = this.array.map((items) => items.slice());
+                    if (!updated[list]?.[index] || !updated[1 - list]) return;
+                    updated[1 - list].push(...updated[list].splice(index, 1));
+                    this.$emit("drag", updated);
+                },
                 /** @this {TrayOrderView} */
                 handleDrag() {
                     this.$emit("drag", this.array);

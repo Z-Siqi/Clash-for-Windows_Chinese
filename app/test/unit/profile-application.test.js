@@ -252,6 +252,127 @@ test("Mihomo checks domain filters and Linux route sets against providers in the
     assert.deepEqual(h.calls, []);
 });
 
+test("legacy profile loading preserves source CIDRs, blocks unsupported source matches and warns about extra listeners", async () => {
+    const { reviewCompatibility } = require("../../main/src/renderer/features/profiles/profile-compatibility");
+    const labels = createTranslator(1);
+    const original = {
+        rules: ["IP-CIDR,10.0.0.0/8,src, src,no-resolve", "IP-CIDR6,::1/128,REJECT,src", "DOMAIN,src,src", "MATCH,src"],
+        listeners: [{ type: "http", name: "private-test" }]
+    };
+    const snapshot = structuredClone(original);
+    const result = reviewCompatibility(original, "clash", "linux", labels);
+    assert.deepEqual(result.errors, []);
+    assert.deepEqual(result.config.rules, [
+        "SRC-IP-CIDR,10.0.0.0/8,src,no-resolve",
+        "SRC-IP-CIDR,::1/128,REJECT",
+        "DOMAIN,src,src",
+        "MATCH,src"
+    ]);
+    assert.deepEqual(result.warnings, [labels.profileLegacyListeners(), labels.profileLegacySourceConverted()]);
+    assert.deepEqual(original, snapshot);
+    assert.equal(reviewCompatibility(original, "mihomo", "linux", labels).config, original);
+    for (const type of ["GEOIP", "RULE-SET"]) {
+        const h = harness();
+        h.input.settings = {
+            proxyCore: "clash",
+            mixinText: yaml.stringify({ mixin: { rules: [type + ",private-test,DIRECT,no-resolve,src"] } })
+        };
+        h.input.mixinEnabled = true;
+        assert.equal((await h.apply(h.input)).message, labels.profileLegacySourceUnsupported());
+        assert.deepEqual(h.calls, []);
+    }
+});
+
+test("external VMess defaults respect existing overrides, apply once, and reveal empty providers after 204", async () => {
+    const { reviewCompatibility } = require("../../main/src/renderer/features/profiles/profile-compatibility");
+    const labels = createTranslator(1);
+    const original = {
+        "proxy-providers": {
+            "private-provider": {
+                type: "file",
+                path: "private.yaml",
+                override: { "override-expr": [".udp = true"], tfo: true }
+            }
+        }
+    };
+    const raw = yaml.stringify(original);
+    const { config } = reviewCompatibility(original, "mihomo", "linux", labels);
+    const override = config["proxy-providers"]["private-provider"].override;
+    assert.equal(override.tfo, true);
+    assert.equal(override["override-expr"].length, 3);
+    assert.equal(override["override-expr"][0], ".udp = true");
+    assert.equal(reviewCompatibility(config, "mihomo", "linux", labels).config, config);
+    assert.equal(reviewCompatibility(original, "clash", "linux", labels).config, original);
+    assert.equal(yaml.stringify(original), raw);
+    for (const [proxies, warning] of [
+        [[], labels.providerNodesMissing({ total: 1 })],
+        [null, labels.providerReadbackFailed()],
+        [[{ name: "One" }], undefined]
+    ]) {
+        const h = harness({ readProfileSource: async () => raw });
+        h.deps.clashApi.getProxyProviders = async () => {
+            if (!proxies) throw Error("private-provider");
+            return { status: 200, data: { providers: { "private-provider": { name: "private-provider", proxies } } } };
+        };
+        const result = await h.apply(h.input);
+        assert.equal(result.coreState, "accepted");
+        assert.equal(result.warnings?.[0], warning);
+        assert.equal(h.calls.filter(([op]) => op === "put").length, 1);
+    }
+});
+
+test("LAN readback failure marks the profile partial without retrying an accepted PUT", async () => {
+    const h = harness({ readProfileSource: async () => "lan-allowed-ips: [127.0.0.1/32]" });
+    let puts = 0;
+    h.deps.clashApi.putConfig = async (body) => {
+        puts++;
+        assert.deepEqual(body.lan["lan-allowed-ips"], ["127.0.0.1/32"]);
+        return { status: 204, data: { lanUnconfirmed: true } };
+    };
+    const result = await h.apply(h.input);
+    assert.equal(puts, 1);
+    assert.equal(result.coreState, "accepted");
+    assert.equal(result.success, false);
+    assert.deepEqual(result.failedEffects, ["lan"]);
+    assert.ok(result.message.includes(createTranslator(1).profileLanFailed()));
+});
+
+test("advanced DNS and TUN displacement reports known fields only and handles in-place script Mixins", async () => {
+    const source = yaml.stringify({
+        tun: { mtu: 1400, device: "private-id", "exclude-interface": ["private-if"], "private-option": 3 },
+        dns: {
+            "fake-ip-range": "198.19.0.1/16",
+            "cache-algorithm": "arc",
+            "nameserver-policy": { "private-name": ["private-resolver"] }
+        }
+    });
+    const network = { tun: { enable: true }, dns: { "nameserver-policy": { "private-name": ["private-resolver"] } } };
+    for (const script of [true, false]) {
+        const h = harness({
+            readProfileSource: async () => source,
+            runMixin: ({ content }) => {
+                for (const key of Object.keys(content.tun)) delete content.tun[key];
+                content.dns = network.dns;
+                return content;
+            }
+        });
+        if (script) {
+            h.input.settings = { mixinType: 1, mixinCode: "local" };
+            h.input.mixinEnabled = true;
+        } else h.input.tunConfig = network;
+        const text = (await h.apply(h.input)).warnings.join(" ");
+        for (const key of [
+            "tun.mtu",
+            "tun.device",
+            "tun.exclude-interface",
+            "dns.fake-ip-range",
+            "dns.cache-algorithm"
+        ])
+            assert.ok(text.includes(key));
+        assert.doesNotMatch(text, /private|nameserver-policy/);
+    }
+});
+
 test("Clash converts only singleton DNS policies for submission and warns about ignored network fields", async () => {
     const { reviewCompatibility } = require("../../main/src/renderer/features/profiles/profile-compatibility");
     const config = {
@@ -295,7 +416,7 @@ test("Mihomo supplies missing VMess defaults after Mixin without modifying the o
     const blank = { ...first, name: "blank", alterID: 7, Cipher: null };
     const upper = { ...first, name: "upper", AlterID: 3, CIPHER: "NONE" };
     const original = {
-        proxies: [first, second, lower, blank, upper],
+        proxies: [first, second, lower, blank, upper, { ...first, name: "empty", alterId: "", "alter-id": 5 }],
         "proxy-providers": { local: { type: "inline", payload: [{ ...first, "alter-id": 3, cipher: "" }] } }
     };
     const snapshot = structuredClone(original);
@@ -306,7 +427,8 @@ test("Mihomo supplies missing VMess defaults after Mixin without modifying the o
         second,
         lower,
         { ...blank, cipher: "auto" },
-        upper
+        upper,
+        { ...first, name: "empty", alterId: 5, "alter-id": 5, cipher: "auto" }
     ]);
     const legacy = reviewCompatibility(
         { proxies: [{ ...upper, uuid: "00000000-0000-4000-8000-000000000000" }] },

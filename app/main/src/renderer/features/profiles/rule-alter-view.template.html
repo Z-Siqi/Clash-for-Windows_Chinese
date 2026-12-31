@@ -1,15 +1,23 @@
 <div id="modal-template" type="text/x-template">
     <Transition name="modal">
-        <div class="modal-mask" @mousedown="handleMaskClick">
+        <div
+            class="modal-mask"
+            role="dialog"
+            aria-modal="true"
+            v-bind="dialogBindings(handleMaskClick)"
+            @mousedown="handleMaskClick"
+        >
             <div class="modal-wrapper">
                 <div class="modal-container" @mousedown.stop>
                     <div class="model-title">
                         <div>{{ selectedRule ? labels.edit() : labels.createNewRule() }}</div>
                         <div class="rule-floating-btns">
-                            <div class="rule-floating-ok" @click="inputDone">
+                            <div role="button" tabindex="0" class="rule-floating-ok" @click="inputDone">
                                 {{ selectedRule ? labels.save() : labels.add() }}
                             </div>
-                            <div class="rule-floating-cancel" @click="$emit('close')">{{ labels.cancel() }}</div>
+                            <div role="button" tabindex="0" class="rule-floating-cancel" @click="$emit('close')">
+                                {{ labels.cancel() }}
+                            </div>
                         </div>
                     </div>
                     <code class="rule-preview">{{ preview }}</code>
@@ -53,7 +61,7 @@
                             <input v-model="params" placeholder="no-resolve" list="rule-options" />
                             <datalist id="rule-options">
                                 <option value="no-resolve"></option>
-                                <option value="src"></option>
+                                <option v-if="supportsSourceParam" value="src"></option>
                             </datalist>
                         </label>
                         <div class="rule-section-title">
@@ -67,6 +75,8 @@
                         <div v-else-if="!branchNames.length">{{ labels.newSubRule() }}</div>
                         <div class="rule-proxy-group">
                             <div
+                                role="button"
+                                tabindex="0"
                                 v-for="(proxyGroup, index) in proxyGroups"
                                 :key="index"
                                 class="rule-proxy-item"

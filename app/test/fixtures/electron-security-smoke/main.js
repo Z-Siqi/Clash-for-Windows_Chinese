@@ -46,6 +46,7 @@ process.on("uncaughtException", (error) => {
 });
 const { verifyLanguageHotload } = require("./language-hotload");
 const { verifyEditorDigits } = require("./editor-digits");
+const { verifyKeyboardNavigation } = require("./keyboard-navigation");
 const { verifyDocumentIsolation } = require("./document-isolation");
 
 const root = path.resolve(__dirname, "../../../..");
@@ -412,6 +413,7 @@ app.on("browser-window-created", (_event, window) => {
             const languageHotload = await window.webContents.executeJavaScriptInIsolatedWorld(999, [
                 { code: `(${verifyLanguageHotload.toString()})()` }
             ]);
+            const keyboardNavigation = await verifyKeyboardNavigation(window);
             const editorDigits = await verifyEditorDigits(window);
             const defaultMihomo = await window.webContents.executeJavaScriptInIsolatedWorld(999, [
                 {
@@ -738,6 +740,7 @@ app.on("browser-window-created", (_event, window) => {
             uiRegressions.verifiedProfileSelection = verifiedProfileSelection;
             uiRegressions.navigationEvents = navigationVerified();
             uiRegressions.editorDigits = editorDigits;
+            uiRegressions.keyboardNavigation = keyboardNavigation;
             const indicatorWindow = BrowserWindow.getAllWindows().find(
                 (candidate) =>
                     fixtureWindowRole(candidate, runtimeResources, fixturePolicy.getWindowPreload) === "indicator"

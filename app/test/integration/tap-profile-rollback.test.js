@@ -242,6 +242,7 @@ test("optional connection cleanup failure is visible without undoing a completed
     assert.equal(h.vm.isMixinEnable, false);
     assert.equal(h.vm.profileActivation.runningTime, "plain.yaml");
     assert.equal(h.vm.profileActivation.warnings?.length, 1);
+    assert.equal(h.vm.profileActivation.warnings[0], createTranslator(1).profileCleanupWarning());
     assert.doesNotMatch(JSON.stringify(h.vm.profileActivation), /private/);
 });
 

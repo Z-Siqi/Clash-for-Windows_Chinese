@@ -170,6 +170,10 @@ class ClashApiClient {
     testProxyDelay(name, options, provider) {
         return this.#request("testProxyDelay", [name, options, provider]);
     }
+    /** @param {string} name @param {ClashRequestOptions} options @returns {Promise<ClashResponse<Record<string,unknown>>>} */
+    testGroupDelay(name, options) {
+        return this.#request("testGroupDelay", [name, options]);
+    }
     /** @param {string} provider @param {string} name @param {ClashRequestOptions} [options] @returns {Promise<ClashResponse<Record<string,unknown>>>} */
     testProviderProxyDelay(provider, name, options) {
         return this.#request("testProviderProxyDelay", [provider, name, options]);

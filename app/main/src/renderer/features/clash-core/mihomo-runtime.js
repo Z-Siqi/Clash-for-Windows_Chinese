@@ -3,7 +3,8 @@
 
 const { isRuleIdentity } = require("../../../shared/core/network/clash-api-contract");
 /** @typedef {Pick<import("../../core/native/clash-api-client").ClashApiClient,"getVersion"|"getConfig"|"patchConfig"|"getRules"|"setRuleDisabled"|"getGroups"|"flushDnsCache"|"flushFakeIpCache"|"updateGeoDatabases">} RuntimeApi */
-/** @typedef {import("../../../shared/core/network/clash-api-contract").RuleIdentity & {disabled:boolean|null,hits:number,misses:number}} LiveRule */
+/** @typedef {import("../../../shared/core/network/clash-api-contract").RuleIdentity & {disabled:boolean|null,hits:number,misses:number,hitAt:number|null,missAt:number|null}} LiveRule */
+/** @typedef {import("../../core/native/core-stream-client").CoreStreamClient["openStream"]} OpenStream */
 /** @typedef {Record<string,unknown>} Fields */
 const PROCESS_MODES = ["strict", "always", "off"];
 const LIVE_FLAGS = ["sniffing", "tcp-concurrent"];
@@ -86,6 +87,13 @@ function count(value) {
     return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
 }
 
+/** @param {unknown} value */
+function lastEvent(value) {
+    if (typeof value !== "string" || value.startsWith("0001-")) return null;
+    const timestamp = Date.parse(value);
+    return Number.isFinite(timestamp) && timestamp > 0 ? timestamp : null;
+}
+
 /** @param {unknown} value @returns {LiveRule[]} */
 function liveRules(value) {
     if (!Array.isArray(value)) throw Error("Rules unavailable");
@@ -101,7 +109,9 @@ function liveRules(value) {
             proxy,
             disabled: typeof extra.disabled === "boolean" ? extra.disabled : null,
             hits: count(extra.hitCount),
-            misses: count(extra.missCount)
+            misses: count(extra.missCount),
+            hitAt: lastEvent(extra.hitAt),
+            missAt: lastEvent(extra.missAt)
         });
     }
     return rules;
@@ -116,6 +126,8 @@ function accepted(status) {
 class MihomoRuntime {
     #abort = new AbortController();
     #snifferReady = false;
+    /** @type {ReturnType<OpenStream>|undefined} */
+    #memory;
     /** @type {WeakMap<object,ReturnType<typeof geoSources>>} */
     #sources = new WeakMap();
     /** @param {RuntimeApi} api */
@@ -124,7 +136,30 @@ class MihomoRuntime {
     }
     retire() {
         this.#abort.abort();
+        this.#memory?.terminate();
+        this.#memory = undefined;
         this.#sources = new WeakMap();
+    }
+    /** @param {OpenStream|undefined} open @param {(bytes:number|null)=>void} update */
+    watchMemory(open, update) {
+        if (!open || this.#memory || this.retired) return;
+        const stream = open("memory");
+        this.#memory = stream;
+        const reset = () => {
+            if (!this.retired) update(null);
+        };
+        stream.on("error", reset);
+        stream.on("close", reset);
+        stream.on("message", (payload) => {
+            if (this.retired) return;
+            try {
+                const bytes = object(JSON.parse(payload)).inuse;
+                // Mihomo starts each subscription with a zero sample.
+                update(typeof bytes === "number" && Number.isSafeInteger(bytes) && bytes > 0 ? bytes : null);
+            } catch {
+                reset();
+            }
+        });
     }
     get retired() {
         return this.#abort.signal.aborted;

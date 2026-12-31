@@ -19,6 +19,28 @@
 
 .hint[data-v-9e0b3cf4] {
   font-size: 1.1em;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.main-btn.edit-sections[data-v-9e0b3cf4] {
+  width: auto;
+  padding-inline: 10px;
+  white-space: nowrap;
+  font: inherit;
+}
+
+@media (max-width: 660px) {
+  .floating[data-v-9e0b3cf4] {
+    padding-inline: 10px;
+  }
+  .floating-right .main-btn[data-v-9e0b3cf4] {
+    margin-left: 8px;
+    width: auto;
+    padding-inline: 8px;
+  }
 }
 
 .main-btn[data-v-9e0b3cf4] {

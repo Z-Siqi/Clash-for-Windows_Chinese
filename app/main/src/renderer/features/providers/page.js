@@ -71,6 +71,9 @@ function createProvidersPage({
                 "div",
                 {
                     class: "main-button-view",
+                    role: "button",
+                    tabindex: viewModel.isLoading ? -1 : 0,
+                    "aria-disabled": String(!!viewModel.isLoading),
                     onClick: viewModel.handleClick
                 },
                 [
@@ -426,6 +429,8 @@ function createProvidersPage({
                               "div",
                               {
                                   class: "fixed top-8 bg-opacity-80 right-2 bg-black px-3 py-1 text-white flex items-center gap-2 rounded text-sm clickable",
+                                  role: "button",
+                                  tabindex: 0,
                                   onClick: viewModel.handleLocateFailedProvider
                               },
                               [

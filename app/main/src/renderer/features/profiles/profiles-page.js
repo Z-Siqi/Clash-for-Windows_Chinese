@@ -3,6 +3,8 @@
 
 const { createProfilesPageOptions } = require("./profiles-page-options");
 const { useRouteScroll } = require("../../core/ui/use-route-scroll");
+const { dialogBindings } = require("../../core/ui/dialog-focus");
+const { reorderByKey, composing } = require("../../core/ui/keyboard-navigation");
 /** @type {typeof import("vue").defineComponent} */
 const vueComponent = require("vue").defineComponent;
 
@@ -52,6 +54,7 @@ function createProfilesPage(dependencies) {
                 }
             },
             methods: {
+                dialogBindings,
                 handleGoToURL() {
                     confirmOpenExternal(this.url);
                 },
@@ -122,7 +125,20 @@ function createProfilesPage(dependencies) {
                     this.editProfileType = -1;
                 },
                 handleProfileCardKeydown(/** @type {KeyboardEvent} */ event, /** @type {number} */ index) {
-                    if (event.target !== event.currentTarget || !["Enter", " "].includes(event.key)) return;
+                    if (event.target !== event.currentTarget || composing(event) || this.profileSwitchBlocked) return;
+                    reorderByKey(event, this.profiles, index, (items) => {
+                        this.profiles = items;
+                    });
+                    if (
+                        event.defaultPrevented ||
+                        event.altKey ||
+                        event.ctrlKey ||
+                        event.metaKey ||
+                        event.shiftKey ||
+                        event.repeat ||
+                        !["Enter", " "].includes(event.key)
+                    )
+                        return;
                     event.preventDefault();
                     this.handleProfileClick(index);
                 },

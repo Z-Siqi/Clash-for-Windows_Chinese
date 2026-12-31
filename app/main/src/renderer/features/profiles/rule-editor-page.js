@@ -13,10 +13,12 @@ const { render: renderRuleEditor } = require("./rule-editor-page.template.html")
 
 const { ProfileDocumentSession } = require("./profile-document-session");
 const { profileConfig } = require("./profile-config-reader");
+const { dialogBindings } = require("../../core/ui/dialog-focus");
 
 const {
     parseRule,
     serializeRule,
+    sourceParam,
     addCondition,
     validLogic,
     validRuleBranches,
@@ -108,6 +110,9 @@ function createRuleEditor({
                         this.selectedType
                     );
                 },
+                supportsSourceParam() {
+                    return isMihomo(this.coreType) && this.hasParams;
+                },
                 labels() {
                     return getLanguage();
                 },
@@ -117,6 +122,7 @@ function createRuleEditor({
                 ...Vuex.mapGetters(["clashAxiosClient"])
             },
             methods: {
+                dialogBindings,
                 ruleExample,
                 addCondition() {
                     const value = addCondition(
@@ -154,6 +160,7 @@ function createRuleEditor({
                         /[\r\n]/.test(this.preview) ||
                         (type === "SUB-RULE" && !this.branchNames.includes(proxy)) ||
                         (this.logical && !validLogic(type, payload, this.ruleTypes)) ||
+                        (!this.supportsSourceParam && sourceParam(params)) ||
                         (params !== "" && params.split(",").some((value) => !value.trim()));
                     if (!this.invalid)
                         this.$emit("done", { type, payload, proxy, ...(params ? { params: "," + params } : {}) });

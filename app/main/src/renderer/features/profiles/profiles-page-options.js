@@ -284,7 +284,8 @@ function createProfilesPageOptions({
         },
         /** @param {MouseEvent} event @param {Profile} profile @param {number} index */
         handleProfileRightClick(event, profile, index) {
-            if (event.which !== 3) return;
+            // Keyboard and macOS contextmenu events need not report a right mouse button.
+            if (event.type !== "contextmenu" && event.which !== 3) return;
             const isLocal = profile.url === "";
             this.$menu(
                 [

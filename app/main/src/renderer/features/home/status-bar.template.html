@@ -8,6 +8,11 @@
     </div>
     <span class="fixed left-1/2 -translate-x-1/2 text-xs whitespace-pre">{{ titleText }}</span>
     <div
+        role="button"
+        :tabindex="pinPending ? -1 : 0"
+        :aria-disabled="String(pinPending)"
+        :aria-label="labels.windowPin()"
+        :aria-pressed="String(isPinned)"
         v-if="(isWindows || isLinux) && !isFullScreen && pinSupported"
         class="clickable close hover:bg-[color:var(--status-close-hover)]"
         :style="{ color: isPinned ? '#0C7D9D' : '' }"
@@ -16,18 +21,35 @@
         <span class="icon text-sm">push_pin</span>
     </div>
     <div
+        role="button"
+        tabindex="0"
         v-if="(isWindows || isLinux) && !isFullScreen"
         class="clickable close hover:bg-[color:var(--status-close-hover)]"
+        :aria-label="labels.windowMinimize()"
         @click="miniApp"
     >
         <span style="display: block; width: 10px; height: 1px; background-color: currentColor" aria-hidden="true" />
     </div>
-    <div v-if="isWindows || isLinux" class="clickable close hover:bg-[color:var(--status-close-hover)]" @click="maxApp">
+    <div
+        role="button"
+        tabindex="0"
+        v-if="isWindows || isLinux"
+        class="clickable close hover:bg-[color:var(--status-close-hover)]"
+        :aria-label="isWinMax || isFullScreen ? labels.windowRestore() : labels.windowMaximize()"
+        @click="maxApp"
+    >
         <span class="icon text-sm"
             >{{ isWinMax || isFullScreen ? 'close_fullscreen' : 'check_box_outline_blank' }}</span
         >
     </div>
-    <div v-if="(isWindows || isLinux) && !isFullScreen" class="clickable close hover:bg-[#ff5050d7]" @click="closeApp">
+    <div
+        role="button"
+        tabindex="0"
+        v-if="(isWindows || isLinux) && !isFullScreen"
+        class="clickable close hover:bg-[#ff5050d7]"
+        :aria-label="labels.close()"
+        @click="closeApp"
+    >
         <span class="icon text-sm">close</span>
     </div>
 </div>

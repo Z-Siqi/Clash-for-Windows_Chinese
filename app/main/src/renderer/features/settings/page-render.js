@@ -2,6 +2,7 @@
 "use strict";
 
 const { render } = require("./page.template.html");
+const { dialogBindings } = require("../../core/ui/dialog-focus");
 const { guardProxyControl } = require("./proxy-operation-guards");
 const { renderSection } = require("./render-helpers");
 const { visibleSettingsSections } = require("./section-registry");
@@ -37,7 +38,12 @@ function createSettingsPageRender({
                 components,
                 labels,
                 sectionNodes,
-                resetControl: guardProxyControl(viewModel, { onClick: viewModel.handleReset })
+                dialogBindings,
+                resetControl: guardProxyControl(viewModel, {
+                    role: "button",
+                    tabindex: 0,
+                    onClick: viewModel.handleReset
+                })
             },
             []
         );

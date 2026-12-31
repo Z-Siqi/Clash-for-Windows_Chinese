@@ -24,6 +24,7 @@ function withSettingsView(options) {
 
 /** @param {import("./settings-page-contract").SettingsOptionsDependencies} dependencies */
 function createSettingsPageOptions({
+    reviewCore,
     components,
     yaml,
     defaultBypass,
@@ -45,6 +46,7 @@ function createSettingsPageOptions({
     /** @type {WeakMap<import("./settings-page-contract").SettingsPageView,SettingsActions>} */
     const actionOwners = new WeakMap();
     const actionDependencies = {
+        reviewCore,
         IPC_CHANNELS,
         supportsScriptMode,
         readDownloadExceptions,

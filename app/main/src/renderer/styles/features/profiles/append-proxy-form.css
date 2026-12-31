@@ -151,3 +151,32 @@ textarea[data-v-f638b328] {
 .btn[data-v-f638b328]:hover {
   filter: brightness(.92);
 }
+
+.profile-sections :is(.section-row, .section-item)[data-v-f638b328] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--bc);
+  overflow-wrap: anywhere;
+}
+
+.profile-sections h3[data-v-f638b328] {
+  font-size: 15px;
+}
+
+.profile-sections small[data-v-f638b328] {
+  font: 12px/1.5 monospace;
+  opacity: .8;
+}
+
+.profile-sections .section-item[data-v-f638b328] {
+  padding-left: 20px;
+  font-size: 14px;
+}
+
+.profile-sections .remove-section[data-v-f638b328] {
+  margin-top: 24px;
+  color: var(--field-error);
+}

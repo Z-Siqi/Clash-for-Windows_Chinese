@@ -1,12 +1,14 @@
 // @ts-check
 "use strict";
 const { isRuleIdentity } = require("./clash-api-contract");
+const { ProfileLanPolicy } = require("./profile-lan-policy");
 
 /** @typedef {{status:number,data:Record<string,unknown>}} ClashResponse */
 /** @typedef {Pick<import("axios").AxiosInstance,"get"|"post"|"put"|"patch"|"delete">} ControllerClient */
 /** @typedef {{getClient:()=>ControllerClient|null}} ClashApiDependencies */
 /** @typedef {import("axios").AxiosRequestConfig} RequestOptions */
 class ClashApi {
+    #lan = new ProfileLanPolicy();
     /** @param {ClashApiDependencies} dependencies */
     constructor({ getClient }) {
         this.getClient = getClient;
@@ -29,8 +31,19 @@ class ClashApi {
         return this.request("patch", "/configs", config, options);
     }
     /** @param {Record<string,unknown>} config @param {RequestOptions} [options] */
-    putConfig(config, options) {
-        return this.request("put", "/configs", config, options);
+    async putConfig({ lan, ...config }, options) {
+        const client = this.getClient();
+        if (!client) throw Error("Clash Core is not ready");
+        const response = await client.put("/configs", config, options);
+        if (response.status === 204) {
+            try {
+                await this.#lan.reconcile(client, lan, () => this.getClient() === client);
+            } catch {
+                // The profile was accepted. A lost PATCH must not replay that PUT.
+                return { status: 204, data: { lanUnconfirmed: true } };
+            }
+        }
+        return { status: response.status, data: response.data };
     }
     /** @param {RequestOptions} [options] */
     getProxies(options) {
@@ -120,6 +133,25 @@ class ClashApi {
             );
         }
         return this.request("get", `/proxies/${encodeURIComponent(name)}/delay`, options);
+    }
+    /** @param {string} name @param {RequestOptions} options */
+    async testGroupDelay(name, options) {
+        if (!name || name === "." || name === "..") throw new TypeError("Invalid group");
+        const path = "/group/" + encodeURIComponent(name);
+        const client = this.getClient();
+        if (!client) throw Error("Clash Core is not ready");
+        // Mihomo clears the forced selection of automatic groups on this route.
+        // Recheck the live type in the host configuration queue before issuing it.
+        const group = await client.get(path, { ...options, params: undefined });
+        if (
+            group.status !== 200 ||
+            group.data?.type !== "Selector" ||
+            group.data.name !== name ||
+            client !== this.getClient()
+        )
+            return { status: 409, data: {} };
+        const response = await client.get(path + "/delay", options);
+        return { status: response.status, data: /** @type {Record<string,unknown>} */ (response.data) };
     }
     /** @param {string} provider @param {string} name @param {RequestOptions} [options] */
     testProviderProxyDelay(provider, name, options) {

@@ -20,7 +20,14 @@
             :value="value"
             @input="handleChangeValue($event.target.value, key)"
         />
-        <div v-if="!disabled" class="btn btn-remove clickable flex-shrink-0" @click="handleRemoveItem(key)">
+        <div
+            role="button"
+            tabindex="0"
+            v-if="!disabled"
+            class="btn btn-remove clickable flex-shrink-0"
+            :aria-label="labels.delete()"
+            @click="handleRemoveItem(key)"
+        >
             <span class="icon text-white">remove</span>
         </div>
     </div>
@@ -28,6 +35,7 @@
         <input v-model="addKey" type="text" :placeholder="keyPlaceHolder" /><button
             class="btn btn-add clickable icon text-[#41b883]"
             type="button"
+            :aria-label="labels.add()"
             @click="handleAddItem"
         >
             add

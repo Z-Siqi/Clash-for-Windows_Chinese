@@ -80,12 +80,28 @@ function createAlert({ Vuex, escCaptureComponent, getLanguage }) {
                                     " ",
                                     h("div", { class: "card-btns" }, [
                                         viewModel.isShowErrorBtn
-                                            ? h("div", { class: "btn btn-cancel", onClick: viewModel.handleCancel }, [
-                                                  `\n          ${labels.cancel()}\n        `
-                                              ])
+                                            ? h(
+                                                  "div",
+                                                  {
+                                                      role: "button",
+                                                      tabindex: 0,
+                                                      class: "btn btn-cancel",
+                                                      onClick: viewModel.handleCancel
+                                                  },
+                                                  [`\n          ${labels.cancel()}\n        `]
+                                              )
                                             : null,
                                         " ",
-                                        h("div", { class: "btn btn-ok", onClick: viewModel.handleDone }, [labels.ok()])
+                                        h(
+                                            "div",
+                                            {
+                                                role: "button",
+                                                tabindex: 0,
+                                                class: "btn btn-ok",
+                                                onClick: viewModel.handleDone
+                                            },
+                                            [labels.ok()]
+                                        )
                                     ])
                                 ])
                             ]

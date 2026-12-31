@@ -42,6 +42,7 @@ const { IPC_CHANNELS } = require("../../../shared/core/ipc/contracts");
 /**
  * @typedef {{
  *     supportsScriptMode: (core: string) => boolean;
+ *     reviewCore?: (core:"clash"|"mihomo")=>Promise<string[]>;
  *     readDownloadExceptions: (options: {
  *         yaml: { parse: (text: string) => unknown };
  *         text: string;
@@ -81,6 +82,21 @@ class SettingsActions {
         const nextCore = index === 1 ? "mihomo" : "clash";
         if (this.view.settings.proxyCore === nextCore) return;
         const change = async () => {
+            const notes = await this.dependencies.reviewCore?.(nextCore);
+            if (notes?.length) {
+                const labels = this.dependencies.getLanguage();
+                try {
+                    const [choice] = await this.view.$select({
+                        title: labels.coreReviewTitle({ core: nextCore === "mihomo" ? "Mihomo" : "Clash" }),
+                        message: notes.join("\n\n"),
+                        bounded: true,
+                        items: [labels.cancel(), labels.continueAction()]
+                    });
+                    if (choice !== 1) return false;
+                } catch {
+                    return false;
+                }
+            }
             if (!supportsScriptMode(nextCore) && this.view.homeState.mode === "script") {
                 if ((await this.view.homeOperations.switchMode("rule")) === false) return false;
             }

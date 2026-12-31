@@ -82,6 +82,56 @@ test("Linux core-aware TUN config never migrates old ignored Auto Redir choices 
         assert.equal(Object.hasOwn(buildTunConfig({ mihomoAutoRedirect: true }, platform).tun, "auto-redirect"), false);
 });
 
+test("Mihomo-only interface, MTU, cache and dual stack ranges are optional and validated before save", async (t) => {
+    const h = view({});
+    const vm = h.vm;
+    t.after(h.unmount);
+    for (const [key, invalid] of [
+        ["mtu", "-1"],
+        ["mtu", "12.5"],
+        ["mtu", "65536"],
+        ["device", " "],
+        ["cacheMaxSize", "0"],
+        ["cacheMaxSize", "1e5"],
+        ["fakeIpRange", "192.0.2.1/30"],
+        ["fakeIpRange6", "fd00::/126"],
+        ["fakeIpRange6", "192.0.2.1/16"]
+    ]) {
+        vm.setModernField(key, invalid);
+        assert.equal(await vm.handleSave(), false, key);
+        vm.setModernField(key, "");
+    }
+    vm.setModernField("excludeInterface", ["eth0"]);
+    vm.setModernField("includeInterface", ["eth1"]);
+    assert.equal(await vm.handleSave(), false);
+    vm.setModernField("includeInterface", []);
+    for (const [key, value] of Object.entries({
+        mtu: "1400",
+        device: "tun-x",
+        cacheAlgorithm: "arc",
+        cacheMaxSize: "512",
+        fakeIpRange: "198.18.0.1/16",
+        fakeIpRange6: "fd00::/64"
+    }))
+        vm.setModernField(key, value);
+    assert.equal(await vm.handleSave(), true);
+    const settings = JSON.parse(JSON.stringify(h.writes[0]));
+    const { tun, dns } = buildTunConfig(settings, "win32", "mihomo");
+    assert.equal(tun.mtu, 1400);
+    assert.equal(tun.device, "tun-x");
+    assert.deepEqual(tun["exclude-interface"], ["eth0"]);
+    assert.equal(dns["cache-algorithm"], "arc");
+    assert.equal(dns["cache-max-size"], 512);
+    assert.equal(dns["fake-ip-range"], "198.18.0.1/16");
+    assert.equal(dns["fake-ip-range6"], "fd00::/64");
+    const old = buildTunConfig(settings, "win32", "clash");
+    for (const key of ["mtu", "device", "exclude-interface"]) assert.equal(Object.hasOwn(old.tun, key), false);
+    for (const key of ["cache-algorithm", "cache-max-size", "fake-ip-range", "fake-ip-range6"])
+        assert.equal(Object.hasOwn(old.dns, key), false);
+    settings.mihomoTun.redirHost = true;
+    assert.equal(buildTunConfig(settings, "win32", "mihomo").dns["fake-ip-range"], undefined);
+});
+
 test("Mihomo TUN settings validate route and DNS choices without contaminating the legacy core", async () => {
     const h = view({ stackType: 1, fakeIPFilters: ["*.lan"] });
     const vm = h.vm;

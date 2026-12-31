@@ -88,6 +88,7 @@ function createNavigator({ lodash }) {
                 {
                     ref: "list",
                     class: "main-proxy-navigator",
+                    "data-keyboard-group": "",
                     style: viewModel.listStyle,
                     onMouseleave: () => {
                         viewModel.currentHoverIndex = -1;
@@ -98,6 +99,13 @@ function createNavigator({ lodash }) {
                         "div",
                         {
                             key: item,
+                            role: "button",
+                            tabindex: 0,
+                            "aria-label": item,
+                            onFocus: () => viewModel.handleHover(index),
+                            onBlur: () => {
+                                viewModel.currentHoverIndex = -1;
+                            },
                             class: ["clickable item", viewModel.itemClass(index)],
                             onMouseover: () => viewModel.handleHover(index),
                             onClick: () => viewModel.$emit("select", index)

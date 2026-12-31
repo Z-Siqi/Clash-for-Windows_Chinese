@@ -13,7 +13,10 @@
                 :placeholder="labels.search()"
             />
             <span
+                role="button"
+                tabindex="0"
                 v-if="searchText"
+                :aria-label="labels.clear()"
                 class="icon text-sm absolute right-2 h-full flex top-0 items-center clickable"
                 @click="clearSearch"
                 >close</span
@@ -29,8 +32,10 @@
                 />
                 <SelectView class="mr-4" :items="labels.infoAndDebug()" :index="logLevel" @select="logLevel = $event" />
             </div>
-            <div class="button button-clear mr-2" @click="handleClear">{{ labels.clear() }}</div>
-            <div :class="buttonStyle" @click="handleBtnClick">{{ buttonText }}</div>
+            <div role="button" tabindex="0" class="button button-clear mr-2" @click="handleClear">
+                {{ labels.clear() }}
+            </div>
+            <div role="button" tabindex="0" :class="buttonStyle" @click="handleBtnClick">{{ buttonText }}</div>
         </div>
     </div>
     <div ref="list" class="log-list w-full">
@@ -39,9 +44,13 @@
             <div>{{ labels.refreshBrowserMakeRequest() }}</div>
         </div>
         <div
+            role="button"
+            tabindex="0"
             v-for="item in logList"
             :key="item.id"
             class="clickable log-item w-full"
+            aria-haspopup="menu"
+            aria-keyshortcuts="Shift+F10"
             @click="handleItemClick(item)"
             @contextmenu="handleItemRightClick($event, item)"
         >

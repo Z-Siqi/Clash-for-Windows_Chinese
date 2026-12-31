@@ -27,6 +27,11 @@ Capability checks determine which operations are available. For example, legacy
 Clash supports Script routing mode while the packaged Mihomo does not. Pages,
 shortcuts and tray actions use the same capability policy.
 
+Before switching cores, Settings reviews the saved startup profile with the
+destination TUN policy and YAML Mixin. The user can cancel before the mode or
+core choice changes. This preview skips JavaScript Mixins to avoid running
+user code twice. Activation checks the actual result after composition.
+
 ## Configuration compatibility
 
 The graphical editors use the selected core's outbound types, rule types,
@@ -50,6 +55,12 @@ expansion. The application warns that Clash ignores the extra sources and
 stops when the group depends on expansion alone. Unused named rule branches
 also produce a warning. An active `SUB-RULE` needs Mihomo.
 
+Legacy Clash accepts the `src` parameter without switching to source matching.
+The submission converts source IPv4 and IPv6 CIDRs to `SRC-IP-CIDR`. Source
+`GEOIP` and `RULE-SET` require Mihomo. Known ignored listener, sniffer and
+network options appear in the compatibility warnings. When General TUN or a
+Mixin replaces DNS or TUN fields, diagnostics list only known field names.
+
 Compatibility adjustments apply to the submitted payload. Mihomo needs
 `alterId` and `cipher` on VMess nodes, including inline provider payloads.
 Missing values use zero and `auto`, with an existing `alter-id` taking
@@ -59,6 +70,13 @@ field with its canonical spelling. Clash needs a scalar address for each domain 
 `nameserver-policy`. A single-item list can be converted losslessly. A
 multi-address policy needs a user decision. Neither conversion rewrites the
 profile or a saved Mixin.
+
+For HTTP and File providers, Mihomo applies per-node VMess defaults after
+the provider's own override expressions on every refresh. Provider files and
+caches stay under the core's control. After a successful profile PUT the
+application checks the resulting provider lists. Empty results can also
+come from user filters, so the warning reports a count without inferring
+the cause or exposing node names.
 
 Editing a node of the same type preserves unedited fields, including omitted
 defaults and transport options. Changing the protocol clears credentials and
@@ -72,6 +90,11 @@ changing a shared anchor can require expanding an affected alias to keep
 other entries unchanged. Editors reparse the result and compare it with
 the draft before writing. If verification fails the file stays untouched
 and the draft remains open.
+
+Mihomo profile sections share the same document session. Listener creation
+defaults to loopback. Editing a definition keeps its name stable and checks
+references before removal. Nested protocol options use YAML mappings and
+lists so unknown keys and unedited values can survive other changes.
 
 Large sets of independent aliases can exceed the YAML parser's
 default limit. The retry allows 4096 anchors and references in total with at
@@ -102,6 +125,22 @@ sniffer can be paused and resumed when the profile loaded it with
 `sniffer.enable`. Without the dispatcher, a successful PATCH can have no effect.
 Rule operations verify the index, type, payload, target and availability of
 the live switch before writing and read back its state afterwards.
+The runtime panel subscribes to the memory stream while active and shows
+the last hit and miss when the controller supplies timestamps.
+
+Mihomo's group delay endpoint can clear a forced selection on an automatic
+group. Manual group checks use this endpoint only for plain selectors with
+unique members, no provider-specific probes and the standard delay metric.
+The host rechecks the live group type in the configuration queue. Other
+groups and older controllers retain individual probes.
+
+Ordinary profile PUTs leave the local listener settings in place. The host
+reconciles Mihomo LAN restrictions within the same serialized operation.
+It intersects the two allow lists, combines exclusions and verifies a PATCH
+of those two lists. It never forces a reload, enables LAN access or changes
+ports for this purpose. The next profile can restore the local lists only
+when the same controller still reports the exact values CFW applied. A lost
+readback produces a distinct warning without replaying an accepted PUT.
 
 DNS and Fake-IP caches have separate operations. The host's Country.mmdb
 updater remains available. The Mihomo Geo action asks the core to update the

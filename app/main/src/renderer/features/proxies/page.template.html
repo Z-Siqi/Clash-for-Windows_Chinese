@@ -12,6 +12,9 @@
         <div v-for="(group, groupIndex) in proxyInMode" :key="group.name" :data-proxy-group="group.name">
             <div class="proxy-list">
                 <div
+                    role="button"
+                    tabindex="0"
+                    :aria-expanded="String(!['rule', 'script'].includes(currentMode) || showSecIdxs.includes(groupIndex))"
                     class="proxy-section"
                     :class="{ flick: groupBlinkIndex === groupIndex }"
                     @click="switchVisible(groupIndex)"
@@ -88,6 +91,11 @@
                         class="proxy-items"
                     >
                         <div
+                            role="button"
+                            :tabindex="homeState.proxyBusy ? -1 : 0"
+                            :data-menu-only="canSelect(group) ? undefined : ''"
+                            aria-haspopup="menu"
+                            aria-keyshortcuts="Shift+F10"
                             v-for="(proxy, proxyIndex) in group.data.all"
                             :key="proxy.name + group.name + proxyIndex"
                             :ref="proxy.name === group.data.now ? 'selected' + groupIndex : undefined"
@@ -95,7 +103,7 @@
                             class="proxy-item"
                             :class="{ selected: proxy.name === group.data.now, clickable: canSelect(group) && !homeState.proxyBusy, flick: proxy.name === group.data.now && groupIndex === proxyBlinkIndex }"
                             :style="{ width: proxyItemWidth }"
-                            :aria-disabled="String(!canSelect(group) || !!homeState.proxyBusy)"
+                            :aria-disabled="String(!!homeState.proxyBusy)"
                             :title="canPin(group) ? labels.proxyPin() : undefined"
                             @click="switchProxy(group.name, proxy.name, !canSelect(group), reportProxySelectionFailure)"
                             @contextmenu="handleProxyRightClick($event, proxy.name)"
@@ -122,6 +130,9 @@
                                 </div>
                                 <div v-if="proxy.latency === -1" class="time">- ms</div>
                                 <div
+                                    role="button"
+                                    tabindex="0"
+                                    :aria-label="labels.testLatency() + ' ' + proxy.name"
                                     v-else
                                     class="time"
                                     :class="{ offline: proxy.latency === 0, online: ![0, -1, null, undefined, ''].includes(proxy.latency) }"
@@ -152,8 +163,10 @@
             <div>{{ labels.noProxyGroupInProfile() }}</div>
             <div>
                 {{ labels.profileDescribeStart() }}
-                <span @click="$router.replace({ path: '/home/server' })">{{ labels.profiles() }}</span> {{
-                labels.profileDescribeEnd() }}
+                <span role="button" tabindex="0" @click="$router.replace({ path: '/home/server' })"
+                    >{{ labels.profiles() }}</span
+                >
+                {{ labels.profileDescribeEnd() }}
             </div>
         </div>
         <div v-if="currentMode === 'direct'" class="empty-hint text-lg">{{ labels.allTrafficGoDirectly() }}</div>
@@ -162,7 +175,7 @@
         <Transition name="move-right"
             ><input v-if="isShowFilter" ref="filterKeyword" v-model="filterKeyword" spellcheck="false" type="text"
         /></Transition>
-        <div @click="handleFilterIconClick">
+        <div role="button" tabindex="0" @click="handleFilterIconClick">
             <span class="icon text-white">{{ isShowFilter ? 'close' : 'filter_list' }}</span>
         </div>
     </div>

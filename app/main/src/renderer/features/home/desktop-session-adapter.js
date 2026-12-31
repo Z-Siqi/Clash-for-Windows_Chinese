@@ -18,6 +18,7 @@ const { downloadFailure } = require("../../../shared/core/network/profile-downlo
  * @property {boolean} isLocalMode
  * @property {Array<{path: string}>} menuItemsWithOrder
  * @property {number} menuKeyboardClickTimes
+ * @property {{pageContent?:HTMLElement}} [$refs]
  * @property {Record<string, () => Promise<unknown>>} shortcuts
  * @property {{replace: (route: {path: string}) => Promise<unknown>}} $router
  * @property {(value: {shouldUseDarkTheme: boolean}) => void} setShouldUseDarkTheme
@@ -116,7 +117,12 @@ function createHomeDesktopSession(
             ssid: () => home.setSSIDOptions()
         },
         view: {
-            navigate: (path) => home.$router.replace({ path }),
+            navigate: async (path) => {
+                await home.$router.replace({ path });
+                const content = home.$refs?.pageContent;
+                if (content && !home.stopping && !content.ownerDocument.activeElement?.closest(".no-esc"))
+                    content.focus({ preventScroll: true });
+            },
             downloaded: (result, status) => {
                 const labels = getLanguage();
                 if (!result.success) return notify("Profile", downloadFailure(labels, result).message);

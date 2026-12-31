@@ -77,10 +77,17 @@ function createHint({ schedule = setTimeout, cancel = clearTimeout } = {}) {
         options,
         function renderHint() {
             const viewModel = this;
+            const action = Boolean(viewModel.$attrs.onClick);
+            const disabled = String(viewModel.$attrs["aria-disabled"]) === "true";
             return h(
                 "div",
                 {
                     ref: "hint",
+                    role: action ? "button" : undefined,
+                    tabindex: action ? (disabled ? -1 : 0) : undefined,
+                    "aria-label": action ? viewModel.hint : undefined,
+                    onFocusin: viewModel.startCounting,
+                    onFocusout: viewModel.stopCounting,
                     class: "main-hint-view flex flex-col justify-center items-center w-[18px] h-[18px]",
                     onMouseenter: viewModel.startCounting,
                     onMouseleave: viewModel.stopCounting

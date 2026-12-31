@@ -71,7 +71,7 @@
   }
 }
 
-#proxy-input-error[data-v-f638b328] {
+#proxy-input-error[data-v-f638b328], #section-error[data-v-f638b328] {
   flex: none;
   padding: 8px var(--form-inset);
   font-size: 14px;

@@ -92,6 +92,67 @@ function fixture(config, overrides = {}) {
     };
 }
 
+test("Mihomo section forms restore focus, cancel drafts and use the profile editor's existing save boundary", async (t) => {
+    const f = fixture({ rules: ["MATCH,DIRECT"], "proxy-providers": { one: { type: "file", path: "./one.yaml" } } });
+    const wrapper = f.mountEditor(f.Profile);
+    document.body.appendChild(wrapper.element);
+    t.after(() => wrapper.element.remove());
+    await wrapper.vm.loadData();
+    await Vue.nextTick();
+    const opener = wrapper.get(".edit-sections");
+    opener.element.focus();
+    await opener.trigger("click");
+    const panel = wrapper.get(".profile-sections");
+    const add = panel.get('[data-section="listeners"] button');
+    add.element.focus();
+    await add.trigger("click");
+    await Vue.nextTick();
+    const name = panel.get('[name="name"]');
+    assert.equal(document.activeElement, name.element);
+    await name.setValue("cancelled");
+    await name.trigger("keydown", { key: "Escape" });
+    await Vue.nextTick();
+    assert.equal(document.activeElement, add.element);
+    assert.equal(wrapper.vm.conf.listeners, undefined);
+    await add.trigger("click");
+    await panel.get('[name="name"]').setValue("Local");
+    assert.equal(panel.get('[name="listen"]').element.value, "127.0.0.1");
+    await panel.get('[name="port"]').setValue("65536");
+    await panel.get(".confirm").trigger("click");
+    await Vue.nextTick();
+    assert.equal(panel.get('[role="alert"]').text(), labels.invalidPort());
+    assert.equal(document.activeElement, panel.get('[name="port"]').element);
+    await panel.get('[name="port"]').setValue("18222");
+    await panel.get(".confirm").trigger("click");
+    assert.equal(wrapper.vm.conf.listeners[0].port, 18222);
+    assert.equal(f.saved().listeners, undefined);
+    await panel.get('[data-section="proxy-providers"] .section-item button').trigger("click");
+    await panel.get('[name="override"]').setValue("tfo: true");
+    await panel.get(".confirm").trigger("click");
+    await panel.get('[data-section="rule-providers"] button').trigger("click");
+    await panel.get('[name="name"]').setValue("sites");
+    await panel.get('[name="type"]').setValue("inline");
+    await panel.get('[name="payload"]').setValue("- fixture.test");
+    await panel.get(".confirm").trigger("click");
+    await panel.get('[data-section="listeners"] .section-item button').trigger("click");
+    await panel.get(".remove-section").trigger("click");
+    assert.equal(panel.get(".remove-section").text(), labels.profileSectionDelete());
+    await panel.get(".remove-section").trigger("keydown", { key: "Escape" });
+    assert.equal(panel.get(".remove-section").text(), labels.delete());
+    await panel.get(".cancel").trigger("click");
+    await panel.trigger("keydown", { key: "Escape" });
+    assert.equal(document.activeElement, opener.element);
+    assert.equal(wrapper.find(".profile-sections").exists(), false);
+    await wrapper.vm.saveData();
+    assert.deepEqual(f.saved().listeners, [{ name: "Local", listen: "127.0.0.1", type: "mixed", port: 18222 }]);
+    assert.deepEqual(f.saved()["proxy-providers"].one.override, { tfo: true });
+    assert.deepEqual(f.saved()["rule-providers"].sites, {
+        type: "inline",
+        behavior: "domain",
+        payload: ["fixture.test"]
+    });
+});
+
 test("the open proxy editor follows the selected core when offering AnyTLS", async () => {
     const { Profile } = fixture({ proxies: [], "proxy-groups": [], rules: [] });
     const settings = Vue.reactive({ proxyCore: "clash" });
@@ -100,12 +161,14 @@ test("the open proxy editor follows the selected core when offering AnyTLS", asy
         globals: { $store: { state: { app: { profilesPath: "virtual-profiles", settings } } } }
     });
     await wrapper.vm.loadData();
+    assert.equal(wrapper.find(".edit-sections").exists(), false);
     await wrapper.setData({ addType: 1 });
     const editor = wrapper.getComponent(Profile.components.AppendProxyView);
     assert.equal(editor.props("coreType"), "clash");
     assert.equal(editor.vm.proxyTypes.includes("anytls"), false);
     settings.proxyCore = "mihomo";
     await Vue.nextTick();
+    assert.ok(wrapper.find(".edit-sections").exists());
     assert.equal(editor.props("coreType"), "mihomo");
     assert.equal(editor.vm.proxyTypes.includes("anytls"), true);
 });
@@ -325,6 +388,35 @@ test("editing a group keeps its health checks across type changes and shows the 
         assert.equal(edit.get('[name="interval"]').attributes("aria-invalid"), "true");
         edit.unmount();
     }
+});
+
+test("profile editor adds and reorders group members without dragging or changing YAML aliases", async () => {
+    const shared = ["DIRECT", "REJECT"];
+    const f = fixture({
+        "proxy-groups": [
+            { name: "a", type: "select", proxies: shared },
+            { name: "b", type: "select", proxies: shared }
+        ]
+    });
+    const editor = f.mountEditor(f.Profile);
+    await editor.vm.loadData();
+    await Vue.nextTick();
+    editor.vm.$select = async (options) => {
+        assert.equal(options.choiceItems.includes("a"), false);
+        assert.equal(options.choiceItems.includes("DIRECT"), false);
+        return [1, options.choiceItems.indexOf("b")];
+    };
+    await editor.vm.addMember(0);
+    await Vue.nextTick();
+    const first = editor.find(".proxy-group .right-item");
+    await first.trigger("keydown", { altKey: true, key: "ArrowDown" });
+    assert.deepEqual([...editor.vm.conf["proxy-groups"][0].proxies], ["REJECT", "DIRECT", "b"]);
+    await editor.vm.saveData();
+    assert.deepEqual(
+        f.saved()["proxy-groups"].map((g) => g.proxies),
+        [["REJECT", "DIRECT", "b"], shared]
+    );
+    editor.unmount();
 });
 
 test("dragging a first explicit member into a dynamic group preserves omitted lists and independent YAML aliases", async () => {
@@ -591,6 +683,15 @@ test("all known outbound types open and round-trip without inventing transport o
     const { usesEndpoint } = require("../../main/src/renderer/features/profiles/profile-option-fields");
     const f = fixture({});
     for (const type of proxyTypes("mihomo")) {
+        const { optionFields } = require("../../main/src/renderer/features/profiles/profile-option-fields");
+        assert.equal(
+            optionFields(type, false, "mihomo").some((field) => field.name === "smux" && field.kind === "mapping"),
+            usesEndpoint(type)
+        );
+        assert.equal(
+            optionFields(type, false, "clash").some((field) => field.name === "smux"),
+            false
+        );
         const original = {
             name: "old",
             type,

@@ -36,9 +36,15 @@ export interface RefreshView {
     }): Promise<unknown>;
     mode: string;
     clashStatus: string | symbol;
-    clashApi: Pick<ClashApi, "isReady" | "getConnections" | "closeConnection" | "getProxies" | "getConfig"> & {
+    clashApi: Pick<
+        ClashApi,
+        "isReady" | "getConnections" | "closeConnection" | "getProxies" | "getConfig" | "getProxyProviders"
+    > & {
         selectProxy(group: string, proxy: string): Promise<unknown>;
-        putConfig: (body: { payload: string }, options: object) => Promise<{ status: number }>;
+        putConfig: (
+            body: { payload: string; lan?: object },
+            options: object
+        ) => Promise<{ status: number; data?: { lanUnconfirmed?: boolean } }>;
     };
     menuItems: Menu;
     confData: Record<string, unknown>;

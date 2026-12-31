@@ -2,15 +2,21 @@
     <div class="header">
         <div class="title">{{ labels.topMatchRule() }} ({{ currentRules.length }})</div>
         <div class="header-btns">
-            <div class="btn btn-add md-button" @click="editRule(null)">{{ labels.add() }}</div>
+            <div role="button" tabindex="0" class="btn btn-add md-button" @click="editRule(null)">
+                {{ labels.add() }}
+            </div>
             <div
+                role="button"
+                :tabindex="loading || loadFailed || saving ? -1 : 0"
                 class="btn btn-save md-button"
                 :aria-disabled="String(loading || loadFailed || saving)"
                 @click="applyRules"
             >
                 {{ saveBtnText == null ? labels.save() : saveBtnText }}
             </div>
-            <div class="btn btn-back md-button" @click="$emit('cancel')">{{ labels.cancel() }}</div>
+            <div role="button" tabindex="0" class="btn btn-back md-button" @click="$emit('cancel')">
+                {{ labels.cancel() }}
+            </div>
         </div>
     </div>
     <div v-if="modernRules || Object.keys(branchData).length" class="rule-branches">
@@ -33,6 +39,8 @@
     </div>
     <div class="log-list">
         <div
+            role="button"
+            tabindex="0"
             v-for="(rule, index) in listData"
             :key="index"
             class="log-item"
@@ -58,10 +66,39 @@
             </div>
             <div class="right-main">
                 <div class="right" :style="randomBGC(rule.proxy)">{{ rule.proxy }}</div>
-                <span class="icon ctl-icon" :title="labels.edit()" @click.stop="editRule(rule)">edit</span>
-                <span class="icon ctl-icon" @click.stop="moveItem(true, rule, index)">north</span
-                ><span class="icon ctl-icon" @click.stop="moveItem(false, rule, index)">south</span
-                ><span class="icon ctl-icon" @click.stop="removeItem(rule, index)">delete</span>
+                <span
+                    role="button"
+                    tabindex="0"
+                    class="icon ctl-icon"
+                    :aria-label="labels.edit()"
+                    :title="labels.edit()"
+                    @click.stop="editRule(rule)"
+                    >edit</span
+                >
+                <span
+                    role="button"
+                    tabindex="0"
+                    class="icon ctl-icon"
+                    :aria-label="labels.ruleToTop()"
+                    :title="labels.ruleToTop()"
+                    @click.stop="moveItem(true, rule, index)"
+                    >north</span
+                ><span
+                    role="button"
+                    tabindex="0"
+                    class="icon ctl-icon"
+                    :aria-label="labels.ruleToBottom()"
+                    :title="labels.ruleToBottom()"
+                    @click.stop="moveItem(false, rule, index)"
+                    >south</span
+                ><span
+                    role="button"
+                    tabindex="0"
+                    class="icon ctl-icon"
+                    :aria-label="labels.delete()"
+                    @click.stop="removeItem(rule, index)"
+                    >delete</span
+                >
             </div>
         </div>
     </div>

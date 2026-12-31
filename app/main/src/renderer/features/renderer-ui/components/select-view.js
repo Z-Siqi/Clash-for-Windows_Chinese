@@ -45,12 +45,15 @@ function createSelectView() {
             const viewModel = this;
             return h(
                 "div",
-                { class: ["main-select-view"] },
+                { class: ["main-select-view"], "data-keyboard-group": "" },
                 renderList(viewModel.items || [], (item, index) =>
                     h(
                         "div",
                         {
                             key: index,
+                            role: "button",
+                            tabindex: 0,
+                            "aria-pressed": String(index === viewModel.index),
                             class: viewModel.itemClass(index),
                             onClick: () => viewModel.handleItemClick(index)
                         },

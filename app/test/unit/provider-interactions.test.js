@@ -15,7 +15,11 @@ function fixture(api) {
     const page = createProvidersPage({
         defineComponent: (options) => options,
         Vuex: { mapState: () => ({}), mapGetters: () => ({}) },
-        getLanguage: () => ({ couldNotUpdateProvider: () => "failed", providerRefreshFailed: () => "readback failed" })
+        getLanguage: () => ({
+            couldNotUpdateProvider: () => "failed",
+            providerRefreshFailed: () => "readback failed",
+            providerNodesMissing: () => "no nodes"
+        })
     });
     const vm = { ...page.data(), ...page.methods, clashApi: api };
     return { page, vm };
@@ -62,6 +66,7 @@ test("concurrent Provider update and health check preserve each other's progress
     update.resolve({ status: 204 });
     await updating;
     assert.equal(vm.providers[0].updatedAt, "new-version");
+    assert.equal(vm.providers[0].message, "no nodes");
     assert.equal(vm.providers[0].isChecking, false);
 });
 

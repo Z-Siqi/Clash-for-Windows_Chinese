@@ -26,6 +26,7 @@ const {
  *     ) => Promise<{ data: { providers?: Record<string, ProxyProvider> } }>;
  *     selectProxy: (group: string, proxy: string) => Promise<{ status: number }>;
  *     unpinProxy: (group: string) => Promise<{ status: number }>;
+ *     testGroupDelay?: (name:string,options:RequestOptions)=>Promise<{status:number,data:Record<string,unknown>}>;
  *     testProxyDelay: (
  *         name: string,
  *         options: RequestOptions,
@@ -345,10 +346,53 @@ class ProxySession {
                 ? [...proxies.slice(view.topProxyIndex), ...proxies.slice(0, view.topProxyIndex).reverse()]
                 : [...proxies];
         // A group can list the same node explicitly and through a provider.
-        return this.#testMembers([...new Map(ordered.map((proxy) => [proxy.name, proxy])).values()]);
+        const unique = [...new Map(ordered.map((proxy) => [proxy.name, proxy])).values()];
+        const native =
+            view.settings.proxyCore === "mihomo" &&
+            view.delayKeyName === "delay" &&
+            group.data.type === "Selector" &&
+            unique.length === ordered.length &&
+            !ordered.some((item) => item.provider) &&
+            view.clashApi.testGroupDelay;
+        return this.#testMembers(unique, undefined, native ? groupName : undefined);
     }
-    /** @param {ProxyNode[]} ordered @param {Map<string,string|undefined>} [automaticSelections] */
-    async #testMembers(ordered, automaticSelections) {
+    /** @param {string} name @returns {Promise<Map<string,number>|undefined>} */
+    async #groupDelays(name) {
+        const view = this.#view;
+        const timeout = Number(view.settings.latencyTimeout || 3000);
+        const url = view.settings.latencyUrl || "https://www.gstatic.com/generate_204";
+        if (!view.clashApi.testGroupDelay || !Number.isSafeInteger(timeout) || timeout < 1 || timeout > 30000) return;
+        const cancelToken = new this.#CancelToken((cancel) => view.axiosCancelTokens.push(cancel));
+        try {
+            const response = await view.clashApi.testGroupDelay(name, {
+                params: { timeout, url },
+                timeout: timeout + 1000,
+                cancelToken,
+                validateStatus: () => true
+            });
+            // A 504 means no member succeeded. A 200 contains only successful
+            // members. Missing endpoints and unsupported groups use individual checks.
+            if (response.status === 504) return new Map();
+            if (
+                response.status !== 200 ||
+                !response.data ||
+                Array.isArray(response.data) ||
+                typeof response.data !== "object"
+            )
+                return;
+            /** @type {Map<string,number>} */
+            const delays = new Map();
+            for (const [node, value] of Object.entries(response.data)) {
+                if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0 || value > 65535) return;
+                delays.set(node, value);
+            }
+            return delays.size ? delays : undefined;
+        } catch {
+            // Only the current request may fall back to member probes.
+        }
+    }
+    /** @param {ProxyNode[]} ordered @param {Map<string,string|undefined>} [automaticSelections] @param {string} [selector] */
+    async #testMembers(ordered, automaticSelections, selector) {
         const view = this.#view;
         this.#policyFor();
         const request = {};
@@ -374,6 +418,36 @@ class ProxySession {
             if (Object.isFrozen(displayed)) view.proxies = displayed = Object.freeze([...displayed]);
             view.testingProxyNames = [...testing];
         };
+        if (selector && ordered.length) {
+            for (const name of names) {
+                testing.add(name);
+                for (const { proxy } of rowsFor(name)) markTesting(proxy);
+            }
+            publish();
+            const batch = await this.#groupDelays(selector);
+            if (!this.#currentTest(request)) {
+                if (this.#latencyRequest === request) this.cancelLatencyTest();
+                return;
+            }
+            if (batch) {
+                this.#latestFetch = {};
+                /** @type {Set<ProxyGroup>} */
+                const sorted = new Set();
+                for (const { name } of ordered) {
+                    for (const { group, proxy } of rowsFor(name)) {
+                        finishTesting(proxy, batch.get(name) ?? 0);
+                        if (view.settings.proxyOrder === 1 && group.data.type !== "Fallback") sorted.add(group);
+                    }
+                    this.#checkedMembers?.set(name, selections.get(name));
+                }
+                for (const group of sorted) group.data.all.sort((left, right) => left.delay - right.delay);
+                this.#latencyRequest = undefined;
+                view.axiosCancelTokens = [];
+                testing.clear();
+                publish();
+                return;
+            }
+        }
         let next = 0;
         const worker = async () => {
             while (next < ordered.length && this.#currentTest(request)) {

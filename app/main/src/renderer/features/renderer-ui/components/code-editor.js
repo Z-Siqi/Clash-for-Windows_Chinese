@@ -221,6 +221,8 @@ function createCodeEditor({
                                           "div",
                                           {
                                               class: "clickable",
+                                              role: "button",
+                                              tabindex: 0,
                                               onClick: () => {
                                                   viewModel.error = "";
                                               }

@@ -234,6 +234,69 @@ test("a changed downstream choice invalidates the delay of its enclosing selecto
     assert.equal(first().latency, 0);
 });
 
+test("manual Mihomo selectors use one group measurement and fall back when unsupported", async (t) => {
+    const { session, view, parent, requests } = setup(t, 0);
+    view.showSecIdxs = [];
+    await session.fetchData();
+    const groups = [];
+    view.clashApi.testGroupDelay = async (name, options) => {
+        groups.push([name, options.params]);
+        return { status: 200, data: { plain: 19 } };
+    };
+    await session.startLatencyTest("Parent", 0);
+    assert.deepEqual(groups, [["Parent", { timeout: 3000, url: view.settings.latencyUrl }]]);
+    assert.deepEqual(
+        parent().data.all.map((item) => item.latency),
+        ["19 ms", 0]
+    );
+    assert.deepEqual(requests, []);
+    assert.deepEqual(view.testingProxyNames, []);
+    assert.deepEqual(view.axiosCancelTokens, []);
+    view.clashApi.testGroupDelay = async () => ({ status: 404, data: {} });
+    view.clashApi.testProxyDelay = async (name) => ({ status: 200, data: { delay: name === "plain" ? 61 : 18 } });
+    await session.startLatencyTest("Parent", 0);
+    assert.deepEqual(
+        parent().data.all.map((item) => item.latency),
+        ["61 ms", "18 ms"]
+    );
+    let batchCalls = 0;
+    view.clashApi.testGroupDelay = async () => {
+        batchCalls++;
+        return { status: 504 };
+    };
+    view.settings.proxyCore = "clash";
+    await session.startLatencyTest("Parent", 0);
+    view.settings.proxyCore = "mihomo";
+    view.delayKeyName = "meanDelay";
+    await session.startLatencyTest("Parent", 0);
+    assert.equal(batchCalls, 0);
+    view.delayKeyName = "delay";
+    await session.startLatencyTest("Parent", 0);
+    assert.equal(batchCalls, 1);
+    assert.deepEqual(
+        parent().data.all.map((item) => item.latency),
+        [0, 0]
+    );
+});
+
+test("a retired selector request cannot relabel a replacement group or launch member probes", async (t) => {
+    const { session, view, parent, requests } = setup(t, 0);
+    view.showSecIdxs = [];
+    await session.fetchData();
+    let finish;
+    view.clashApi.testGroupDelay = () =>
+        new Promise((resolve) => {
+            finish = resolve;
+        });
+    const pending = session.startLatencyTest("Parent", 0);
+    assert.equal(parent().data.all[0].latency, -1);
+    session.cancelLatencyTest();
+    finish({ status: 404, data: {} });
+    await pending;
+    assert.equal(parent().data.all[0].latency, "27 ms");
+    assert.deepEqual(requests, []);
+});
+
 test("a manual group test deduplicates repeated members and updates every row", async (t) => {
     const { session, view, proxies, parent, requests } = setup(t);
     proxies.Parent.all = ["DIRECT", "DIRECT"];

@@ -21,3 +21,15 @@ input::-webkit-inner-spin-button {
 .no-esc {
   outline: none;
 }
+
+/* Inset outlines stay visible inside clipped lists and window controls. */
+:is(button, input, textarea, select, a[href], summary, [tabindex]):focus-visible:not([tabindex="-1"]) {
+  outline: 2px solid var(--fgc, currentColor) !important;
+  outline-offset: -2px;
+}
+
+@media (forced-colors: active) {
+  :focus-visible {
+    outline-color: Highlight !important;
+  }
+}

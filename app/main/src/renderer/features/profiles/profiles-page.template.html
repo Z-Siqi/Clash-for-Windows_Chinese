@@ -39,21 +39,38 @@
                     @keydown="handleURLConfirm"
                 />
                 <span
+                    role="button"
+                    tabindex="0"
                     v-if="subUrl !== ''"
                     class="icon text-[color:var(--fgc)] opacity-50 clear-icon clickable"
+                    :aria-label="labels.clear()"
                     @click="subUrl = ''"
                     >backspace</span
                 >
-                <span v-else class="icon clear-icon clickable text-[color:var(--fgc)] opacity-50" @click="pasteURL">
+                <span
+                    role="button"
+                    tabindex="0"
+                    v-else
+                    class="icon clear-icon clickable text-[color:var(--fgc)] opacity-50"
+                    :aria-label="labels.paste()"
+                    @click="pasteURL"
+                >
                     content_copy
                 </span>
             </div>
             <div class="btns-container">
-                <div :class="getBtnClass" @click="handleDownload">{{ getBtnText }}</div>
-                <div class="confirm confirm-right update-all-btn" @click="handleUpdateAllProfiles">
+                <div role="button" tabindex="0" :class="getBtnClass" @click="handleDownload">{{ getBtnText }}</div>
+                <div
+                    role="button"
+                    tabindex="0"
+                    class="confirm confirm-right update-all-btn"
+                    @click="handleUpdateAllProfiles"
+                >
                     {{ labels.updateAll() }}
                 </div>
-                <div class="confirm confirm-right" @click="handleImport">{{ labels.import() }}</div>
+                <div role="button" tabindex="0" class="confirm confirm-right" @click="handleImport">
+                    {{ labels.import() }}
+                </div>
             </div>
         </div>
         <section v-if="profileNotice" class="cfw-profile-status" role="status">
@@ -106,7 +123,9 @@
                     :tabindex="profileSwitchBlocked ? -1 : 0"
                     :aria-disabled="String(!!profileSwitchBlocked)"
                     :aria-busy="String(profileStatus?.pendingTime ? profile.time === profileStatus.pendingTime : loadingProfileIndex.includes(index))"
-                    :title="profileSwitchBlocked ? labels.profileSwitching() : undefined"
+                    :title="profileSwitchBlocked ? labels.profileSwitching() : labels.keyboardSort()"
+                    aria-haspopup="menu"
+                    aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Shift+F10"
                     @click="handleProfileClick(index)"
                     @keydown="handleProfileCardKeydown($event, index)"
                     @contextmenu="handleProfileRightClick($event, profile, index)"

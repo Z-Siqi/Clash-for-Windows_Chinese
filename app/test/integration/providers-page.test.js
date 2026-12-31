@@ -86,6 +86,7 @@ test("Providers page: extracted component renders and loads only supported provi
         ["rules", "inline"]
     );
     const rows = vmView.findAll(".provider-item");
+    assert.match(rows[0].text(), /providerNodesMissing/);
     assert.equal(rows[1].findAll(".icon-btn").length, 0);
     assert.match(rows[2].text(), /MRS/);
     assert.match(rows[2].text(), /folder_open/);

@@ -10,7 +10,7 @@
                 :keyboard-click-times="menuKeyboardClickTimes"
             />
         </div>
-        <div class="right-side">
+        <div ref="pageContent" tabindex="-1" data-keyboard-group class="right-side">
             <div
                 v-if="profilesRecovery && currentRoutePath !== '/home/server'"
                 role="alert"
@@ -27,7 +27,7 @@
         </div>
         <div class="clash-status-main">
             <div :class="statusIcon" />
-            <div class="clash-status-hint" @click="showLogsFolder">{{ statusHint }}</div>
+            <div role="button" tabindex="0" class="clash-status-hint" @click="showLogsFolder">{{ statusHint }}</div>
         </div>
     </main>
     <div

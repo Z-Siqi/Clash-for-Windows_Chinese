@@ -530,6 +530,67 @@ test("Settings page: core selection changes only when needed and restarts throug
     assert.equal(restarts, 1);
 });
 
+test("core switch compatibility preview checks the target core before mode, preference or restart changes", async () => {
+    const { reviewCoreChange } = require("../../main/src/renderer/features/profiles/core-change-review");
+    const changes = [],
+        prompts = [];
+    const state = {
+        profiles: { files: [{ time: "local.yml" }], index: 0 },
+        profilesPath: "virtual",
+        settings: { proxyCore: "clash", mixinType: 1, mixinCode: "throw Error('private-script')" },
+        isMixinEnable: true,
+        isTunEnable: true
+    };
+    const labels = createTranslator(1);
+    let decision = 0;
+    const page = createPage({
+        getLanguage: () => labels,
+        reviewCore: (core) =>
+            reviewCoreChange(core, {
+                state,
+                platform: "win32",
+                labels,
+                yaml,
+                hash: () => "unused",
+                buildTunConfig: (_settings, _platform, selected) => {
+                    assert.equal(selected, "mihomo");
+                    return { tun: { enable: true } };
+                },
+                repository: {
+                    readProfile: async () =>
+                        yaml.stringify({
+                            tun: { mtu: 1420 },
+                            "proxy-groups": [{ name: "private-group", type: "relay", proxies: ["DIRECT"] }]
+                        })
+                }
+            }),
+        electron: { ipcRenderer: { send: () => changes.push("send") } }
+    });
+    const context = {
+        settings: state.settings,
+        $select: async (options) => {
+            prompts.push(options);
+            return [decision];
+        },
+        patchSettings: async () => changes.push("settings"),
+        ...homeWorkflow({
+            mode: "script",
+            runProxyOperation: (_name, action) => action(),
+            switchMode: async () => changes.push("mode"),
+            handlerRestartClash: async () => changes.push("restart")
+        })
+    };
+    assert.equal(await page.methods.handleProxyCoreChange.call(context, 1), false);
+    assert.deepEqual(changes, []);
+    assert.match(prompts[0].message, /relay/);
+    assert.match(prompts[0].message, /tun\.mtu/);
+    assert.match(prompts[0].message, /JavaScript Mixin/);
+    assert.doesNotMatch(JSON.stringify(prompts), /private/);
+    decision = 1;
+    await page.methods.handleProxyCoreChange.call(context, 1);
+    assert.deepEqual(changes, ["mode", "settings", "send", "restart"]);
+});
+
 test("Settings page: Script shortcut control follows the selected core", () => {
     const page = createPage();
     const visible = (core) =>

@@ -31,7 +31,7 @@ class ControllerStreamPolicy {
         if (
             operation !== "start" ||
             typeof endpoint !== "string" ||
-            !["traffic", "connections", "logs"].includes(endpoint)
+            !["traffic", "connections", "logs", "memory"].includes(endpoint)
         )
             throw Error("Unsupported controller stream");
         if (

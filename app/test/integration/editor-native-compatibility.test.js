@@ -34,6 +34,52 @@ const directories = {
 const directory = directories[`${process.platform}:${process.arch}`];
 const root = path.resolve(__dirname, "../../..");
 
+function validateMihomoSections(validate) {
+    const {
+        sections,
+        openSection,
+        applySection
+    } = require("../../main/src/renderer/features/profiles/profile-section-policy");
+    let config = {
+        "proxy-groups": [{ name: "Auto", type: "select", use: ["nodes"] }],
+        rules: ["RULE-SET,sites,Auto", "MATCH,DIRECT"]
+    };
+    for (const [key, name, edits] of [
+        ["sniffer", "", { enable: "true", sniff: "TLS: {ports: [443]}\nHTTP: {ports: [80]}\nQUIC: {ports: [443]}" }],
+        [
+            "geodata",
+            "",
+            { "geo-auto-update": "false", "geox-url.mmdb": "http://127.0.0.1:1/unused", "geo-update-interval": "48" }
+        ],
+        ["lan", "", { "lan-allowed-ips": "[127.0.0.1/32]", "lan-disallowed-ips": "[192.0.2.0/24]" }],
+        [
+            "proxy-providers",
+            "nodes",
+            {
+                type: "inline",
+                payload: "- {name: Local, type: http, server: 127.0.0.1, port: 1234}",
+                "health-check": "enable: false",
+                override: "tfo: true"
+            }
+        ],
+        ["rule-providers", "sites", { type: "inline", payload: "- example.test" }],
+        ["listeners", "incoming", { port: "18345", proxy: "Auto", options: "udp: true" }]
+    ]) {
+        const draft = openSection(
+            config,
+            sections.find((section) => section.key === key),
+            null,
+            yaml
+        );
+        draft.name = name;
+        Object.assign(draft.inputs, edits);
+        const result = applySection(config, draft, yaml);
+        assert.ok(result.config, result.invalid);
+        config = result.config;
+    }
+    validate(config);
+}
+
 function validateMihomoRules(home, validate) {
     // GeoSiteList with a single CN entry for fixture.test. A local MMDB
     // suffices for parsing ASN rules. No address lookup is performed here.
@@ -389,6 +435,7 @@ for (const coreType of ["clash", "mihomo"]) {
             assert.deepEqual(deleted.rules, ["MATCH,Keep"]);
             if (coreType === "mihomo") {
                 validateMihomoRules(home, validate);
+                validateMihomoSections(validate);
                 const fixture = (file) =>
                     fs.readFileSync(path.join(__dirname, "../fixtures/loopback-tls", file), "utf8");
                 validate({

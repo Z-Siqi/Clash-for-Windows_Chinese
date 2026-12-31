@@ -158,6 +158,74 @@ test("Mihomo connection details and exact worker filters retain multi-valued fie
     }
 });
 
+test("Connections keyboard search keeps the query, closes filters and releases number shortcuts", async (t) => {
+    const { mountComponent } = require("../fixtures/vue-dom");
+    const { createEscCapture } = require("../../main/src/renderer/features/renderer-ui/components/esc-capture");
+    const { installKeyboardNavigation } = require("../../main/src/renderer/core/ui/keyboard-navigation");
+    const { shouldNavigateForShortcut } = require("../../main/src/renderer/features/home/menu-shortcuts");
+    const settings = Vue.reactive({ proxyCore: "mihomo" });
+    const store = Vuex.createStore({ state: { app: { clashStatus: "offline", settings } } });
+    const view = mountComponent(createPage({ EscCapture: createEscCapture() }), { store, globals: { settings } });
+    t.after(view.unmount);
+    t.after(installKeyboardNavigation(document));
+    const key = (name, extra = {}) => {
+        const event = new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true, ...extra });
+        document.activeElement.dispatchEvent(event);
+        return event;
+    };
+    const search = view.element.querySelector(".search-box");
+    search.focus();
+    search.value = "keep123";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    await Vue.nextTick();
+    assert.equal(shouldNavigateForShortcut({ target: document.activeElement }), false);
+    key("Escape", { isComposing: true });
+    assert.equal(document.activeElement, search);
+    assert.ok(key("Escape").defaultPrevented);
+    assert.equal(document.activeElement, document.body);
+    assert.equal(shouldNavigateForShortcut({ target: document.activeElement }), true);
+    assert.equal(view.vm.searchText, "keep123");
+    search.focus();
+    key("ArrowDown");
+    // Chromium commits a changed text input when focus enters the filter.
+    search.addEventListener("blur", () => search.dispatchEvent(new Event("change")), { once: true });
+    await Vue.nextTick();
+    const popup = view.element.querySelector(".no-esc");
+    assert.equal(document.activeElement, popup);
+    key("Tab");
+    assert.equal(document.activeElement, popup.querySelector("[data-connection-field]"));
+    key("ArrowDown");
+    key("Enter");
+    await Vue.nextTick();
+    assert.equal(view.vm.filterTypeIndex, 1);
+    assert.ok(key("Escape").defaultPrevented);
+    await Vue.nextTick();
+    assert.equal(view.vm.isShowTypeFilter, false);
+    assert.equal(document.activeElement, search);
+    key("Escape");
+    assert.equal(document.activeElement, document.body);
+    assert.equal(search.value, "keep123");
+    search.click();
+    await Vue.nextTick();
+    await Vue.nextTick();
+    assert.equal(document.activeElement, search);
+    assert.equal(view.vm.isShowTypeFilter, true);
+    key("ArrowDown");
+    await Vue.nextTick();
+    assert.equal(document.activeElement, view.element.querySelector(".no-esc"));
+    key("Escape");
+    await Vue.nextTick();
+    search.click();
+    await Vue.nextTick();
+    await Vue.nextTick();
+    key("Escape");
+    await Vue.nextTick();
+    await Vue.nextTick();
+    assert.equal(view.vm.isShowTypeFilter, false);
+    assert.equal(document.activeElement, document.body);
+    assert.equal(search.value, "keep123");
+});
+
 test("a retained connection filter stays usable when only Mihomo's active field disappears", async () => {
     const settings = Vue.reactive({ proxyCore: "mihomo" });
     const store = Vuex.createStore({ state: { app: { clashStatus: "offline", settings } } });

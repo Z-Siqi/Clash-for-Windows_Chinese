@@ -79,6 +79,26 @@ class RuleCodec {
 }
 const codec = new RuleCodec();
 
+/** @param {string} params */
+function sourceParam(params) {
+    return params.split(",").some((token) => token.trim() === "src");
+}
+
+// Legacy accepts src without changing the match address. Only a CIDR
+// has an equivalent source rule on that core (including IPv6).
+/** @param {string} line */
+function legacySourceRule(line) {
+    if (!line.includes("src")) return line;
+    const { type, payload, proxy, params } = codec.parse(line);
+    if (!["IP-CIDR", "IP-CIDR6", "RULE-SET", "GEOIP"].includes(type) || !sourceParam(params)) return line;
+    if (type === "GEOIP" || type === "RULE-SET") return null;
+    const rest = params
+        .split(",")
+        .slice(1)
+        .filter((token) => token.trim() !== "src");
+    return ["SRC-IP-CIDR", payload, proxy, ...rest].join(",");
+}
+
 /** @param {string} text */
 function clauses(text) {
     if (!text.startsWith("(") || !text.endsWith(")")) return [];
@@ -238,6 +258,8 @@ function ruleExample(type) {
     return "example.org";
 }
 module.exports = {
+    sourceParam,
+    legacySourceRule,
     addCondition,
     validLogic,
     conditionKinds,
