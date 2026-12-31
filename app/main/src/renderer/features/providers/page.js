@@ -11,13 +11,14 @@ const vueComponent = require("vue").defineComponent;
 const { useRouteScroll } = require("../../core/ui/use-route-scroll");
 
 const { h, toDisplayString, resolveComponent, renderList } = require("vue");
-const { ProviderSession } = require("./provider-session");
+const { ProviderSession, canHealthCheck } = require("./provider-session");
 
 /**
  * @param {PageBase & {
  *     Vuex: typeof import("vuex");
  *     moment: typeof import("../../core/i18n/moment");
  *     connectedStatus: symbol;
+ *     path?: import("./provider-session").ProviderPath;
  *     providerFiles: ConstructorParameters<
  *         typeof import("./provider-session").ProviderSession
  *     >[1]["providerFiles"];
@@ -32,6 +33,7 @@ function createProvidersPage({
     getLanguage,
     moment,
     connectedStatus,
+    path,
     providerFiles,
     onProxyProviderUpdated = () => {
         /* Consumers may omit post-update notifications. */
@@ -44,7 +46,7 @@ function createProvidersPage({
     /** @param {import("./provider-session").ProviderView} view */
     const session = (view) => {
         if (!sessions.has(view))
-            sessions.set(view, new ProviderSession(view, { onProxyProviderUpdated, getLanguage, providerFiles }));
+            sessions.set(view, new ProviderSession(view, { path, onProxyProviderUpdated, getLanguage, providerFiles }));
         const owner = sessions.get(view);
         if (!owner) throw new Error("Provider session was not initialized");
         return owner;
@@ -159,8 +161,10 @@ function createProvidersPage({
                     this.updateAbortCtl = new AbortController();
                     return;
                 }
-                for (const index in this.providers) this.handleProviderUpdate(index);
-                for (const index in this.ruleProviders) this.handleRuleProviderUpdate(index);
+                return Promise.all([
+                    session(this).updateMany("providers", Object.keys(this.providers)),
+                    session(this).updateMany("ruleProviders", Object.keys(this.ruleProviders))
+                ]);
             },
             handleAllProvidersHealthCheck() {
                 if (this.checkingProvidersCount > 0) {
@@ -215,6 +219,11 @@ function createProvidersPage({
             const viewModel = this;
             const labels = getLanguage();
             const pluralSuffix = (/** @type {number} */ count) => (count === 1 ? "" : "s");
+            /** @param {import("./provider-session").Provider} provider */
+            const sourceInfo = (provider) =>
+                provider.vehicleType === "Inline"
+                    ? labels.inlineProviderHint()
+                    : `${provider.vehicleType} · ${viewModel.fromNowString(provider.updatedAt)}`;
             const renderIconButton = (
                 /** @type {{hint:string,icon:string,onClick:()=>unknown,rotating?:boolean}} */ {
                     hint,
@@ -242,6 +251,23 @@ function createProvidersPage({
                         ]
                     }
                 );
+            const owner = session(viewModel);
+            const binaryPaths = owner.binaryPaths();
+            /** @param {import("./provider-session").ProviderKind} kind @param {import("./provider-session").Provider} provider */
+            const renderFileAction = (kind, provider) => {
+                if (provider.vehicleType === "Inline") return null;
+                return owner.isBinaryFile(kind, provider, binaryPaths)
+                    ? renderIconButton({
+                          hint: `MRS · ${labels.showInFolder()}`,
+                          icon: "folder_open",
+                          onClick: () => owner.reveal(kind, provider)
+                      })
+                    : renderIconButton({
+                          hint: labels.edit(),
+                          icon: "code",
+                          onClick: () => viewModel.handleEditProviderFile(kind, provider)
+                      });
+            };
             const renderProxyProvider = (
                 /** @type {import("./provider-session").Provider} */ provider,
                 /** @type {number} */ index
@@ -262,7 +288,7 @@ function createProvidersPage({
                                 " ",
                                 h("div", { class: "update-hint" }, [
                                     h("div", { class: "type" }, [
-                                        `\n                    ${toDisplayString(provider.vehicleType)} (${toDisplayString(provider.proxies?.length || 0)}\n                    Proxies) (${toDisplayString(viewModel.fromNowString(provider.updatedAt))})\n                  `
+                                        `${sourceInfo(provider)} (${provider.proxies?.length || 0} ${labels.proxies()})`
                                     ])
                                 ]),
                                 " ",
@@ -271,19 +297,16 @@ function createProvidersPage({
                             " ",
                             h("div", { class: "empty" }),
                             " ",
-                            renderIconButton({
-                                hint: "Health check",
-                                icon: "network_check",
-                                onClick: () => viewModel.handleHealthCheck(index)
-                            }),
+                            canHealthCheck(provider) &&
+                                renderIconButton({
+                                    hint: labels.providerHealthCheck(),
+                                    icon: "network_check",
+                                    onClick: () => viewModel.handleHealthCheck(index)
+                                }),
                             " ",
-                            renderIconButton({
-                                hint: "Edit file",
-                                icon: "code",
-                                onClick: () => viewModel.handleEditProviderFile("proxy", provider)
-                            }),
+                            renderFileAction("proxy", provider),
                             " ",
-                            provider.vehicleType === "HTTP"
+                            provider.vehicleType !== "Inline"
                                 ? renderIconButton({
                                       hint: labels.updateProvider(),
                                       icon: "refresh",
@@ -316,7 +339,7 @@ function createProvidersPage({
                                 " ",
                                 h("div", { class: "update-hint" }, [
                                     h("div", { class: "type" }, [
-                                        `\n                    ${toDisplayString(provider.vehicleType)}\n                    ${toDisplayString(provider.behavior)} (${toDisplayString(provider.ruleCount)} Rules)\n                    (${toDisplayString(viewModel.fromNowString(provider.updatedAt))})\n                  `
+                                        `${sourceInfo(provider)} ${provider.behavior || ""} ${owner.isBinaryFile("rule", provider, binaryPaths) ? "MRS" : ""} (${provider.ruleCount ?? 0})`
                                     ])
                                 ]),
                                 " ",
@@ -325,18 +348,15 @@ function createProvidersPage({
                             " ",
                             h("div", { class: "empty" }),
                             " ",
-                            renderIconButton({
-                                hint: "Edit file",
-                                icon: "code",
-                                onClick: () => viewModel.handleEditProviderFile("rule", provider)
-                            }),
+                            renderFileAction("rule", provider),
                             " ",
-                            renderIconButton({
-                                hint: labels.updateProvider(),
-                                icon: "refresh",
-                                onClick: () => viewModel.handleRuleProviderUpdate(index),
-                                rotating: provider.isUpdating
-                            })
+                            provider.vehicleType !== "Inline" &&
+                                renderIconButton({
+                                    hint: labels.updateProvider(),
+                                    icon: "refresh",
+                                    onClick: () => viewModel.handleRuleProviderUpdate(index),
+                                    rotating: provider.isUpdating
+                                })
                         ])
                     ]
                 );
@@ -345,18 +365,19 @@ function createProvidersPage({
                 h("div", { class: ["card"] }, [
                     h("div", { class: "header" }, [
                         h("div", { class: "buttons" }, [
-                            h(resolveComponent("Button"), {
-                                class: "btn",
-                                style: { backgroundColor: viewModel.updatingProvidersCount > 0 ? "#FF5F57" : "" },
-                                text:
-                                    viewModel.updatingProvidersCount > 0
-                                        ? `Cancel ${viewModel.updatingProvidersCount} Update${pluralSuffix(viewModel.updatingProvidersCount)}`
-                                        : labels.updateAll(),
-                                isLoading: false,
-                                onClick: viewModel.handleAllProvidersUpdate
-                            }),
+                            viewModel.allProviders.some((item) => item.vehicleType !== "Inline") &&
+                                h(resolveComponent("Button"), {
+                                    class: "btn",
+                                    style: { backgroundColor: viewModel.updatingProvidersCount > 0 ? "#FF5F57" : "" },
+                                    text:
+                                        viewModel.updatingProvidersCount > 0
+                                            ? `Cancel ${viewModel.updatingProvidersCount} Update${pluralSuffix(viewModel.updatingProvidersCount)}`
+                                            : labels.updateAll(),
+                                    isLoading: false,
+                                    onClick: viewModel.handleAllProvidersUpdate
+                                }),
                             " ",
-                            viewModel.providers.length > 0
+                            viewModel.providers.some(canHealthCheck)
                                 ? h(resolveComponent("Button"), {
                                       class: "btn",
                                       style: { backgroundColor: viewModel.checkingProvidersCount > 0 ? "#FF5F57" : "" },
@@ -388,7 +409,7 @@ function createProvidersPage({
                             " ",
                             viewModel.ruleProviders.length > 0
                                 ? [
-                                      h("div", { class: "title" }, ["Rule Providers"]),
+                                      h("div", { class: "title" }, [labels.ruleProviders()]),
                                       " ",
                                       h(
                                           "div",

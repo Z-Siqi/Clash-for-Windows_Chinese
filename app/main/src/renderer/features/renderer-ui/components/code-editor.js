@@ -1,6 +1,8 @@
 // @ts-check
 "use strict";
 
+const { parseProfileYaml } = require("../../../../shared/core/clash-core/profile-yaml");
+
 const { markRaw, h, resolveComponent, toDisplayString } = require("vue");
 
 const { defineComponent, defineOptions } = require("../component");
@@ -148,7 +150,7 @@ function createCodeEditor({
                 if (!this.currentDialog()) return;
                 try {
                     if (this.language === "yaml") {
-                        yaml.parse(this.code, { prettyErrors: true, strict: false });
+                        parseProfileYaml(yaml, this.code, { prettyErrors: true, strict: false, merge: false });
                     }
                     this.resolve({ code: this.code });
                     this.saveScrollTop();

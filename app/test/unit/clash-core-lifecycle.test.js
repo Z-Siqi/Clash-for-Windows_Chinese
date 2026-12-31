@@ -186,6 +186,63 @@ test("both output pipes drain before the core log is closed, with service log re
     assert.equal(fs.existsSync(path.join(logs, "keep.txt")), true);
 });
 
+test("core retention uses the selected home and preserves the cutoff, unknown files, directories and active log", async (t) => {
+    for (const coreType of ["mihomo", "clash"]) {
+        let today = new Date(2026, 0, 15, 12);
+        const { lifecycle, logs, home, localRequest } = harness(t, { logDate: () => today });
+        const kept = [
+            "2026-01-12-120000.log",
+            "2026-01-14-111111-123456.log",
+            "2026-02-01-000000.log",
+            "2000-01-01-240000.log",
+            "2000-01-01-126065.log",
+            "2001-02-29-000000.log",
+            "2000-01-01-000000-copy.log",
+            "notes.log",
+            "main.2000-01-01.log"
+        ];
+        const expired = ["2026-01-12-115959.log", "2026-01-04-010101-ab12cd34.log"];
+        for (const name of [...kept, ...expired]) fs.writeFileSync(path.join(logs, name), "");
+        const directory = "2000-01-01-000000.log";
+        fs.mkdirSync(path.join(logs, directory));
+        lifecycle.setLogRetentionDays(home, 14);
+        await lifecycle.start({ ...localRequest, coreType, logLevel: "info" });
+        await lifecycle.cleanupLogs();
+        const active = lifecycle.getLogFile();
+        assert.ok(fs.existsSync(active));
+        assert.equal(fs.existsSync(path.join(logs, expired[1])), true);
+        lifecycle.setLogRetentionDays(path.join(home, "other"), 1);
+        await lifecycle.cleanupLogs();
+        assert.equal(fs.existsSync(path.join(logs, expired[1])), true);
+        lifecycle.setLogRetentionDays(home, 3);
+        await lifecycle.cleanupLogs();
+        assert.deepEqual(fs.readdirSync(logs).sort(), [...kept, directory, path.basename(active)].sort());
+        today = new Date(2026, 0, 22, 12);
+        await lifecycle.cleanupLogs();
+        assert.equal(fs.existsSync(path.join(logs, kept[0])), false);
+        assert.ok(fs.existsSync(active), "an idle core can keep its active log for longer than the retention period");
+        await lifecycle.shutdown();
+    }
+});
+
+test("the dashboard waits for a confirmed retention policy before deleting core logs", async (t) => {
+    const { lifecycle, logs, home, localRequest } = harness(t, {
+        deferRetention: true,
+        logDate: () => new Date(2026, 0, 15, 12)
+    });
+    const previous = path.join(logs, "2026-01-01-000000.log");
+    fs.writeFileSync(previous, "previous");
+    await lifecycle.start(localRequest);
+    await lifecycle.cleanupLogs();
+    assert.equal(fs.readFileSync(previous, "utf8"), "previous");
+    lifecycle.setLogRetentionDays(home, 30);
+    await lifecycle.cleanupLogs();
+    assert.ok(fs.existsSync(previous));
+    lifecycle.setLogRetentionDays(home, 7);
+    await lifecycle.shutdown();
+    assert.equal(fs.existsSync(previous), false);
+});
+
 test("both local core pipes switch to the new day's log without a core restart", async (t) => {
     let today = new Date(2099, 11, 31, 23, 59, 59);
     const { lifecycle, localRequest, children } = harness(t, { logDate: () => today });
@@ -247,6 +304,49 @@ test("service log lookup follows only a rotation from the same managed launch an
     id = "other";
     file = path.join(logs, "unrelated.log");
     assert.equal(await lifecycle.currentLogFile(), next);
+    await lifecycle.shutdown({ preserveService: true });
+});
+
+test("scheduled service cleanup follows a verified rotation and protects the last known writer if unavailable", async (t) => {
+    let running = false,
+        file,
+        id,
+        busy = false;
+    const { home, lifecycle, localRequest } = harness(t, {
+        logDate: () => new Date(2026, 0, 20, 12),
+        serviceApi: {
+            async start(request) {
+                id = request.startId;
+                running = true;
+                return { status: 200, data: file };
+            },
+            async getCoreStatus() {
+                if (busy) throw Error("fixture busy");
+                return {
+                    capabilities: ["launch-identity-v1"],
+                    dataDirectory: home,
+                    core: "mihomo-windows-amd64.exe",
+                    running,
+                    controllerOwned: true,
+                    startId: id,
+                    logFile: file
+                };
+            }
+        },
+        clashApi: { getConfig: async () => ({ status: running ? 200 : 503 }) }
+    });
+    const first = (file = path.join(home, "logs", "2026-01-01-000000-abcd1234.log"));
+    fs.writeFileSync(first, "first");
+    await lifecycle.start({ ...localRequest, isLocalMode: false, logLevel: "info" });
+    busy = true;
+    await lifecycle.cleanupLogs();
+    assert.equal(fs.readFileSync(first, "utf8"), "first");
+    busy = false;
+    file = path.join(home, "logs", "2026-01-10-090000-12345678-1234-1234-1234-123456789abc.log");
+    fs.writeFileSync(file, "current");
+    await lifecycle.cleanupLogs();
+    assert.equal(fs.existsSync(first), false);
+    assert.equal(fs.readFileSync(file, "utf8"), "current");
     await lifecycle.shutdown({ preserveService: true });
 });
 
@@ -371,6 +471,57 @@ test("a reachable external controller on lightweight reopen does not grant servi
     assert.equal(lifecycle.getActiveCore(), null);
     await lifecycle.stop();
     assert.deepEqual(calls, [["service stop"]]);
+});
+
+test("lightweight log retention verifies the helper, controller, launch and home without taking ownership", async (t) => {
+    const status = {
+        running: true,
+        capabilities: ["launch-identity-v1"],
+        controllerOwned: false,
+        startId: "fixture-launch"
+    };
+    const { lifecycle, home, localRequest, calls } = harness(t, {
+        getControllerPort: () => 18422,
+        clashApi: {
+            async getConfig() {
+                return { status: 200 };
+            }
+        },
+        serviceApi: {
+            async getCoreStatus({ controllerPort, extended }) {
+                if (controllerPort !== 18422 || extended !== true) throw Error("unverified");
+                return { ...status };
+            }
+        }
+    });
+    const active = path.join(home, "logs", "2000-01-01-000000-deadbeef.log");
+    const expired = path.join(home, "logs", "2000-01-02-000000.log");
+    fs.writeFileSync(active, "active");
+    fs.writeFileSync(expired, "old");
+    status.dataDirectory = home;
+    status.logFile = active;
+    await lifecycle.start({ ...localRequest, isLocalMode: false, lightweightMode: true });
+    await lifecycle.cleanupLogs();
+    assert.ok(fs.existsSync(expired));
+    status.controllerOwned = true;
+    status.dataDirectory = path.dirname(home);
+    await lifecycle.cleanupLogs();
+    assert.ok(fs.existsSync(expired));
+    status.dataDirectory = home;
+    status.logFile = path.join(home, "unrelated.log");
+    await lifecycle.cleanupLogs();
+    assert.ok(fs.existsSync(expired));
+    status.logFile = active;
+    await lifecycle.cleanupLogs();
+    assert.equal(fs.existsSync(expired), false);
+    status.startId = "new-launch";
+    status.logFile = expired;
+    await lifecycle.cleanupLogs();
+    assert.equal(fs.readFileSync(active, "utf8"), "active");
+    assert.equal(lifecycle.getActiveCore(), null);
+    assert.equal(lifecycle.getLogFile(), "");
+    await lifecycle.shutdown();
+    assert.deepEqual(calls, []);
 });
 
 test("unready Service Mode confirms stop before allowing local fallback", async (t) => {

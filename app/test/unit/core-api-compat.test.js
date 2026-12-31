@@ -15,6 +15,30 @@ assert.equal(normalizeCoreVersion({ meta: true, version: "v1.19.31" }, "mihomo")
 assert.equal(normalizeCoreVersion({ premium: true, version: "2023.08.17" }, "clash"), "2023.08.17 Premium");
 assert.equal(normalizeCoreVersion({}, "mihomo"), "Unknown");
 
+test("Mihomo TCP and UDP text records provide copyable endpoints without overriding structured values", () => {
+    const message =
+        "[TCP] 127.0.0.1:12001(app, uid=0) --> site.example:443 match Domain(site.example) using Group[Node]";
+    assert.deepEqual(normalizeStructuredLog({ type: "info", payload: message }).fields, [
+        { key: "rAddr", value: "site.example:443" },
+        { key: "network", value: "tcp" },
+        { key: "lAddr", value: "127.0.0.1:12001" },
+        { key: "rule", value: "Domain(site.example)" }
+    ]);
+    assert.deepEqual(normalizeStructuredLog({ message, fields: { rAddr: "alias:443" } }).fields, [
+        { key: "rAddr", value: "alias:443" }
+    ]);
+    const line = 'time="2026-09-22T13:29:14+08:00" level=info msg="[UDP] [::1]:5353 --> [2001:db8::1]:53 using DIRECT"';
+    assert.equal(parseCoreLogLine(line).fields[0].value, "[2001:db8::1]:53");
+    for (const record of [
+        "[TCP] x --> user@example.org:443 using DIRECT",
+        "[UDP] x --> host:65536 using DIRECT",
+        "[DNS] x --> 1.2.3.4:53 using DIRECT",
+        "[TCP] x --> host:80 unrelated",
+        "[TCP] x --> https://example.org:443 using DIRECT"
+    ])
+        assert.deepEqual(normalizeStructuredLog({ message: record }).fields, []);
+});
+
 assert.deepEqual(
     normalizeStructuredLog({
         time: "13:29:14",

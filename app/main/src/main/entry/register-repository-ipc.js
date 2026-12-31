@@ -34,6 +34,7 @@ const { createProfileDirectoryRestart } = require("../features/settings/profile-
  * Koa?:typeof import("koa"),dialog:import("electron").Dialog,shell:import("electron").Shell,
  * axios?:import("axios").AxiosStatic,zlib:typeof import("node:zlib"),tarStream:typeof import("tar-stream"),
  * logger:{warn?:(message:string)=>void},
+ * onLogRetention?:(home:string,days:number)=>void,
  * activity?:ReturnType<typeof createOperationActivity>,platform?:NodeJS.Platform,arch?:string,
  * getLanguage?:()=>ReturnType<typeof createTranslator>}} RepositoryIpcDependencies
  */
@@ -55,6 +56,7 @@ function registerRepositoryIpc({
     zlib,
     tarStream,
     logger,
+    onLogRetention,
     activity = createOperationActivity(),
     platform = process.platform,
     arch = process.arch,
@@ -66,7 +68,14 @@ function registerRepositoryIpc({
         path.resolve(app.getPath("home"), ".config", "clash"),
         path.resolve(app.getPath("exe"), "..", "data")
     ];
-    const settingsService = new SettingsRepositoryService({ fs, path, platform, allowedHomes, repository: settings });
+    const settingsService = new SettingsRepositoryService({
+        fs,
+        path,
+        platform,
+        allowedHomes,
+        repository: settings,
+        onLogRetention
+    });
     const pacServer = Koa && createPacServerRuntime({ Koa, getPort, defaultPac });
     const watchers = new ProfileFileWatchers({
         files: {

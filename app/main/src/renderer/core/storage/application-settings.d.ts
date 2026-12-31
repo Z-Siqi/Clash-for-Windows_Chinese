@@ -18,12 +18,14 @@ export interface ApplicationSettings {
     connProxy?: number;
     connProxyDisconnect?: boolean;
     logPreloadLineCount?: number;
+    logRetentionDays?: number;
     disableLoadingAdsLink?: boolean;
     editor?: number;
     editorFontSize?: number;
     enableDHCPServer?: boolean;
     hideTrayIcon?: boolean;
     hideUnselectableGroup?: boolean;
+    allowRemoteGroupIcons?: boolean;
     iconDefault?: string;
     iconSystemProxy?: string;
     innerServerPort?: number | string;
@@ -77,5 +79,6 @@ export interface TunSettings {
     dnsHijacks?: string[];
     isAutoRedir?: boolean;
     isAutoRedirAutoRoute?: boolean;
-    mihomoAutoRedirect?: boolean;
+    mihomoAutoRedirect?: boolean | null;
+    mihomoTun?: Partial<import("../network/mihomo-tun").MihomoTunOptions>;
 }

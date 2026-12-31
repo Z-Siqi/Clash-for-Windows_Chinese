@@ -22,21 +22,26 @@ class BoundedTextBuffer {
         this.#chunks.push(buffer.subarray(0, count));
     }
 
-    toString() {
-        return Buffer.concat(this.#chunks, this.#size).toString("utf8");
+    /** @param {(content: Buffer) => void} [validateBytes] */
+    toString(validateBytes) {
+        const content = Buffer.concat(this.#chunks, this.#size);
+        validateBytes?.(content);
+        return content.toString("utf8");
     }
 }
 
-/** @typedef {{fs: typeof import("node:fs"), maxBytes?: number}} BoundedTextDependencies */
+/** @typedef {{fs: typeof import("node:fs"), maxBytes?: number, validateBytes?: (content: Buffer) => void}} BoundedTextDependencies */
 class BoundedTextReader {
     #fs;
     #limit;
+    #validateBytes;
 
     /** @param {BoundedTextDependencies} dependencies */
-    constructor({ fs, maxBytes = 33554432 }) {
+    constructor({ fs, maxBytes = 33554432, validateBytes }) {
         if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) throw Error("Invalid text file size limit");
         this.#fs = fs;
         this.#limit = maxBytes;
+        this.#validateBytes = validateBytes;
     }
 
     get #flags() {
@@ -57,10 +62,10 @@ class BoundedTextReader {
             while (content.remaining > 0) {
                 const chunk = Buffer.alloc(content.remaining);
                 const { bytesRead } = await descriptor.read(chunk, 0, chunk.length, null);
-                if (!bytesRead) return content.toString();
+                if (!bytesRead) break;
                 content.append(chunk, bytesRead);
             }
-            return content.toString();
+            return content.toString(this.#validateBytes);
         } finally {
             await descriptor.close();
         }

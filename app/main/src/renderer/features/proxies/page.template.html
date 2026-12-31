@@ -17,17 +17,35 @@
                     @click="switchVisible(groupIndex)"
                 >
                     <div class="proxy-section-name">
-                        <div class="proxy-section-name-left">{{ group.name }}</div>
-                        <div
-                            class="proxy-hint-type"
-                            :class="{ 'proxy-hint-type-selector': group.data.type === 'Selector' }"
-                        >
+                        <GroupIcon
+                            v-if="groupIcons.has(group.name)"
+                            :value="groupIcons.get(group.name)"
+                            :remote="settings.allowRemoteGroupIcons === true"
+                        />
+                        <div class="proxy-section-name-left" :title="group.name">{{ group.name }}</div>
+                        <div class="proxy-hint-type" :class="{ 'proxy-hint-type-selector': canSelect(group) }">
                             {{ group.data.type[0] }}
                         </div>
                         <div v-if="group.data.now" class="proxy-hint-line" />
                         <div v-if="group.data.now" class="proxy-hint">{{ group.data.now }}</div>
+                        <span
+                            v-if="canPin(group)"
+                            class="proxy-hint"
+                            :title="group.data.fixed || labels.proxyAutomatic()"
+                        >
+                            {{ group.data.fixed ? labels.proxyFixed() : labels.proxyAutomatic() }}
+                        </span>
                     </div>
                     <div class="proxy-section-right">
+                        <Hint
+                            v-if="canPin(group) && group.data.fixed"
+                            class="sec-icon clickable"
+                            :hint="labels.proxyUnpin()"
+                            position="top"
+                            @click.stop="switchProxy(group.name, null, false, reportProxySelectionFailure)"
+                        >
+                            <span class="icon">restart_alt</span>
+                        </Hint>
                         <Hint
                             v-if="showSecIdxs.includes(groupIndex) && group.data.now"
                             class="sec-icon clickable"
@@ -75,16 +93,26 @@
                             :ref="proxy.name === group.data.now ? 'selected' + groupIndex : undefined"
                             v-show="(!hideTimeoutSecNames.includes(group.name) || proxy.latency !== 0) && filterKeywordReg.test(proxy.name)"
                             class="proxy-item"
-                            :class="{ selected: proxy.name === group.data.now, clickable: group.data.type === 'Selector' && !homeState.proxyBusy, flick: proxy.name === group.data.now && groupIndex === proxyBlinkIndex }"
+                            :class="{ selected: proxy.name === group.data.now, clickable: canSelect(group) && !homeState.proxyBusy, flick: proxy.name === group.data.now && groupIndex === proxyBlinkIndex }"
                             :style="{ width: proxyItemWidth }"
-                            :aria-disabled="String(group.data.type !== 'Selector' || !!homeState.proxyBusy)"
-                            @click="switchProxy(group.name, proxy.name, group.data.type !== 'Selector', reportProxySelectionFailure)"
+                            :aria-disabled="String(!canSelect(group) || !!homeState.proxyBusy)"
+                            :title="canPin(group) ? labels.proxyPin() : undefined"
+                            @click="switchProxy(group.name, proxy.name, !canSelect(group), reportProxySelectionFailure)"
                             @contextmenu="handleProxyRightClick($event, proxy.name)"
                         >
                             <div class="indicator" />
                             <div class="info">
                                 <div class="left">
-                                    <div class="item-name" :class="{ offline: !proxy.alive }">{{ proxy.name }}</div>
+                                    <div class="item-name" :class="{ offline: isProxyOffline(proxy) }">
+                                        <GroupIcon
+                                            v-if="groupIcons.has(proxy.name)"
+                                            :value="groupIcons.get(proxy.name)"
+                                            :remote="settings.allowRemoteGroupIcons === true"
+                                        />
+                                        <span v-if="canPin(group) && proxy.name === group.data.fixed" class="icon"
+                                            >push_pin</span
+                                        >{{ proxy.name }}
+                                    </div>
                                     <div class="item-bottom">
                                         <div class="item-hint">
                                             {{ proxy.provider ? 'Provider: ' + proxy.provider.name : nodeHint(proxy) }}

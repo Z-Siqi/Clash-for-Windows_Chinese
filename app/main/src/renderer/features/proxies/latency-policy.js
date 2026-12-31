@@ -24,19 +24,22 @@ class LatencyPolicy {
         return JSON.stringify([provider?.name || null, name]);
     }
     /** @param {unknown[]} next */
-    setScope(next) {
-        if (this.#scope.length !== next.length || this.#scope.some((value, index) => value !== next[index])) {
-            this.#means.clear();
-            this.#scopeRevision++;
-        }
-        this.#scope = next;
+    matchesScope(next) {
+        return this.#scope.length === next.length && this.#scope.every((value, index) => value === next[index]);
     }
-    /** @param {{name:string,provider?:{name:string}|null,core?:string,kind:string,timeout:number,sample:(remaining:number)=>Promise<DelaySample>,current?:()=>boolean}} query */
+    /** @param {unknown[]} next */
+    setScope(next) {
+        if (this.matchesScope(next)) return false;
+        this.#means.clear();
+        this.#scopeRevision++;
+        this.#scope = next;
+        return true;
+    }
+    /** @param {{name:string,provider?:{name:string}|null,core?:string,kind:string,timeout:number,sample:(remaining:number)=>Promise<DelaySample|undefined>,current?:()=>boolean}} query */
     async measure({ name, provider, core, kind, timeout, sample, current = () => true }) {
         const key = this.#keyFor(name, provider),
             started = this.#now(),
             revision = this.#scopeRevision;
-        this.#means.delete(key);
         const live = () => {
             if (revision !== this.#scopeRevision || !current()) throw canceled();
         };
@@ -47,14 +50,20 @@ class LatencyPolicy {
             live();
             first = await sample(timeout);
             live();
-            if (kind !== "meanDelay") return validDelay(first.delay) ? first.delay : 0;
-            if (validDelay(first.meanDelay)) return first.meanDelay;
-            if (core !== "mihomo") return 0;
+            // Missing controller data says nothing about the reachability of a node.
+            if (!first) return;
+            if (kind !== "meanDelay") return validDelay(first.delay) ? first.delay : undefined;
+            if (validDelay(first.meanDelay)) {
+                this.#means.delete(key);
+                return first.meanDelay;
+            }
+            if (core !== "mihomo" || !validDelay(first.delay)) return first.delay === 0 ? 0 : undefined;
             const remaining = Math.floor(timeout - (this.#now() - started));
             if (Number(first.delay) > 0 && remaining > 0) {
                 secondStart = this.#now();
                 second = await sample(remaining);
                 live();
+                if (!validDelay(second?.delay)) return;
             }
         } catch (error) {
             const detail =

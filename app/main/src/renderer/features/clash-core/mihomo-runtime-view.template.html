@@ -1,0 +1,88 @@
+<EscCapture class="runtime-mask" @esc="close" @mousedown="close">
+    <section role="dialog" aria-modal="true" :aria-label="labels.runtimeMihomo()" class="runtime-pane" @mousedown.stop>
+        <header>
+            <strong>{{ showRules ? labels.runtimeRules() : labels.runtimeMihomo() }}</strong>
+            <button type="button" :disabled="pending || !snapshot" @click="changeTab">
+                {{ showRules ? labels.runtimeMihomo() : labels.runtimeRules() }}
+            </button>
+            <button type="button" :disabled="pending" @click="refresh">{{ labels.serviceRefreshStatus() }}</button>
+            <button type="button" @click="close">{{ labels.close() }}</button>
+        </header>
+        <p class="runtime-note">{{ labels.runtimeLifetime() }}</p>
+        <div v-if="pending || message" role="status">{{pending ? labels.loading() : message}}</div>
+        <template v-if="showRules">
+            <div class="runtime-actions">
+                <input v-model="query" type="search" :placeholder="labels.search()" :aria-label="labels.search()" />
+                <button type="button" :disabled="page===0" @click="page--">‹</button>
+                <span>{{page+1}} / {{pages}}</span>
+                <button type="button" :disabled="page>=pages-1" @click="page++">›</button>
+            </div>
+            <div class="runtime-scroll">
+                <div v-for="row in rows" :key="row.index" class="runtime-rule">
+                    <div>
+                        <div>{{row.index+1}} · {{row.type}} {{row.payload}} → {{row.proxy}}</div>
+                        <small v-if="row.disabled!==null"
+                            >{{labels.runtimeRuleStats({hits:row.hits, misses:row.misses})}} ·
+                            {{display(!row.disabled)}}</small
+                        >
+                    </div>
+                    <button type="button" v-if="row.disabled!==null" :disabled="pending" @click="toggle(row)">
+                        {{row.disabled ? labels.enable() : labels.runtimeDisable()}}
+                    </button>
+                </div>
+                <p v-if="!pending && !rows.length">{{labels.runtimeNoRules()}}</p>
+            </div>
+        </template>
+        <template v-else-if="snapshot">
+            <div class="runtime-scroll">
+                <div class="runtime-actions">
+                    <button type="button" :disabled="pending" @click="flush('dns')">
+                        {{ labels.clearDnsCache() }}
+                    </button>
+                    <button type="button" :disabled="pending" @click="flush('fakeip')">
+                        {{ labels.clearFakeIp() }}
+                    </button>
+                    <span v-if="snapshot.groups!==null"
+                        >{{labels.runtimeGroups({count:snapshot.groups,hidden:snapshot.hidden})}}</span
+                    >
+                </div>
+                <div class="runtime-geo">
+                    <div v-for="source in snapshot.sources" :key="source.name">
+                        <strong>{{source.name}}</strong> {{source.host || "—"}}
+                    </div>
+                    <p class="runtime-note">{{labels.runtimeGeoHelp()}}</p>
+                    <button type="button" :disabled="pending" @click="updateGeo">{{labels.runtimeGeoUpdate()}}</button>
+                </div>
+                <div class="runtime-values">
+                    <strong>{{labels.runtimeField()}}</strong><strong>{{labels.runtimeSubmitted()}}</strong
+                    ><strong>{{labels.runtimeEffective()}}</strong>
+                </div>
+                <div v-for="field in snapshot.fields" :key="field.key" class="runtime-values">
+                    <span>{{field.key}}</span>
+                    <span>{{display(field.submitted)}}</span>
+                    <button
+                        v-if="flags.includes(field.key) && typeof field.value==='boolean'"
+                        type="button"
+                        :aria-label="field.key"
+                        :disabled="pending || (field.key==='sniffing' && !snapshot.snifferReady)"
+                        :aria-pressed="field.value"
+                        @click="patch(field.key,!field.value)"
+                    >
+                        {{display(field.value)}}
+                    </button>
+                    <select
+                        v-else-if="field.key==='find-process-mode' && modes.includes(field.value)"
+                        :aria-label="field.key"
+                        :disabled="pending"
+                        :value="field.value"
+                        @change="patch(field.key,$event.target.value)"
+                    >
+                        <option v-for="mode in modes" :key="mode" :value="mode">{{mode}}</option>
+                    </select>
+                    <span v-else>{{display(field.value)}}</span>
+                </div>
+                <p v-if="!snapshot.snifferReady" class="runtime-note">{{ labels.runtimeSnifferNeeded() }}</p>
+            </div>
+        </template>
+    </section>
+</EscCapture>

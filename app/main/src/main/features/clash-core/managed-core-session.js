@@ -295,8 +295,9 @@ class ManagedCoreSession {
         }
     }
 
-    async currentLogFile() {
-        if (!this.#extended || !this.#sent) return;
+    /** @param {string} [fixedFile] Older helpers keep one file for the whole launch. */
+    async currentLogFile(fixedFile) {
+        if (!this.#extended || !this.#sent) return fixedFile;
         const status = await this.#bounded(
             this.#deps.serviceApi.getCoreStatus({ timeout: 1000, extended: true }),
             1000

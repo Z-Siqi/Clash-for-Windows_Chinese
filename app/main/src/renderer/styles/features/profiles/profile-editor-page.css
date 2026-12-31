@@ -50,6 +50,31 @@
   min-height: 1px;
 }
 
+/* Keep the actual Sortable container hittable. A placeholder child would
+   count as a list item and shift the index of the first drop. */
+.proxy-group .dragArea[data-v-9e0b3cf4] {
+  margin-top: 8px;
+  min-height: 42px;
+}
+
+.proxy-group .dragArea[data-v-9e0b3cf4]:empty::before {
+  content: attr(data-drop-label);
+  display: grid;
+  place-items: center;
+  min-height: 42px;
+  border: 1px dashed currentColor;
+  border-radius: 5px;
+  font-size: 13px;
+  color: var(--fgc);
+  opacity: .65;
+  pointer-events: none;
+}
+
+.proxy-group .dragArea[data-v-9e0b3cf4]:empty:hover::before {
+  background: var(--mbgc);
+  opacity: 1;
+}
+
 .dragArea>*[data-v-9e0b3cf4] {
   -webkit-user-drag: element;
 }

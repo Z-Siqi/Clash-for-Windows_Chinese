@@ -1,6 +1,9 @@
 // @ts-check
 "use strict";
 
+const { usesEndpoint } = require("./profile-option-fields");
+const { setVmessOption } = require("./profile-node-policy");
+
 /** @typedef {import("./profile-view-contracts").ProxyEditorState} ProxyEditorState */
 
 /** @param {unknown} value */
@@ -52,15 +55,14 @@ class ProxyConfigBuilder {
             Object.hasOwn(state.initialValues, field) &&
             state.initialValues[field] === state[field];
         delete proxy._index;
-        Object.assign(proxy, {
-            name: state.proxyName,
-            type: state.proxyType,
-            server: state.proxyServer,
-            port: optionalNumber(state.proxyPort)
-        });
+        Object.assign(proxy, { name: state.proxyName, type: state.proxyType });
+        if (usesEndpoint(state.proxyType)) {
+            if (!unchanged("proxyServer")) assignOptional(proxy, "server", compact(state.proxyServer));
+            if (!unchanged("proxyPort")) assignOptional(proxy, "port", optionalNumber(state.proxyPort));
+        }
 
         if (state.proxyType === "anytls") {
-            proxy.password = state.proxyPassword;
+            if (!unchanged("proxyPassword")) proxy.password = state.proxyPassword;
             // Saved omission can select a core default; a rename must not replace it
             // with the form's defaults for newly created AnyTLS nodes.
             if (!unchanged("proxyUdp")) proxy.udp = state.proxyUdp === true;
@@ -88,8 +90,9 @@ class ProxyConfigBuilder {
         }
 
         if (state.proxyType === "ss") {
-            proxy.cipher = state.proxyChipher;
-            proxy.password = state.proxyPassword;
+            if (!unchanged("proxyChipher")) proxy.cipher = state.proxyChipher;
+            if (!unchanged("proxyPassword")) proxy.password = state.proxyPassword;
+            if (unchanged("proxyObfs") && unchanged("proxyObfshost")) return proxy;
             if (sameType && proxy.plugin && proxy.plugin !== "obfs") {
                 // This form only edits obfs fields; preserve other plugin protocols.
             } else if (state.proxyObfs) {
@@ -104,13 +107,13 @@ class ProxyConfigBuilder {
                 delete proxy["plugin-opts"];
             }
         } else if (state.proxyType === "vmess") {
-            proxy.uuid = state.proxyUuid;
-            proxy.alterId = optionalNumber(state.proxyAlterid);
-            proxy.cipher = state.proxyChipher;
-            if (state.proxyTls) proxy.tls = true;
-            else delete proxy.tls;
-            if (state.proxySkipCertVerify) proxy["skip-cert-verify"] = true;
-            else delete proxy["skip-cert-verify"];
+            if (!unchanged("proxyUuid")) proxy.uuid = state.proxyUuid;
+            if (!unchanged("proxyAlterid")) setVmessOption(proxy, "alterId", optionalNumber(state.proxyAlterid) ?? 0);
+            if (!unchanged("proxyChipher")) setVmessOption(proxy, "cipher", state.proxyChipher || "auto");
+            if (!unchanged("proxyTls")) assignOptional(proxy, "tls", state.proxyTls || undefined);
+            if (!unchanged("proxySkipCertVerify"))
+                assignOptional(proxy, "skip-cert-verify", state.proxySkipCertVerify || undefined);
+            if (unchanged("proxyNetwork") && unchanged("proxyWsPath") && unchanged("proxyWsHeaders")) return proxy;
             if (state.proxyNetwork === "ws") {
                 proxy.network = "ws";
                 /** @type {Record<string,unknown>} */
@@ -124,12 +127,11 @@ class ProxyConfigBuilder {
                 delete proxy["ws-opts"];
             }
         } else if (state.proxyType === "socks5" || state.proxyType === "http") {
-            assignOptional(proxy, "username", compact(state.proxyUsername));
-            assignOptional(proxy, "password", compact(state.proxyPassword));
-            if (state.proxyTls) proxy.tls = true;
-            else delete proxy.tls;
-            if (state.proxySkipCertVerify) proxy["skip-cert-verify"] = true;
-            else delete proxy["skip-cert-verify"];
+            if (!unchanged("proxyUsername")) assignOptional(proxy, "username", compact(state.proxyUsername));
+            if (!unchanged("proxyPassword")) assignOptional(proxy, "password", compact(state.proxyPassword));
+            if (!unchanged("proxyTls")) assignOptional(proxy, "tls", state.proxyTls || undefined);
+            if (!unchanged("proxySkipCertVerify"))
+                assignOptional(proxy, "skip-cert-verify", state.proxySkipCertVerify || undefined);
         }
         return proxy;
     }

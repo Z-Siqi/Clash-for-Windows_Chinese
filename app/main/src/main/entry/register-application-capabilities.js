@@ -1,7 +1,7 @@
 // @ts-check
 "use strict";
 
-const { groupQuitCleanups } = require("../core/native/quit-cleanup");
+const { groupQuitCleanups, registerQuitCleanup } = require("../core/native/quit-cleanup");
 const { registerApplicationIpc } = require("../features/application/register-application-ipc");
 const { applicationConsole } = require("../core/native/application-console");
 const { registerWindowIpc } = require("../features/window/register-window-ipc");
@@ -90,6 +90,7 @@ function installCapabilities({
         clashApi && staticRoot
             ? new AsyncApplicationLog({
                   fs: fs.promises,
+                  deferRetention: true,
                   path,
                   file: applicationLogPath(
                       path,
@@ -138,6 +139,8 @@ function installCapabilities({
     const getPort = require("get-port");
     const coreFiles = (/** @type {string} */ root) =>
         app.isPackaged ? path.join(root, "files") : path.resolve("static", "files");
+    /** @type {ClashCoreLifecycle|undefined} */
+    let coreLifecycle;
     const repositories = registerRepositoryIpc({
         ipcMain,
         app,
@@ -156,6 +159,10 @@ function installCapabilities({
         zlib: require("zlib"),
         tarStream: require("tar-stream"),
         logger: logger || applicationConsole,
+        onLogRetention(home, days) {
+            logger?.setLogRetentionDays(days);
+            coreLifecycle?.setLogRetentionDays(home, days);
+        },
         activity: profileActivity
     });
     const childProcess = require("child_process");
@@ -171,8 +178,6 @@ function installCapabilities({
 
     // Navigation and public content also require the full host, even though
     // they do not call the controller directly.
-    /** @type {ClashCoreLifecycle|undefined} */
-    let coreLifecycle;
     if (clashApi && staticRoot && logger) {
         registerNavigationIpc({
             ipcMain,
@@ -222,8 +227,9 @@ function installCapabilities({
             networkInterfaces: os.networkInterfaces,
             isIPv4: require("net").isIPv4
         });
+        const { parseProfileYaml } = require("../../shared/core/clash-core/profile-yaml");
         const appliedProviders = new AppliedProviderState((source) =>
-            require("yaml").parse(source, { prettyErrors: false, strict: false })
+            parseProfileYaml(yaml, source, { prettyErrors: false, strict: false })
         );
         registerClashApiIpc({
             ipcMain,
@@ -311,6 +317,7 @@ function installCapabilities({
         coreLifecycle = new ClashCoreLifecycle({
             childProcess,
             fs,
+            deferRetention: true,
             path,
             clashApi,
             logger,
@@ -334,6 +341,17 @@ function installCapabilities({
             })
         });
         registerCoreLifecycleIpc({ ipcMain, getMainWindow, lifecycle: coreLifecycle });
+        // Service Mode rotates outside this process, and idle sessions may
+        // never write a GUI message at midnight.
+        const maintenance = setInterval(
+            () => {
+                logger.cleanupLogs();
+                void coreLifecycle?.cleanupLogs();
+            },
+            60 * 60 * 1000
+        );
+        maintenance.unref();
+        registerQuitCleanup(app, () => clearInterval(maintenance));
         coreShutdown = registerCoreShutdown({ app, lifecycle: coreLifecycle, logger, flushWindowBounds });
         registerCoreLogIpc({
             ipcMain,

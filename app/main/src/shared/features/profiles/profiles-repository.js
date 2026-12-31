@@ -1,6 +1,8 @@
 // @ts-check
 "use strict";
 
+const { parseProfileYaml } = require("../../core/clash-core/profile-yaml");
+
 const { writeAtomicAsync, matchesFileIdentity } = require("../../core/storage/atomic-file");
 const { profileSourceDigest } = require("../../core/storage/profile-source-digest");
 const LOCAL_PROFILE = /^[\w-]+\.ya?ml$/i;
@@ -306,7 +308,7 @@ class ProfilesRepository {
             if (!LOCAL_PROFILE.test(name) || name.toLowerCase() === "list.yml") continue;
             hasCandidates = true;
             try {
-                const parsed = this.yaml.parse(await this.read(folder, name), { merge: true, schema: "yaml-1.1" });
+                const parsed = parseProfileYaml(this.yaml, await this.read(folder, name), { schema: "yaml-1.1" });
                 if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
                 files.push({ time: name, name, url: "", selected: [] });
             } catch (_error) {

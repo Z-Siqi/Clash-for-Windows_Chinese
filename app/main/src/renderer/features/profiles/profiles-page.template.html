@@ -17,7 +17,7 @@
         :profile-name="editProfileName"
         @cancel="closeProfileEditor"
         @done="editDone"
-        @error="closeProfileEditor"
+        @error="profileEditorFailure"
     />
     <rule-view
         v-else-if="editProfileName && editProfileType === 1"
@@ -25,7 +25,7 @@
         :profile-name="editProfileName"
         @cancel="closeProfileEditor"
         @done="editDone"
-        @error="closeProfileEditor"
+        @error="profileEditorFailure"
     />
     <div v-else class="main">
         <div class="card remote-view">

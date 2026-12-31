@@ -66,12 +66,14 @@ Promise.all([
     api.patchConfig({ mode: "rule" }),
     api.putConfig({ payload: "config" }),
     api.getProxies(),
+    api.getGroups(),
     api.getProxyProviders(),
     api.getRuleProviders(),
     api.getRules(),
     api.getConnections(),
     api.getVersion(),
     api.selectProxy("Auto Group", "Node A"),
+    api.unpinProxy("Auto/Group"),
     api.closeConnections(),
     api.closeConnection("connection/id"),
     api.updateProxyProvider("provider A"),
@@ -82,6 +84,8 @@ Promise.all([
     api.testProxyDelay("Node A", { timeout: 0 }, { name: "provider A" }),
     api.queryDns("example.com", "A"),
     api.flushFakeIpCache(),
+    api.flushDnsCache(),
+    api.updateGeoDatabases(),
     api.runScript({ script: "return config" })
 ])
     .then(() => {
@@ -90,12 +94,14 @@ Promise.all([
             ["patch", "/configs", { mode: "rule" }, undefined],
             ["put", "/configs", { payload: "config" }, undefined],
             ["get", "/proxies", undefined],
+            ["get", "/group", undefined],
             ["get", "/providers/proxies", undefined],
             ["get", "/providers/rules", undefined],
             ["get", "/rules", undefined],
             ["get", "/connections", undefined],
             ["get", "/version", undefined],
             ["put", "/proxies/Auto%20Group", { name: "Node A" }],
+            ["delete", "/proxies/Auto%2FGroup", undefined],
             ["delete", "/connections"],
             ["delete", "/connections/connection%2Fid", undefined],
             ["put", "/providers/proxies/provider%20A", {}, undefined],
@@ -106,6 +112,8 @@ Promise.all([
             ["get", "/providers/proxies/provider%20A/Node%20A/healthcheck", { timeout: 0 }],
             ["get", "/dns/query", { params: { name: "example.com", type: "A" } }],
             ["post", "/cache/fakeip/flush", {}, undefined],
+            ["post", "/cache/dns/flush", {}, undefined],
+            ["post", "/configs/geo", {}, undefined],
             ["post", "/script", { script: "return config" }, undefined]
         ]);
         const serviceRequests = [];

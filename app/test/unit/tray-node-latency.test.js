@@ -15,7 +15,7 @@ function deferred() {
     return { promise, resolve, reject };
 }
 
-function fixture(showIcons = true, names = ["Fast", "Slow"]) {
+function fixture(showIcons = true, names = ["Fast", "Slow"], group = "Auto") {
     const provider = deferred(),
         selected = [],
         updates = [];
@@ -31,7 +31,7 @@ function fixture(showIcons = true, names = ["Fast", "Slow"]) {
         actions: { updateProxyIcons: (items) => updates.push(items), sendRenderer() {} },
         clashApi: {
             async getProxies() {
-                return { data: { proxies: { Auto: { type: "Selector", all: names, now: names[0] } } } };
+                return { data: { proxies: { [group]: { type: "Selector", all: names, now: names[0] } } } };
             },
             getProxyProviders() {
                 providerReads++;
@@ -72,6 +72,64 @@ test("hidden tray groups and disabled health icons avoid unnecessary Provider re
         await state.build();
         assert.equal(state.providerReads(), 0);
     }
+});
+
+test("tray hides hidden selectors, shows the fixed choice and sends a distinct automatic reset", async () => {
+    const calls = [];
+    const state = { isReady: true, menuStyle: 1, coreType: "mihomo", language: 1 };
+    const build = createContextMenuBuilder({
+        state,
+        path,
+        staticRoot: "fixture",
+        isLinux: () => false,
+        nativeImage: { createFromPath: () => ({ resize() {} }) },
+        actions: { sendRenderer: (...args) => calls.push(args) },
+        clashApi: {
+            getProxies: async () => ({
+                data: {
+                    proxies: {
+                        hidden: { type: "Selector", hidden: true, all: ["a"] },
+                        ordinary: { type: "Selector", now: "a", all: ["a"] },
+                        auto: { type: "Fallback", all: ["a", "b"], now: "a", fixed: "b" }
+                    }
+                }
+            }),
+            unpinProxy: async (name) => {
+                calls.push(["delete", name]);
+                return { status: 204 };
+            }
+        }
+    });
+    const groups = async () => (await build()).find((item) => item.label === "Proxy Groups").submenu;
+    const menu = await groups();
+    assert.deepEqual(
+        menu.map((item) => item.label),
+        ["ordinary", "auto"]
+    );
+    assert.deepEqual(
+        menu[1].submenu.map((item) => item.checked),
+        [false, false, true]
+    );
+    await menu[1].submenu[0].click();
+    assert.deepEqual(calls, [
+        ["delete", "auto"],
+        ["persist-selected-proxy", "auto", null],
+        ["break-connections", "auto"]
+    ]);
+    state.coreType = "clash";
+    assert.deepEqual(
+        (await groups()).map((item) => item.label),
+        ["ordinary"]
+    );
+});
+
+test("the legacy implicit GLOBAL selector cannot target itself", async () => {
+    const state = fixture(false, ["DIRECT", "GLOBAL"], "GLOBAL");
+    state.state.coreType = "clash";
+    assert.deepEqual(
+        state.choices(await state.build()).map((item) => item.label),
+        ["DIRECT"]
+    );
 });
 
 test("large Provider lists are indexed once instead of scanned for every tray node", async () => {

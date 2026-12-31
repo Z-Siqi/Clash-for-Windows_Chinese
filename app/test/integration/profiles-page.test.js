@@ -10,10 +10,12 @@ const fs = require("node:fs");
 const path = require("node:path");
 const Vue = require("vue");
 const Vuex = require("vuex");
+const yaml = require("../../main/node_modules/yaml");
 const moment = require("../../main/src/renderer/core/i18n/moment");
 const { createTranslator } = require("../../main/src/shared/core/i18n/language");
 const { defineComponent } = require("../../main/src/renderer/features/renderer-ui/component");
 const { createProfileEditor } = require("../../main/src/renderer/features/profiles/profile-editor-page");
+const { buildProxyConfig: buildNode } = require("../../main/src/renderer/features/profiles/proxy-editor-config");
 const { createRuleEditor } = require("../../main/src/renderer/features/profiles/rule-editor-page");
 const { createProfilesPage } = require("../../main/src/renderer/features/profiles/profiles-page");
 const { assertRendererComposition } = require("../fixtures/assert-renderer-composition");
@@ -33,7 +35,7 @@ function editorDependencies(overrides = {}) {
         buildProxyConfig: (value) => value,
         profileFiles: { readProfile: async () => "{}", writeProfile: async () => {} },
         path,
-        yaml: { parse: () => ({}), stringify: JSON.stringify },
+        yaml,
         draggable: require("vuedraggable"),
         ...overrides
     };
@@ -45,7 +47,7 @@ test("Profiles page profile editor delegates proxy construction with AnyTLS fiel
         editorDependencies({
             buildProxyConfig(value) {
                 state = value;
-                return { name: value.proxyName, type: value.proxyType };
+                return buildNode(value);
             }
         })
     );
@@ -74,7 +76,12 @@ test("Profiles page profile editor delegates proxy construction with AnyTLS fiel
     assert.equal(state.proxyIdleSessionCheckInterval, 11);
     assert.equal(state.proxyIdleSessionTimeout, 22);
     assert.equal(state.proxyMinIdleSession, 3);
-    assert.deepEqual(result.content, { name: "edge", type: "anytls" });
+    assert.equal(result.content.name, "edge");
+    assert.equal(result.content.type, "anytls");
+    assert.equal(result.content.password, state.proxyPassword);
+    assert.equal(result.content.sni, state.proxySni);
+    assert.deepEqual(result.content.alpn, ["h2", "http/1.1"]);
+    assert.equal(result.content["min-idle-session"], 3);
     assert.equal(vm.$options.__scopeId, "data-v-f638b328");
     assert.equal(ProfileEditor.__scopeId, "data-v-9e0b3cf4");
 });
@@ -91,8 +98,11 @@ test("Profiles page rule editor emits MATCH rules and applies serialized rules",
             },
             fromNow: () => "now"
         }),
-        yaml: { parse: () => ({ existing: true }), stringify: JSON.stringify },
-        profileFiles: { readProfile: async () => "{}", writeProfile: async (...args) => writes.push(args) },
+        yaml,
+        profileFiles: {
+            readProfile: async () => "# rule fixture\nexisting: true\n\nrules: [] # local\n",
+            writeProfile: async (...args) => writes.push(args)
+        },
         path,
         lodash: { debounce: (callback) => callback },
         notify() {},
@@ -126,7 +136,11 @@ test("Profiles page rule editor emits MATCH rules and applies serialized rules",
     await RuleEditor.methods.loadData.call(context);
     context.memoryData = edited;
     await RuleEditor.methods.applyRules.call(context);
-    assert.deepEqual(JSON.parse(writes[0][2]).rules, ["DOMAIN,example.test,DIRECT", "MATCH,REJECT"]);
+    assert.deepEqual(yaml.parse(writes[0][2]), {
+        existing: true,
+        rules: ["DOMAIN,example.test,DIRECT", "MATCH,REJECT"]
+    });
+    assert.match(writes[0][2], /^# rule fixture\nexisting: true\n\nrules: \[.*\] # local\n$/);
     assert.equal(context.saveBtnText, null);
     assert.equal(RuleEditor.__scopeId, "data-v-459dde1e");
 });

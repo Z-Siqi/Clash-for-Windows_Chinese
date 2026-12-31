@@ -1,0 +1,14 @@
+<img
+    v-if="icon?.src && !failed"
+    class="group-icon"
+    referrerpolicy="no-referrer"
+    crossorigin="anonymous"
+    loading="lazy"
+    :src="icon.src"
+    alt=""
+    @error="failed = true"
+/>
+<span v-else-if="icon?.emoji" class="group-icon" aria-hidden="true">{{ icon.emoji }}</span>
+<span v-else-if="remote && icon" class="group-icon icon icon-status" role="img" :aria-label="hint" :title="hint"
+    >broken_image</span
+>

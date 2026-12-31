@@ -127,6 +127,7 @@ function createGeneralPageOptions({
         allowLanLoading: false,
         ipv6Loading: false,
         isTunSettingsVisible: false,
+        isMihomoRuntimeVisible: false,
         isInterfacesVisible: false,
         isFetchingFirewallRule: false,
         isResetDNSSettingsVisible: false,
@@ -135,7 +136,14 @@ function createGeneralPageOptions({
         reportedTun: null
     });
 
+    /** @this {GeneralView} */
+    function closeRuntime() {
+        this.isMihomoRuntimeVisible = false;
+    }
     const watch = {
+        currentProfilePayload: closeRuntime,
+        proxyBusy: closeRuntime,
+        "homeState.coreRunRevision": closeRuntime,
         /** @this {GeneralView} */
         tunReportTarget() {
             return statusFor(this).refreshTunStatus();
@@ -179,11 +187,13 @@ function createGeneralPageOptions({
         },
         /** @this {GeneralView} @param {unknown} value */
         clashStatus(value) {
+            closeRuntime.call(this);
             this.invalidateCoreVersion();
             if (value === connectedStatus) this.setupComponent();
         },
         /** @this {GeneralView} */
         "settings.proxyCore"() {
+            closeRuntime.call(this);
             sessionFor(this).invalidate();
             this.invalidateCoreVersion();
             this.refreshFirewallStatus();
@@ -391,6 +401,7 @@ function createGeneralPageOptions({
 
     /** @this {GeneralView} @param {unknown} _to @param {unknown} _from @param {()=>void} next */
     function beforeRouteLeave(_to, _from, next) {
+        closeRuntime.call(this);
         sessionFor(this).retire();
         statusOwners.get(this)?.retire();
         next();

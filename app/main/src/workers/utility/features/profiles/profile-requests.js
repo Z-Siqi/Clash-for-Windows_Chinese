@@ -2,6 +2,7 @@
 "use strict";
 
 const { config: releaseConfig } = require("../../../../shared/core/release/release-info");
+const { isMihomo } = require("../../../../shared/core/clash-core/core-capabilities");
 const { createCertificateExceptionMatcher } = require("../../../../shared/core/network/certificate-exceptions");
 const { createCertificateRequestOptions } = require("../../../../shared/core/network/certificate-request-options");
 const { createNodeHttpAgents } = require("../../../../shared/core/network/node-http-agents");
@@ -20,7 +21,7 @@ class ProfileRequests {
     subscriptionHeaderOptions(extra = {}) {
         /** @type {Record<string, import("axios").AxiosHeaderValue | Record<string, unknown>>} */
         let custom = {};
-        const text = this.store.state.app.settings.headersText;
+        const { headersText: text, proxyCore } = this.store.state.app.settings;
         if (text)
             try {
                 custom = this.yaml.parse(text).headers || {};
@@ -28,7 +29,12 @@ class ProfileRequests {
                 /* Malformed optional headers use the fixed safe default headers below. */
             }
         /** @type {Record<string, import("axios").AxiosHeaderValue>} */
-        const headers = { pragma: "no-cache", "user-agent": releaseConfig.subscriptionUserAgent };
+        const headers = {
+            pragma: "no-cache",
+            "user-agent": isMihomo(proxyCore)
+                ? releaseConfig.subscriptionUserAgent
+                : releaseConfig.legacySubscriptionUserAgent
+        };
         // Any user-defined header can carry credentials. Keep only the built-in defaults public.
         /** @type {Set<string>} */
         const sensitiveHeaders = new Set();

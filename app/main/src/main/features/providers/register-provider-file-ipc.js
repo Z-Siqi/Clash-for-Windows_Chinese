@@ -2,16 +2,18 @@
 "use strict";
 
 const { IPC_CHANNELS } = require("../../../shared/core/ipc/contracts");
+const { mrsProviderPaths, profileField } = require("../../../shared/core/clash-core/profile-fields");
 const { writeAtomicAsync } = require("../../../shared/core/storage/atomic-file");
+const { profileSourceDigest } = require("../../../shared/core/storage/profile-source-digest");
 const { readBoundedTextAsync } = require("../../core/storage/read-bounded-text");
 const { createTranslator } = require("../../../shared/core/i18n/language");
 const { DashboardDocumentLifetime } = require("../../core/native/dashboard-document-lifetime");
 /** @typedef {import('../../core/native/authorized-ipc').MainIpcEvent} MainIpcEvent */
 /** @typedef {"proxy"|"rule"} ProviderKind */
-/** @typedef {{path?:unknown}} ProviderDefinition */
+/** @typedef {{path?:unknown,format?:unknown,type?:unknown}} ProviderDefinition */
 /** @typedef {Partial<Record<"proxy-providers"|"rule-providers",Record<string,ProviderDefinition>>>} ProviderCollections */
-/** @typedef {{kind:ProviderKind,name:string,configuredPath:string,home:string,target:string}} ProviderIdentity */
-/** @typedef {{home?:unknown,kind?:unknown,name?:unknown,hash?:unknown,source?:unknown}} ProviderRequest */
+/** @typedef {{kind:ProviderKind,name:string,configuredPath:string,home:string,target:string,binary:boolean}} ProviderIdentity */
+/** @typedef {{home?:unknown,kind?:unknown,name?:unknown,hash?:unknown,source?:unknown,expectedDigest?:unknown}} ProviderRequest */
 /** @typedef {import('../../core/native/dashboard-document-lifetime').DocumentOwner & {mainFrame:unknown}} ProviderOwner */
 /** @typedef {{lifetime:DashboardDocumentLifetime,generation:number}} ProviderDocument */
 /** @typedef {{fs:typeof import("node:fs"),path:typeof import("node:path"),app:{getPath:(name:"home"|"exe")=>string},platform?:NodeJS.Platform}} ProviderPathDependencies */
@@ -95,6 +97,25 @@ class ProviderPathPolicy {
             throw Error("Invalid provider file");
         return real;
     }
+    // A stale cache can outlive its original definition. MRS uses a Zstandard
+    // frame even when the cache filename is a URL hash ending in .yaml.
+    /** @param {Buffer} bytes */
+    static assertTextBytes(bytes) {
+        if (bytes.length >= 4 && bytes.readUInt32LE() === 0xfd2fb528) throw Error("Binary provider");
+    }
+    /** @param {string} target */
+    async assertTextFile(target) {
+        const { fs } = this.#dependencies;
+        const handle = await fs.promises.open(target, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+        try {
+            if (!(await handle.stat()).isFile()) throw Error("Invalid provider file");
+            const prefix = Buffer.alloc(4);
+            const { bytesRead } = await handle.read(prefix, 0, prefix.length, 0);
+            ProviderPathPolicy.assertTextBytes(prefix.subarray(0, bytesRead));
+        } finally {
+            await handle.close();
+        }
+    }
 }
 
 /** Owns current-provider identity, native consent and per-file operation ordering. */
@@ -141,21 +162,25 @@ class ProviderFileService {
     /** @param {string} home @param {unknown} kind @param {unknown} name @returns {ProviderIdentity} */
     #identity(home, kind, name) {
         if ((kind !== "proxy" && kind !== "rule") || typeof name !== "string") throw Error("Invalid provider identity");
-        const providers = this.#dependencies.getProviders()[`${kind}-providers`] || {};
+        const active = this.#dependencies.getProviders();
+        const providers = active[`${kind}-providers`] || {};
         const provider = Object.hasOwn(providers, name) ? providers[name] : undefined;
-        if (!provider || typeof provider.path !== "string") throw Error("Unknown active provider");
-        return {
-            home,
-            kind,
-            name,
-            configuredPath: provider.path,
-            target: this.#dependencies.path.resolve(home, provider.path)
-        };
+        const configuredPath = profileField(provider, "path");
+        if (typeof configuredPath !== "string" || profileField(provider, "type") === "inline")
+            throw Error("Unknown active provider");
+        const target = this.#dependencies.path.resolve(home, configuredPath);
+        const binary = mrsProviderPaths(active["rule-providers"], (file) =>
+            this.#paths.normalize(this.#dependencies.path.resolve(home, file))
+        ).has(this.#paths.normalize(target));
+        return { home, kind, name, configuredPath, target, binary };
     }
     /** @param {ProviderIdentity} identity */
     #assertCurrent(identity) {
         const current = this.#identity(identity.home, identity.kind, identity.name);
-        if (this.#paths.normalize(current.target) !== this.#paths.normalize(identity.target))
+        if (
+            current.binary !== identity.binary ||
+            this.#paths.normalize(current.target) !== this.#paths.normalize(identity.target)
+        )
             throw Error("Provider identity changed");
     }
     /** @param {MainIpcEvent} event @param {unknown} operation @param {ProviderRequest} request */
@@ -164,6 +189,12 @@ class ProviderFileService {
             const window = this.#authorize(event);
             const document = this.#document(window.webContents);
             const homeName = this.#paths.homeName(request.home);
+            const { expectedDigest } = request;
+            if (
+                expectedDigest !== undefined &&
+                (operation !== "write" || typeof expectedDigest !== "string" || !/^[0-9a-f]{64}$/.test(expectedDigest))
+            )
+                throw Error("Invalid provider comparison");
             if (operation === "find-cache" || operation === "reveal-cache") {
                 const home = await this.#paths.home(homeName);
                 for (const kind of /** @type {ProviderKind[]} */ (["proxy", "rule"])) {
@@ -175,7 +206,7 @@ class ProviderFileService {
                 }
                 return { ok: true, value: null };
             }
-            if (operation !== "read" && operation !== "write" && operation !== "open")
+            if (operation !== "read" && operation !== "write" && operation !== "open" && operation !== "reveal")
                 throw Error("Invalid provider operation");
             if (
                 operation === "write" &&
@@ -183,10 +214,13 @@ class ProviderFileService {
             )
                 throw Error("Invalid provider source");
             const identity = this.#identity(homeName, request.kind, request.name);
+            if (identity.binary && operation !== "reveal") throw Error("Binary provider");
             const key = this.#paths.normalize(identity.target);
             const previous = this.#queues.get(key) || Promise.resolve();
             const source = request.source;
-            const task = previous.then(() => this.#operate(event, window, operation, identity, source, document));
+            const task = previous.then(() =>
+                this.#operate(event, window, operation, identity, source, document, expectedDigest)
+            );
             const settled = task.then(
                 () => undefined,
                 () => undefined
@@ -201,8 +235,8 @@ class ProviderFileService {
             return { ok: false, error: "Provider file operation failed" };
         }
     }
-    /** @param {MainIpcEvent} event @param {unknown} window @param {"read"|"write"|"open"} operation @param {ProviderIdentity} identity @param {unknown} source @param {ProviderDocument} document */
-    async #operate(event, window, operation, identity, source, document) {
+    /** @param {MainIpcEvent} event @param {unknown} window @param {"read"|"write"|"open"|"reveal"} operation @param {ProviderIdentity} identity @param {unknown} source @param {ProviderDocument} document @param {string} [expectedDigest] */
+    async #operate(event, window, operation, identity, source, document, expectedDigest) {
         this.#authorize(event, document);
         this.#assertCurrent(identity);
         const { fs, path, dialog, shell, getLanguage } = this.#dependencies;
@@ -242,12 +276,31 @@ class ProviderFileService {
         }
         this.#authorize(event, document);
         this.#assertCurrent(identity);
-        if (operation === "read") return readBoundedTextAsync({ fs, file: target });
+        if (operation === "reveal") return shell.showItemInFolder(target);
+        const readText = () =>
+            readBoundedTextAsync({ fs, file: target, validateBytes: ProviderPathPolicy.assertTextBytes });
+        if (operation === "read") {
+            // A refresh may replace the cache. Inspect the very bytes being
+            // decoded and check ownership again before returning the result.
+            const text = await readText();
+            this.#authorize(event, document);
+            this.#assertCurrent(identity);
+            return text;
+        }
+        const verifyTarget = async () => {
+            // The core refreshes its cache outside this process's write queue.
+            if (expectedDigest !== undefined && (await profileSourceDigest(await readText())) !== expectedDigest)
+                throw Error("Provider contents changed");
+            await this.#paths.assertTextFile(target);
+            this.#authorize(event, document);
+            this.#assertCurrent(identity);
+        };
         if (operation === "write") {
             if (typeof source !== "string") throw Error("Invalid provider source");
-            await writeAtomicAsync({ fs, path, file: target, content: source });
+            await writeAtomicAsync({ fs, path, file: target, content: source, verifyTarget });
             return undefined;
         }
+        await verifyTarget();
         return shell.openPath(target);
     }
 }

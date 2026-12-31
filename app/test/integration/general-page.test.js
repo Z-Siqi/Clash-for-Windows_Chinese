@@ -114,6 +114,25 @@ test("TUN policy input clicks cannot add an empty value; only the add button com
     unmount();
 });
 
+test("a TUN policy row edits resolver arrays separately and leaves other domains untouched", () => {
+    const EditObject = createPage().components.TunSettingsView.components.EditObject;
+    const changes = [];
+    const object = { "example.test": ["127.0.0.1", "127.0.0.2"], "fixed.test": "127.0.0.4" };
+    const { element, unmount } = mountComponent(EditObject, {
+        provide: homeProvider(),
+        props: { object, multiple: true, onChanged: (value) => changes.push(value) }
+    });
+    const rows = element.querySelectorAll(".main-edit-list-view");
+    assert.equal(rows.length, 2);
+    const inputs = rows[0].querySelectorAll("input");
+    assert.equal(inputs.length, 2);
+    inputs[1].value = "127.0.0.3";
+    inputs[1].dispatchEvent(new Event("input"));
+    assert.deepEqual(changes[0], { ...object, "example.test": ["127.0.0.1", "127.0.0.3"] });
+    assert.equal(object["example.test"][1], "127.0.0.2");
+    unmount();
+});
+
 test("macOS TUN DNS tooltip and reset dialog follow both languages and preserve DNS edits", async () => {
     const selection = Vue.reactive({ language: 0 });
     const labels = createTranslator(() => selection.language);
@@ -208,6 +227,201 @@ function generalRenderFixture() {
     };
     return { store, provide: homeProvider({ proxyBusy: false, newVersionInfo: {} }), mixins: [capabilities] };
 }
+
+test("Mihomo runtime compares submitted and live values, confirms writes and never renders source credentials", async (t) => {
+    const config = {
+        "tcp-concurrent": false,
+        "find-process-mode": "strict",
+        sniffing: true,
+        "geox-url": {
+            mmdb: "https://geo.example/hidden-path?private-marker",
+            "geo-site": "https://data.example/site",
+            asn: "https://data.example/asn"
+        },
+        "global-ua": "internal-marker",
+        "ss-config": "not-for-display"
+    };
+    const table = Array.from({ length: 81 }, (_, index) => ({
+        index,
+        type: "Domain",
+        payload: "test" + index + ".example",
+        proxy: "DIRECT",
+        extra: { disabled: false, hitCount: index, missCount: 1 }
+    }));
+    const writes = [];
+    const api = {
+        getVersion: async () => ({ status: 200, data: { meta: true } }),
+        getConfig: async () => ({ status: 200, data: config }),
+        getGroups: async () => ({ status: 200, data: { proxies: [{ name: "not-for-display", hidden: true }] } }),
+        getRules: async () => ({ status: 200, data: { rules: table } }),
+        setRuleDisabled: async (rule, disabled) => {
+            if (rule.payload !== table[rule.index].payload) return { status: 409 };
+            table[rule.index].extra.disabled = disabled;
+            return { status: 204 };
+        },
+        patchConfig: async (value) => {
+            writes.push(value);
+            Object.assign(config, value);
+            return { status: 204 };
+        },
+        flushDnsCache: async () => {
+            writes.push("dns");
+            return { status: 204 };
+        },
+        flushFakeIpCache: async () => {
+            writes.push("fakeip");
+            return { status: 204 };
+        },
+        updateGeoDatabases: async () => {
+            writes.push("geo");
+            return { status: 204 };
+        }
+    };
+    const labels = createTranslator(1);
+    let decision = 1;
+    const component = createPage({
+        getLanguage: () => labels,
+        utilities: { showMessageBox: async () => ({ response: decision }) }
+    }).components.MihomoRuntimeView;
+    const { vm, element, unmount } = mountComponent(component, { props: { api, profile: { "tcp-concurrent": true } } });
+    t.after(unmount);
+    const settle = async () => {
+        await new Promise((resolve) => setImmediate(resolve));
+        await Vue.nextTick();
+    };
+    await settle();
+    assert.match(element.textContent, /geo.example/);
+    assert.doesNotMatch(element.textContent, /private-marker|internal-marker|not-for-display|hidden-path/);
+    const find = (key) =>
+        [...element.querySelectorAll(".runtime-values")].find((row) => row.firstElementChild.textContent === key);
+    const concurrent = find("tcp-concurrent");
+    assert.equal(concurrent.children[1].textContent, labels.networkEnabled());
+    assert.equal(concurrent.querySelector("button").textContent, labels.networkDisabled());
+    concurrent.querySelector("button").click();
+    await settle();
+    assert.equal(find("tcp-concurrent").querySelector("button").textContent, labels.networkEnabled());
+    const select = find("find-process-mode").querySelector("select");
+    select.value = "off";
+    select.dispatchEvent(new window.Event("change"));
+    await settle();
+    await vm.patch("allow-lan", true);
+    assert.equal(vm.message, labels.runtimeFailed());
+    await vm.flush("dns");
+    await vm.flush("fakeip");
+    await vm.updateGeo();
+    assert.deepEqual(writes, [{ "tcp-concurrent": true }, { "find-process-mode": "off" }, "dns", "fakeip"]);
+    decision = 0;
+    config["geox-url"].mmdb = "https://changed.example/mmdb";
+    await vm.updateGeo();
+    assert.equal(vm.message, labels.runtimeStale());
+    assert.equal(writes.includes("geo"), false);
+    config["geox-url"].mmdb = "https://changed.example/hidden-path?new-location";
+    await vm.updateGeo();
+    assert.equal(vm.message, labels.runtimeStale());
+    assert.equal(writes.includes("geo"), false);
+    assert.doesNotMatch(JSON.stringify(vm.snapshot), /hidden-path|new-location/);
+    await vm.updateGeo();
+    assert.equal(writes.at(-1), "geo");
+    await vm.changeTab();
+    assert.equal(element.querySelectorAll(".runtime-rule").length, 40);
+    assert.equal(vm.pages, 3);
+    vm.query = "test79.";
+    await Vue.nextTick();
+    assert.equal(vm.rows.length, 1);
+    element.querySelector(".runtime-rule button").click();
+    await settle();
+    assert.equal(table[79].extra.disabled, true);
+    table[79].payload = "another.example";
+    await vm.toggle(vm.rows[0]);
+    assert.equal(vm.message, labels.runtimeStale());
+    assert.equal(vm.rows.length, 0);
+    assert.equal(table[79].extra.disabled, true);
+    api.getRules = async () => {
+        throw Error("internal-marker");
+    };
+    await vm.refresh();
+    assert.equal(vm.message, labels.runtimeFailed());
+    assert.doesNotMatch(element.textContent, /internal-marker/);
+});
+
+test("the sniffing switch explains an unloaded sniffer and remains usable after a temporary pause", async (t) => {
+    for (const enabled of [false, true]) {
+        const config = { sniffing: enabled };
+        const writes = [];
+        const api = {
+            getVersion: async () => ({ status: 200, data: { meta: true } }),
+            getConfig: async () => ({ status: 200, data: config }),
+            getGroups: async () => ({ status: 200, data: { proxies: [] } }),
+            patchConfig: async (value) => {
+                writes.push(value);
+                if (enabled) Object.assign(config, value);
+                return { status: 204 };
+            }
+        };
+        const labels = createTranslator(1);
+        const component = createPage({ getLanguage: () => labels }).components.MihomoRuntimeView;
+        const { vm, element, unmount } = mountComponent(component, {
+            props: { api, profile: { sniffer: { enable: enabled } } }
+        });
+        t.after(unmount);
+        await new Promise((resolve) => setImmediate(resolve));
+        const button = () => element.querySelector('.runtime-values button[aria-label="sniffing"]');
+        assert.equal(button().disabled, !enabled);
+        if (!enabled) {
+            assert.match(element.textContent, /sniffer\.enable/);
+            await vm.patch("sniffing", true);
+            assert.deepEqual(writes, []);
+            assert.equal(vm.message, labels.runtimeSnifferNeeded());
+        } else {
+            await vm.patch("sniffing", false);
+            assert.equal(button().disabled, false);
+            await vm.patch("sniffing", true);
+            assert.deepEqual(writes, [{ sniffing: false }, { sniffing: true }]);
+        }
+    }
+});
+
+test("the General runtime dialog retires pending Geo consent on a core or profile change", async (t) => {
+    let confirm;
+    let updates = 0;
+    const fixture = generalRenderFixture();
+    const settings = Vue.reactive({ proxyCore: "mihomo" });
+    fixture.mixins[0].computed.settings = () => settings;
+    fixture.mixins[0].computed.clashApi = () => ({
+        getVersion: async () => ({ status: 200, data: { meta: true } }),
+        getConfig: async () => ({ status: 200, data: { "geox-url": { mmdb: "https://geo.example/data" } } }),
+        getGroups: async () => ({ status: 200, data: { proxies: [] } }),
+        updateGeoDatabases: async () => {
+            updates++;
+            return { status: 204 };
+        }
+    });
+    const { element, unmount } = mountComponent(
+        createPage({
+            utilities: {
+                showMessageBox: () =>
+                    new Promise((resolve) => {
+                        confirm = resolve;
+                    })
+            }
+        }),
+        fixture
+    );
+    t.after(unmount);
+    const open = () => element.querySelector('button[aria-label="runtimeMihomo"]');
+    open().click();
+    await new Promise((resolve) => setImmediate(resolve));
+    element.querySelector(".runtime-geo button").click();
+    fixture.store.state.app.currentProfilePayload = { rules: ["MATCH,REJECT"] };
+    await Vue.nextTick();
+    confirm({ response: 0 });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(element.querySelector(".runtime-pane"), null);
+    assert.equal(updates, 0);
+    settings.proxyCore = "clash";
+    await Vue.nextTick();
+    assert.equal(open(), null);
+});
 
 test("General page: extracted production component constructs and renders with real Vue", async () => {
     const local = new Proxy(labels, {

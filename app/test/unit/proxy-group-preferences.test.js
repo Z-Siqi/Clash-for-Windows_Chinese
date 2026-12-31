@@ -4,6 +4,52 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { saveProxyGroupSelection } = require("../../main/src/renderer/features/profiles/proxy-group-preferences");
 
+test("a self-referencing GLOBAL is neither replayed nor imported from a legacy table", async () => {
+    const { savedProxyChoices } = require("../../main/src/renderer/features/profiles/proxy-group-preferences");
+    const invalid = { name: "GLOBAL", now: "GLOBAL" };
+    const valid = { name: "GLOBAL", now: "DIRECT" };
+    assert.deepEqual(savedProxyChoices([invalid, valid]), [valid]);
+    let saved;
+    await saveProxyGroupSelection({
+        getProfiles: () => ({ index: 0, files: [{ time: "profile.yaml" }] }),
+        clashApi: {
+            getProxies: async () => ({ status: 200, data: { proxies: { GLOBAL: { ...invalid, type: "Selector" } } } })
+        },
+        saveSelected: (rows) => {
+            saved = rows;
+        }
+    });
+    assert.deepEqual(saved, []);
+});
+
+test("automatic groups persist only explicit fixed choices and a confirmed release removes the preference", async () => {
+    const { unsavedProxyGroups } = require("../../main/src/renderer/features/profiles/proxy-group-preferences");
+    const file = { time: "fixture", selected: [] };
+    const group = { name: "Auto", type: "URLTest", now: "fast", fixed: "", all: ["manual", "fast"] };
+    const api = { getProxies: async () => ({ status: 200, data: { proxies: { Auto: group } } }) };
+    const save = (now) =>
+        saveProxyGroupSelection({
+            getProfiles: () => ({ index: 0, files: [file] }),
+            clashApi: api,
+            choice: now === undefined ? undefined : { name: "Auto", now },
+            saveSelected: (selected) => {
+                file.selected = selected;
+            }
+        });
+    await save();
+    assert.deepEqual(file.selected, []);
+    assert.equal(await save("fast"), false);
+    group.fixed = "manual";
+    assert.equal(await save("manual"), true);
+    assert.deepEqual(file.selected, [{ name: "Auto", now: "manual", fixed: true }]);
+    assert.equal(await save(""), false);
+    assert.deepEqual(unsavedProxyGroups(file.selected, new Map([["Auto", ""]])), ["Auto"]);
+    group.fixed = "";
+    assert.equal(await save(""), true);
+    assert.deepEqual(file.selected, []);
+    assert.deepEqual(unsavedProxyGroups(file.selected, new Map([["Auto", ""]])), []);
+});
+
 test("an explicit choice never imports fallback values for other groups or drops absent groups", async () => {
     const entry = {
         time: "file",
@@ -32,7 +78,9 @@ test("an explicit choice never imports fallback values for other groups or drops
         data: {
             proxies: {
                 Primary: { name: "Primary", type: "Selector", now: primary, all: [primary] },
-                Other: { name: "Other", type: "Selector", now: other, all: [other] }
+                Other: { name: "Other", type: "Selector", now: other, all: [other] },
+                GLOBAL: { name: "GLOBAL", type: "Selector", now: "DIRECT", all: ["DIRECT"] },
+                Auto: { name: "Auto", type: "URLTest", now: "best", fixed: "external", all: ["best", "external"] }
             }
         }
     });
@@ -63,6 +111,28 @@ test("an explicit choice never imports fallback values for other groups or drops
     await retired;
     assert.deepEqual(choices(), { Removed: "old", Primary: "fallback", Other: "fourth" });
     assert.equal(writes.length, 3);
+});
+
+test("a pending manual pin requires live fixed evidence and never settles on a coincidental selector value", () => {
+    const { confirmProxyChoices } = require("../../main/src/renderer/features/profiles/proxy-group-preferences");
+    const choice = { name: "Auto", now: "manual", fixed: true };
+    const status = { unrestored: [choice] };
+    const config = { "proxy-groups": [{ name: "Auto", type: "url-test", proxies: ["manual", "fast"] }] };
+    const snapshot = (fields) => ({
+        status: 200,
+        data: {
+            proxies: {
+                GLOBAL: { name: "GLOBAL", type: "Selector" },
+                Auto: { name: "Auto", all: ["manual", "fast"], now: "manual", ...fields }
+            }
+        }
+    });
+    for (const fields of [{ type: "URLTest" }, { type: "Selector" }, { type: "URLTest", fixed: "" }]) {
+        confirmProxyChoices(status, snapshot(fields), undefined, config);
+        assert.deepEqual(status.unrestored, [choice]);
+    }
+    confirmProxyChoices(status, snapshot({ type: "URLTest", now: "fast", fixed: "manual" }), undefined, config);
+    assert.deepEqual(status.unrestored, []);
 });
 
 test("selection persistence discards older core snapshots across fresh callback closures", async () => {

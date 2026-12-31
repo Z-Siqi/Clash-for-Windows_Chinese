@@ -465,6 +465,12 @@ async function verifyUiRegressions(platform, captureViewportStage, screenshotCap
     const tunSettings = findComponent((component) => component.$options.name === "TunSettingsView");
     const tunSettingsDialog = !!tunPanel && !!tunSettings && /tun:/.test(tunPanel.querySelector("pre").textContent);
     if (!tunSettingsDialog) throw Error("TUN settings icon did not open a working preview");
+    for (const row of tunPanel.querySelectorAll(".pannel .left > .flex")) {
+        const label = row.firstElementChild.getBoundingClientRect();
+        const bounds = row.getBoundingClientRect();
+        if (label.top < bounds.top - 0.5 || label.bottom > bounds.bottom + 0.5)
+            throw Error("A TUN setting label overlaps the adjacent row");
+    }
     await screenshotStage(
         "tun-preview",
         () =>

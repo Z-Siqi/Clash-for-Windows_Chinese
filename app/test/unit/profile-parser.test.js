@@ -11,6 +11,7 @@ const path = require("node:path");
 const yaml = require("../../main/node_modules/yaml");
 const lodash = require("../../main/node_modules/lodash");
 const releaseConfig = require("../../main/src/shared/core/release/release-config.json");
+const { parseProfileYaml } = require("../../main/src/shared/core/clash-core/profile-yaml");
 const {
     mergeProfileYaml,
     parseCommand,
@@ -73,6 +74,54 @@ test("subscription header policy tracks overrides and rejects nested Axios heade
     });
 });
 
+test("a subscription rule update preserves merged nodes, dynamic groups and MRS definitions", () => {
+    const input = [
+        "node: &node { name: alpha, type: http, server: 127.0.0.1, port: 18768 }",
+        "base: &base",
+        "  proxies: [{ <<: *node }]",
+        "  proxy-groups: [{ name: route, type: select, include-all-proxies: true }]",
+        "  rule-providers: { local: { type: file, behavior: domain, format: mrs, path: ./local.mrs } }",
+        "  rules: ['RULE-SET,local,route', 'MATCH,route']",
+        "<<: *base"
+    ].join("\n");
+    const original = parseProfileYaml(yaml, input);
+    const saved = mergeProfileYaml(
+        input,
+        {
+            "prepend-rules": ["DOMAIN,new.example,DIRECT"],
+            commands: ["proxy-groups.route.proxies=[]proxyNames"]
+        },
+        mergeDependencies
+    );
+    const updated = parseProfileYaml(yaml, saved);
+    assert.deepEqual(updated.proxies, original.proxies);
+    assert.deepEqual(updated["rule-providers"], original["rule-providers"]);
+    assert.deepEqual(updated["proxy-groups"], [{ ...original["proxy-groups"][0], proxies: ["alpha"] }]);
+    assert.deepEqual(updated.rules, ["DOMAIN,new.example,DIRECT", ...original.rules]);
+});
+
+test("large sets of simple YAML defaults have bounded retries without relaxing nested alias limits", () => {
+    const repeat = (count, defaults) =>
+        [
+            "default: &item " + defaults,
+            "proxies:",
+            ...Array.from({ length: count }, (_, index) => "  - { <<: *item, name: p" + index + " }")
+        ].join("\n");
+    const large = repeat(1000, "{type: http, server: 127.0.0.1, port: 18987}");
+    const parsed = parseProfileYaml(yaml, large);
+    assert.equal(parsed.proxies.length, 1000);
+    assert.equal(parsed.proxies[999].port, 18987);
+    assert.equal(parseProfileYaml(yaml, large, { merge: false }).proxies.length, 1000);
+    for (const unbounded of [
+        repeat(4096, "{a: b}"),
+        repeat(110, "{a: " + "x".repeat(24000) + "}"),
+        "other: &base {a: b}\n" + repeat(150, "{nested: *base}"),
+        "recursive: &list [*list]\n" + repeat(150, "{nested: *list}")
+    ])
+        assert.throws(() => parseProfileYaml(yaml, unbounded), /alias count/);
+    assert.throws(() => parseProfileYaml(yaml, "value: *missing"), /Unresolved alias/);
+});
+
 test("profile parser commands retain nested names, generated proxy lists and scalar types", () => {
     assert.deepEqual(parseCommand("proxy-groups.(Group.One).proxies=[]proxyNames|^A$"), {
         path: ["proxy-groups", "Group.One", "proxies"],
@@ -122,6 +171,40 @@ test("profile parser preserves omitted sections when a mixin explicitly disables
         )
     );
     assert.deepEqual(result, { mode: "rule" });
+});
+
+test("large declarative parser templates apply without inheriting executable parser actions", async () => {
+    const { ProfileProcessing } = require("../../main/src/workers/utility/features/profiles/profile-processing");
+    const profileParsersText = [
+        "options: &group {type: select, include-all-proxies: true}",
+        "ignored: &ignored {code: ignored}",
+        "rules: &rules {prepend-rules: ['DOMAIN,unit.test,DIRECT']}",
+        "parsers:",
+        "  - <<: *ignored",
+        "    reg: example",
+        "    yaml:",
+        "      <<: *rules",
+        "      append-proxy-groups:",
+        ...Array.from({ length: 150 }, (_, i) => "        - {<<: *group, name: g" + i + "}")
+    ].join("\n");
+    const processor = new ProfileProcessing(
+        {
+            ...mergeDependencies,
+            store: {
+                state: { app: { profiles: { files: [] }, settings: { profileParsersText } } },
+                dispatch: async () => ""
+            },
+            fs: { createWriteStream: () => ({}) },
+            Console: class {},
+            compileScript: () => assert.fail("inherited script")
+        },
+        {}
+    );
+    const content = await processor.parseProfile("https://example.test", "rules: ['MATCH,DIRECT']");
+    const config = parseProfileYaml(yaml, content);
+    assert.deepEqual(config.rules, ["DOMAIN,unit.test,DIRECT", "MATCH,DIRECT"]);
+    assert.equal(config["proxy-groups"].length, 150);
+    assert.equal(config["proxy-groups"][149]["include-all-proxies"], true);
 });
 
 test("profile parser applies inline, YAML file, declarative and remote parsers in order", async () => {

@@ -14,8 +14,8 @@ class SettingsFile {
         this.#dependencies = dependencies;
     }
 
-    /** @param {string} content @param {ProfileLanguageObserver} [onProfileLanguage] @param {boolean} [requireReadable] */
-    #decode(content, onProfileLanguage, requireReadable) {
+    /** @param {string} content @param {ProfileLanguageObserver} [onProfileLanguage] @param {boolean} [requireReadable] @param {()=>void} [onFallback] */
+    #decode(content, onProfileLanguage, requireReadable, onFallback) {
         /** @type {Record<string, unknown> | undefined} */
         let settings;
         try {
@@ -27,12 +27,13 @@ class SettingsFile {
             /* Normal startup still tolerates an invalid or incomplete file. */
         }
         if (!settings && requireReadable) throw Error("Saved preferences are unavailable");
+        if (!settings) onFallback?.();
         if (settings?.language != null) onProfileLanguage?.(settings.language);
         return mergeSettings(settings);
     }
 
-    /** @param {string} clashPath @param {ProfileLanguageObserver} [onProfileLanguage] @param {boolean} [requireReadable] @param {()=>Promise<boolean|undefined>} [onMissing] */
-    async loadAsync(clashPath, onProfileLanguage, requireReadable, onMissing) {
+    /** @param {string} clashPath @param {ProfileLanguageObserver} [onProfileLanguage] @param {boolean} [requireReadable] @param {()=>Promise<boolean|undefined>} [onMissing] @param {()=>void} [onFallback] */
+    async loadAsync(clashPath, onProfileLanguage, requireReadable, onMissing, onFallback) {
         let content = "";
         try {
             content = await this.#dependencies.fs.promises.readFile(
@@ -46,7 +47,7 @@ class SettingsFile {
             if (requireReadable) throw Error("Saved preferences are unavailable");
             /* Missing or unreadable settings retain the established defaults. */
         }
-        return this.#decode(content, onProfileLanguage, requireReadable);
+        return this.#decode(content, onProfileLanguage, requireReadable, onFallback);
     }
 }
 

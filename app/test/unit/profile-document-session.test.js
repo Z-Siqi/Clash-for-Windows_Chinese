@@ -2,13 +2,14 @@
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+const yaml = require("../../main/node_modules/yaml");
 const { ProfileDocumentSession } = require("../../main/src/renderer/features/profiles/profile-document-session");
 
 function fixture() {
     const reads = [],
         writes = [];
     const owner = new ProfileDocumentSession({
-        codec: { parse: JSON.parse, stringify: JSON.stringify },
+        codec: yaml,
         repository: {
             readProfile: (folder, name) =>
                 new Promise((resolve, reject) => reads.push({ folder, name, resolve, reject })),
@@ -53,7 +54,7 @@ test("an accepted write keeps its original file and cannot complete a replacemen
     let finish;
     const writes = [];
     const owner = new ProfileDocumentSession({
-        codec: { parse: JSON.parse, stringify: JSON.stringify },
+        codec: yaml,
         repository: {
             readProfile: () => "{}",
             writeProfile: (folder, name, source) =>
@@ -71,7 +72,7 @@ test("an accepted write keeps its original file and cannot complete a replacemen
     view.profileName = "second.yml";
     finish();
     assert.equal(await saving, false);
-    assert.deepEqual(writes, [{ folder: "first-folder", name: "first.yml", source: '{"rules":["MATCH,DIRECT"]}' }]);
+    assert.deepEqual(writes, [{ folder: "first-folder", name: "first.yml", source: '{rules: ["MATCH,DIRECT"]}' }]);
 });
 
 test("non-mapping profile documents cannot be saved as an empty graphical rule list", async () => {
@@ -106,7 +107,7 @@ function delayedWrites() {
     let saved = "{}";
     const writes = [];
     const owner = new ProfileDocumentSession({
-        codec: { parse: JSON.parse, stringify: JSON.stringify },
+        codec: yaml,
         repository: {
             readProfile: () => saved,
             writeProfile: (folder, name, source) =>
@@ -128,7 +129,7 @@ function delayedWrites() {
         owner,
         writes,
         view: { profilesPath: "virtual", profileName: "same.yml" },
-        saved: () => JSON.parse(saved)
+        saved: () => yaml.parse(saved)
     };
 }
 
@@ -141,7 +142,7 @@ test("same-file saves retain click order and capture each accepted snapshot befo
     const second = f.owner.write(f.view, document);
     await new Promise(setImmediate);
     assert.equal(f.writes.length, 1, "a later native write cannot overtake the accepted earlier save");
-    assert.deepEqual(JSON.parse(f.writes[0].source).rules, ["MATCH,DIRECT"]);
+    assert.deepEqual(yaml.parse(f.writes[0].source).rules, ["MATCH,DIRECT"]);
     f.writes[0].finish();
     await first;
     await new Promise(setImmediate);
@@ -164,7 +165,7 @@ test("queued read-modify-write edits preserve both changes and recover after a r
     f.writes[0].finish();
     await first;
     await new Promise(setImmediate);
-    assert.deepEqual(JSON.parse(f.writes[1].source), { first: true, second: true });
+    assert.deepEqual(yaml.parse(f.writes[1].source), { first: true, second: true });
     f.writes[1].finish();
     await second;
     const failed = f.owner.update(f.view, (document) => {
@@ -178,7 +179,7 @@ test("queued read-modify-write edits preserve both changes and recover after a r
     f.writes[2].reject(Error("write rejected"));
     await rejection;
     await new Promise(setImmediate);
-    assert.deepEqual(JSON.parse(f.writes[3].source), { first: true, second: true, recovered: true });
+    assert.deepEqual(yaml.parse(f.writes[3].source), { first: true, second: true, recovered: true });
     f.writes[3].finish();
     assert.equal(await recovery, true);
 });
@@ -216,8 +217,8 @@ test("different editor sessions sharing a repository wait for its accepted same-
                 };
             })
     };
-    const first = new ProfileDocumentSession({ repository, codec: { parse: JSON.parse, stringify: JSON.stringify } });
-    const second = new ProfileDocumentSession({ repository, codec: { parse: JSON.parse, stringify: JSON.stringify } });
+    const first = new ProfileDocumentSession({ repository, codec: yaml });
+    const second = new ProfileDocumentSession({ repository, codec: yaml });
     const oldView = { profilesPath: "virtual", profileName: "same.yml" },
         nextView = { ...oldView };
     await first.read(oldView);
@@ -240,7 +241,7 @@ test("different editor sessions sharing a repository wait for its accepted same-
     assert.deepEqual(await read, { original: true });
     await new Promise(setImmediate);
     assert.equal(writes.length, 2);
-    assert.deepEqual(JSON.parse(writes[1]), { original: true, newRule: true });
+    assert.deepEqual(yaml.parse(writes[1]), { original: true, newRule: true });
     finish();
     assert.equal(await editing, true);
 });

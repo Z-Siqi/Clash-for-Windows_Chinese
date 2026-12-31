@@ -83,11 +83,41 @@ test("raw text editing persists accepted code and external opening bypasses the 
     assert.deepEqual(f.calls, [
         ["read", "isolated", "one.yml"],
         ["code", { code: "saved", fontSize: 16 }],
-        ["write", "isolated", "one.yml", "accepted"]
+        ["write", "isolated", "one.yml", "accepted", undefined, "saved"]
     ]);
     f.calls.length = 0;
     await f.owner.open(f.view, f.profile, true);
     assert.deepEqual(f.calls, [["external", "isolated", "one.yml"]]);
+});
+
+test("an unconfirmed save can reopen the exact draft read-only without another write", async () => {
+    const f = fixture();
+    let writes = 0;
+    f.repository.writeProfile = async () => {
+        writes++;
+        throw Error("changed");
+    };
+    await f.owner.open(f.view, f.profile);
+    assert.equal(writes, 1);
+    assert.deepEqual(f.calls.at(-1), ["code", { code: "accepted", fontSize: 16, readOnly: true }]);
+    f.calls.length = 0;
+    f.feedback.dialog = async () => {
+        f.owner.retire(f.view);
+        return { response: 0 };
+    };
+    await f.owner.open(f.view, f.profile);
+    assert.equal(writes, 2);
+    assert.equal(f.calls.filter(([name]) => name === "code").length, 1);
+});
+
+test("a dismissed editor response without code leaves the document untouched", async () => {
+    const f = fixture();
+    f.view.$code = async () => ({});
+    await f.owner.open(f.view, f.profile);
+    assert.deepEqual(
+        f.calls.map(([name]) => name),
+        ["read"]
+    );
 });
 
 test("raw editor dismissal stays silent and a failed read only reports the failure", async () => {

@@ -24,6 +24,66 @@ const pipelines = new WeakMap();
 /** @type {WeakMap<object,ResizeObserver>} */
 const observers = new WeakMap();
 
+/** @param {string|undefined} host @param {string|undefined} port */
+function address(host, port) {
+    const name = host || "";
+    if (!name || !port) return name;
+    return (name.includes(":") && !name.startsWith("[") ? "[" + name + "]" : name) + ":" + port;
+}
+/** @param {ConnectionInfo} connection */
+function connectionAddress({ metadata }) {
+    return (
+        address(metadata.host || metadata.sniffHost || metadata.destinationIP, metadata.destinationPort) ||
+        metadata.remoteDestination ||
+        ""
+    );
+}
+
+/** @param {import("../../../shared/core/i18n/language").TranslationClient} labels */
+function extendedFields(labels) {
+    return [
+        { key: "sniffHost", title: labels.sniffHost() },
+        { key: "providerChains", title: labels.providerChain() },
+        { key: "inboundName", title: labels.inboundName() },
+        { key: "inboundIP", title: labels.inboundIP() },
+        { key: "inboundPort", title: labels.inboundPort() },
+        { key: "process", title: labels.process() },
+        { key: "uid", title: "UID" },
+        { key: "remoteDestination", title: labels.remoteDestination() },
+        { key: "sourceGeoIP", title: labels.sourceGeoIP() },
+        { key: "destinationGeoIP", title: labels.destinationGeoIP() },
+        { key: "sourceIPASN", title: labels.sourceASN() },
+        { key: "destinationIPASN", title: labels.destinationASN() },
+        { key: "dscp", title: "DSCP" },
+        { key: "specialProxy", title: labels.specialProxy() },
+        { key: "specialRules", title: labels.specialRules() },
+        { key: "rematchName", title: labels.rematchName() }
+    ];
+}
+
+// A cached page can outlive a change from Mihomo to Clash. Preserve
+// shared choices and the user's search text across the switch.
+/** @this {{filterTypeIndex:number}} @param {{key:string}[]} fields */
+function retainConnectionFilter(fields) {
+    if (!fields[this.filterTypeIndex]) this.filterTypeIndex = 0;
+}
+
+/** @param {ConnectionInfo} connection @param {import("../../../shared/core/i18n/language").TranslationClient} labels */
+function extraDetails(connection, labels) {
+    /** @type {Record<string,string>} */
+    const details = {};
+    const metadata = /** @type {Record<string,unknown>} */ (connection.metadata);
+    for (const { key, title } of extendedFields(labels)) {
+        const value = key === "providerChains" ? connection.providerChains : metadata[key];
+        if (Array.isArray(value)) {
+            const items = value.filter((item) => typeof item === "string" && item);
+            if (items.length)
+                details[title] = key === "providerChains" ? items.reverse().join(" → ") : items.join(", ");
+        } else if ((typeof value === "string" && value) || typeof value === "number") details[title] = String(value);
+    }
+    return details;
+}
+
 /**
  * @param {PageBase & {
  *     Hint: Component;
@@ -115,17 +175,28 @@ function createConnectionsPage({
 
                     const metadata = connection.metadata;
                     const isDirect = connection.chains[0] === "DIRECT";
-                    const destination = `${isDirect ? metadata.destinationIP : metadata.host || metadata.destinationIP}:${metadata.destinationPort}`;
+                    const destination =
+                        isDirect && metadata.destinationIP
+                            ? address(metadata.destinationIP, metadata.destinationPort)
+                            : connectionAddress(connection);
                     const flow = `↑${formatBytes(connection.upload)} ↓${formatBytes(connection.download)}`;
-                    const source = `${metadata.sourceIP}:${metadata.sourcePort} (${metadata.type})`;
-                    const rule = `${connection.rule} (${connection.rulePayload})`;
+                    const source = [
+                        address(metadata.sourceIP, metadata.sourcePort),
+                        metadata.type ? "(" + metadata.type + ")" : ""
+                    ]
+                        .filter(Boolean)
+                        .join(" ");
+                    const rule = [connection.rule, connection.rulePayload ? "(" + connection.rulePayload + ")" : ""]
+                        .filter(Boolean)
+                        .join(" ");
+                    const details = extraDetails(connection, getLanguage());
                     const mode = connection.chains.slice().reverse().join(" - ");
                     const startedAt = moment(connection.start).format("MM-DD HH:mm:ss");
 
                     if (getLanguageIndex() === 0) {
                         return {
                             主机: metadata.host,
-                            网络: metadata.network.toUpperCase(),
+                            网络: metadata.network?.toUpperCase(),
                             流量: flow,
                             来源: source,
                             目的地: destination,
@@ -133,12 +204,13 @@ function createConnectionsPage({
                             进程路径: metadata.processPath,
                             模式: mode,
                             "DNS 模式": metadata.dnsMode,
-                            开始时间: startedAt
+                            开始时间: startedAt,
+                            ...details
                         };
                     }
                     return {
                         Host: metadata.host,
-                        Network: metadata.network.toUpperCase(),
+                        Network: metadata.network?.toUpperCase(),
                         Flow: flow,
                         Source: source,
                         Destination: destination,
@@ -146,7 +218,8 @@ function createConnectionsPage({
                         "Process Path": metadata.processPath,
                         Mode: mode,
                         "DNS Mode": metadata.dnsMode,
-                        "Start Time": startedAt
+                        "Start Time": startedAt,
+                        ...details
                     };
                 }
             },
@@ -206,6 +279,7 @@ function createConnectionsPage({
             detailConnectionId() {
                 this.updateView();
             },
+            filterTypes: retainConnectionFilter,
             filterTypeIndex() {
                 this.labelScrollTop = 0;
                 const viewport = /** @type {HTMLElement|undefined} */ (this.$refs.labelsViewport);
@@ -258,7 +332,11 @@ function createConnectionsPage({
                     { title: labels.type(), key: "type" },
                     { title: labels.sourcePort(), key: "sourcePort" },
                     { title: labels.destinationPort(), key: "destinationPort" },
-                    { title: labels.modeDNS(), key: "dnsMode" }
+                    { title: labels.modeDNS(), key: "dnsMode" },
+                    { title: labels.rule(), key: "rule" },
+                    { title: labels.rulePayload(), key: "rulePayload" },
+                    { title: labels.proxyChain(), key: "chains" },
+                    ...(this.settings?.proxyCore === "clash" ? [] : extendedFields(labels))
                 ];
             },
             detailConnection() {
@@ -272,6 +350,7 @@ function createConnectionsPage({
             }
         },
         methods: {
+            connectionAddress,
             handleViewportScroll(/** @type {Event} */ event, labels = false) {
                 if (!this.isActive) return;
                 if (!(event.target instanceof HTMLElement)) return;
@@ -279,7 +358,8 @@ function createConnectionsPage({
                 this.updateView();
             },
             selectMetadataLabel(/** @type {string} */ value) {
-                this.searchText = `${this.filterTypes[this.filterTypeIndex].key}=${value}`;
+                const field = this.filterTypes[this.filterTypeIndex];
+                if (field) this.searchText = `${field.key}=${value}`;
                 this.isShowTypeFilter = false;
             },
             showSearchFilter(clear = false) {
@@ -296,7 +376,7 @@ function createConnectionsPage({
                     height: this.viewportHeight,
                     detailId: this.detailConnectionId,
                     showLabels: this.isShowTypeFilter,
-                    field: this.filterTypes[this.filterTypeIndex].key,
+                    field: this.filterTypes[this.filterTypeIndex]?.key || "sourceIP",
                     labelTop: this.labelScrollTop,
                     labelHeight: this.labelViewportHeight
                 };
@@ -397,7 +477,7 @@ function createConnectionsPage({
             connectionProcess(/** @type {ConnectionInfo} */ connection) {
                 const processPath = connection.metadata?.processPath || "";
                 try {
-                    return processPath ? path.basename(processPath) : "";
+                    return processPath ? path.basename(processPath) : connection.metadata?.process || "";
                 } catch (_error) {
                     return "";
                 }

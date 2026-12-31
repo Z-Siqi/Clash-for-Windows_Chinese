@@ -1,10 +1,12 @@
 // @ts-check
 "use strict";
+const { builtinProxyTargets, builtinGroupMembers } = require("../../../shared/core/clash-core/core-capabilities");
 
 /** @typedef {{status:number,data:Record<string,{prefix:string,body:string|string[]}>}} Snippets */
 /**
  * @param {{
  *     monaco: typeof import("monaco-editor");
+ *     getCoreType?: () => unknown;
  *     publicContent: { getSnippets: (name: string) => Promise<unknown> };
  *     providerFiles: {
  *         findCache: (hash: string) => Promise<unknown>;
@@ -16,7 +18,16 @@
  *     labels: ReturnType<typeof import("../../../shared/core/i18n/language").createTranslator>;
  * }} dependencies
  */
-function installEditorLanguage({ monaco, publicContent, providerFiles, hashText, showMessageBox, clipboard, labels }) {
+function installEditorLanguage({
+    monaco,
+    publicContent,
+    providerFiles,
+    hashText,
+    showMessageBox,
+    clipboard,
+    labels,
+    getCoreType
+}) {
     /** @type {Map<string,number>} */
     const scrollPositions = new Map();
     /** @type {import("monaco-editor").IDisposable[]} */
@@ -30,15 +41,16 @@ function installEditorLanguage({ monaco, publicContent, providerFiles, hashText,
             const groups = source.split(/\r?\n/).reduce(
                 (items, line) => {
                     const match = line.match(/name:\s"?(.+?)"?$/);
-                    if (match?.[1]) items.push(match[1]);
+                    if (match?.[1] && !items.includes(match[1])) items.push(match[1]);
                     return items;
                 },
-                ["DIRECT", "REJECT", "GLOBAL"]
+                section === "proxy-groups" ? builtinGroupMembers(getCoreType?.()) : builtinProxyTargets(getCoreType?.())
             );
             /** @param {string} name */
             const fetch = (name) => /** @type {Promise<Snippets>} */ (publicContent.getSnippets(name));
-            let response = await fetch(section);
-            if (response.status !== 200) response = await fetch("top");
+            const offline = { status: 0, data: {} };
+            let response = await fetch(section).catch(() => offline);
+            if (response.status !== 200 && response.status !== 0) response = await fetch("top").catch(() => offline);
             const snippets = response.status === 200 ? response.data : {};
             const items = Object.values(snippets).map((snippet) => {
                 const body = typeof snippet.body === "string" ? snippet.body : snippet.body?.join("\n");

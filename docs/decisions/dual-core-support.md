@@ -27,6 +27,88 @@ Capability checks determine which operations are available. For example, legacy
 Clash supports Script routing mode while the packaged Mihomo does not. Pages,
 shortcuts and tray actions use the same capability policy.
 
+## Configuration compatibility
+
+The graphical editors use the selected core's outbound types, rule types,
+reserved names and group capabilities from `core-capabilities.js`. Rule targets
+include the implicit `GLOBAL`. Only an explicitly declared group can supply
+`GLOBAL` as a member of another group. Mihomo accepts a custom `GLOBAL` group.
+Legacy Clash builds its own membership. A name such as `PASS-RULE` can denote
+a built-in on Mihomo or a user-defined node on Clash.
+
+The application checks the effective profile after General TUN and Mixin
+composition. On Mihomo, a stale Script mode with usable routing rules and no
+script logic becomes Rule in the submitted payload. Active Script rules,
+Script mode requiring a script and relay groups need an explicit migration
+or the legacy core. CFW subscription scripts and JavaScript Mixins are separate
+features. On Clash, the application reports known incompatible protocols, rule
+types, dynamic groups, providers and unresolved Mihomo built-ins before applying
+the profile. The core still validates the complete configuration.
+
+Clash can use the explicit members of a group that also requests dynamic
+expansion. The application warns that Clash ignores the extra sources and
+stops when the group depends on expansion alone. Unused named rule branches
+also produce a warning. An active `SUB-RULE` needs Mihomo.
+
+Compatibility adjustments apply to the submitted payload. Mihomo needs
+`alterId` and `cipher` on VMess nodes, including inline provider payloads.
+Missing values use zero and `auto`, with an existing `alter-id` taking
+precedence over zero. Mihomo also reads case variants of the two keys.
+Clash ignores these variants. An explicit edit of either value writes that
+field with its canonical spelling. Clash needs a scalar address for each domain in
+`nameserver-policy`. A single-item list can be converted losslessly. A
+multi-address policy needs a user decision. Neither conversion rewrites the
+profile or a saved Mixin.
+
+Editing a node of the same type preserves unedited fields, including omitted
+defaults and transport options. Changing the protocol clears credentials and
+transport options from the other protocol. YAML merge keys are resolved for
+subscription parsing, graphical editing and submission.
+
+The graphical profile and rule editors patch the original YAML tokens. They
+retain comments, blank lines, quoting and line endings outside edited values.
+An inherited value can be overridden locally. Removing an inherited key or
+changing a shared anchor can require expanding an affected alias to keep
+other entries unchanged. Editors reparse the result and compare it with
+the draft before writing. If verification fails the file stays untouched
+and the draft remains open.
+
+Large sets of independent aliases can exceed the YAML parser's
+default limit. The retry allows 4096 anchors and references in total with at
+most 2,097,152 source characters of expansion. Nested alias graphs retain the
+parser's ordinary limit.
+
+The editors compare the source used for editing or merging with the file
+on disk before replacing it. If a save cannot be confirmed, the raw editor
+offers a read-only draft for copying. The rule editor can merge changes to
+independent sections. Raw rules survive unchanged unless the user edits
+them or changes a referenced target. A `SUB-RULE` names a rule
+branch, even if a group has the same name. A listener's `rule` and a rematch
+node's `target-sub-rule` also keep a branch in use. DNS server selectors such
+as `#group` follow proxy renames without changing other resolver parameters.
+In `ts://`, `tailscale://`, `et://` and `easytier://` addresses the host
+identifies a node of the corresponding type. Replacement choices respect
+that type. Cleaning references must preserve required resolver lists.
+Clash rejects these addresses in the DNS fields it parses. Fields that
+Clash ignores can remain in a shared profile.
+
+## Runtime controls
+
+General opens the Mihomo runtime panel after verifying the active controller
+version. It compares selected fields from the accepted payload and live config.
+Changing sniffing, TCP concurrency, process lookup or an individual rule affects
+the running core. Reloading the profile can reset these values. The running
+sniffer can be paused and resumed when the profile loaded it with
+`sniffer.enable`. Without the dispatcher, a successful PATCH can have no effect.
+Rule operations verify the index, type, payload, target and availability of
+the live switch before writing and read back its state afterwards.
+
+DNS and Fake-IP caches have separate operations. The host's Country.mmdb
+updater remains available. The Mihomo Geo action asks the core to update the
+databases it has enabled using its current sources. The panel displays source
+hosts and rechecks the full addresses after confirmation. A configured source
+alone cannot establish that a database is loaded.
+
 ## Shared application data
 
 Both cores receive the same CFW data directory explicitly, including in Service
@@ -49,8 +131,11 @@ packaging verify those hashes, and the explicit dependency updater changes the
 lock, notices and service allow-lists together. See
 [native dependency management](../development/native-dependencies.md).
 
-Maintaining two cores requires compatibility coverage for both implementations.
-The integration suite starts each packaged core over loopback and verifies
-configuration application and dynamic port changes. These checks complement
-the shared API tests; an identical API method name alone does not establish
-equivalent native behavior.
+The integration suite runs both packaged cores for the host platform with
+temporary homes. It verifies graphical edits against native configuration
+validation and checks controller behavior over loopback. The MRS check builds
+a real binary rule set with the bundled converter, attempts text access,
+updates an HTTP cache and its file alias, and checks real rule hits. A
+loopback CONNECT responder checks that DNS queries use a renamed selector.
+Remote protocol handshakes and privileged network changes require separate
+end-to-end tests.

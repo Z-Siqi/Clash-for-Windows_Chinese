@@ -72,3 +72,10 @@
     </div>
     <SwitchView v-bind="switchControl('hideUnselectableGroup')" />
 </div>
+<div class="item">
+    <div class="flex items-center">
+        <div>{{ labels.remoteGroupIcons() }}</div>
+        <Info>{{ labels.remoteGroupIconsHint() }}</Info>
+    </div>
+    <SwitchView v-bind="switchControl('allowRemoteGroupIcons')" />
+</div>

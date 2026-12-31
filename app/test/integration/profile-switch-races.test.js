@@ -1331,9 +1331,11 @@ test("a later complete proxy table can retire obsolete choices without writing o
     await review();
     assert.deepEqual(model.profileActivation.unrestored, selected.slice(4));
     assert.equal(reads, 3);
+    // A PUT to the former selector would pin the new automatic group.
+    // It must remain unconfirmed until the complete table arrives above.
     assert.deepEqual(
         choices,
-        selected.map(({ name }) => name)
+        selected.filter(({ name }) => name !== "automatic").map(({ name }) => name)
     );
     assert.deepEqual(fs.readFileSync(list), before);
     assert.equal(payloads.length, 1);

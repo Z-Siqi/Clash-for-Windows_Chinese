@@ -2,6 +2,7 @@
 "use strict";
 
 const { ProfileDocumentPolicy } = require("./profile-document-policy");
+const { parseProfileYaml } = require("../../../../shared/core/clash-core/profile-yaml");
 /** @typedef {import("./profile-parser-types").ParserDependencies} ParserDependencies */
 /** @typedef {import("./profile-parser-types").ProfileScript} ProfileScript */
 /** @typedef {import("./profile-parser-types").ParserRule} ParserRule */
@@ -60,7 +61,8 @@ class ProfileProcessing {
             const parserText = this.store.state.app.settings.profileParsersText;
             if (parserText)
                 try {
-                    parsers = this.yaml.parse(parserText).parsers || [];
+                    // Only explicitly configured actions can select scripts or files.
+                    parsers = parseProfileYaml(this.yaml, parserText, { merge: false }).parsers || [];
                 } catch (_error) {
                     /* Malformed optional parser settings leave the downloaded profile untransformed. */
                 }
@@ -75,7 +77,7 @@ class ProfileProcessing {
                 if (parser.file) {
                     const fileContent = await this.fs.promises.readFile(parser.file, "utf-8");
                     if (/\.ya?ml$/.test(parser.file)) {
-                        result = this.#documents.mergeProfileYaml(result, this.yaml.parse(fileContent), {
+                        result = this.#documents.mergeProfileYaml(result, parseProfileYaml(this.yaml, fileContent), {
                             yaml: this.yaml,
                             cloneDeep: this.cloneDeep,
                             reduce: this.reduce,
@@ -90,7 +92,10 @@ class ProfileProcessing {
                     }
                 }
                 if (parser.yaml) {
-                    result = this.#documents.mergeProfileYaml(result, parser.yaml, {
+                    const declarative = Object.hasOwn(parser.yaml, "<<")
+                        ? parseProfileYaml(this.yaml, this.yaml.stringify(parser.yaml))
+                        : parser.yaml;
+                    result = this.#documents.mergeProfileYaml(result, declarative, {
                         yaml: this.yaml,
                         cloneDeep: this.cloneDeep,
                         reduce: this.reduce,

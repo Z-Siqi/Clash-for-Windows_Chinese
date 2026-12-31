@@ -2,6 +2,7 @@
 "use strict";
 
 const { normalizeCoreType, CORE_TYPES } = require("../../../shared/core/clash-core/core-selection");
+const { applyMihomoTunOptions, mihomoTunOptions } = require("../../core/network/mihomo-tun");
 
 const BASE_FAKE_IP_FILTERS = [
     "+.stun.*.*",
@@ -60,12 +61,18 @@ class TunConfigBuilder {
             },
             tun: {
                 enable: true,
-                stack: ["gvisor", "system"][stackType],
+                stack: stackType === 1 ? "system" : "gvisor",
                 "auto-route": true,
                 "dns-hijack": dnsHijacks
             }
         };
 
+        if (normalizeCoreType(coreType) === CORE_TYPES.MIHOMO)
+            applyMihomoTunOptions(
+                config,
+                mihomoTunOptions(settings.mihomoTun),
+                platform === "linux" && settings.mihomoAutoRedirect === true
+            );
         if (isAutoDetectInterface) config.tun["auto-detect-interface"] = true;
         else config["interface-name"] = interfaceName;
 

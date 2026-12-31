@@ -109,14 +109,17 @@ const flag = schema.tuple([schema.boolean]);
 const home = schema.record({ home: schema.string });
 const profileHome = schema.record({ home: schema.string, profilesPath: schema.string });
 const profileFile = schema.record({ home: schema.string, profilesPath: schema.string, time: schema.string });
-// Records normally allow additional fields. A conditional read must never
-// accompany an edit, a download or a different file operation.
+const sourceDigest = schema.validator("SHA-256", (value) => typeof value === "string" && /^[0-9a-f]{64}$/.test(value));
+// Records normally allow extra fields. Bind each condition to its own
+// operation so it cannot be silently ignored by another handler.
 /** @param {Record<string, import("./schema").Validator>} operations */
-function profileFileOperation(operations) {
+function fileOperation(operations) {
     const valid = schema.operation(operations);
     return schema.validator(valid.description, (value) => {
         if (!valid(value)) return false;
         const [operation, request] = /** @type {[string,Record<string,unknown>]} */ (value);
+        if (request.expectedDigest !== undefined && operation !== "write-profile" && operation !== "write")
+            return false;
         return (
             request.review === undefined ||
             (operation === "read-profile" &&
@@ -467,9 +470,7 @@ const IPC_DEFINITIONS = Object.freeze({
                 id: schema.positiveId,
                 url: schema.string,
                 headersString: schema.optional(schema.string),
-                headersDigest: schema.optional(
-                    schema.validator("SHA-256", (value) => typeof value === "string" && /^[0-9a-f]{64}$/.test(value))
-                ),
+                headersDigest: schema.optional(sourceDigest),
                 time: schema.optional(schema.string),
                 home: schema.string,
                 language: schema.optional(schema.oneOf(0, 1))
@@ -478,7 +479,7 @@ const IPC_DEFINITIONS = Object.freeze({
     ),
     "profile-download-cancel": send(schema.tuple([schema.positiveId])),
     "profile-files": invoke(
-        profileFileOperation({
+        fileOperation({
             "open-directory": schema.tuple([profileHome]),
             watch: schema.tuple([profileHome]),
             "stop-watch": schema.tuple([profileHome]),
@@ -489,15 +490,7 @@ const IPC_DEFINITIONS = Object.freeze({
                     home: schema.string,
                     profilesPath: schema.string,
                     time: schema.string,
-                    review: schema.optional(
-                        schema.union(
-                            schema.oneOf(true),
-                            schema.validator(
-                                "SHA-256",
-                                (value) => typeof value === "string" && /^[0-9a-f]{64}$/.test(value)
-                            )
-                        )
-                    )
+                    review: schema.optional(schema.union(schema.oneOf(true), sourceDigest))
                 })
             ]),
             ...Object.fromEntries(
@@ -511,6 +504,7 @@ const IPC_DEFINITIONS = Object.freeze({
                     profilesPath: schema.string,
                     time: schema.string,
                     editId: schema.optional(schema.positiveId),
+                    expectedDigest: schema.optional(sourceDigest),
                     source: schema.string
                 })
             ]),
@@ -558,12 +552,7 @@ const IPC_DEFINITIONS = Object.freeze({
                         schema.record({
                             index: schema.integer,
                             entry: schema.optional(schema.object),
-                            sourceDigest: schema.optional(
-                                schema.validator(
-                                    "SHA-256",
-                                    (value) => typeof value === "string" && /^[0-9a-f]{64}$/.test(value)
-                                )
-                            ),
+                            sourceDigest: schema.optional(sourceDigest),
                             downloadTime: schema.optional(schema.string)
                         })
                     )
@@ -573,12 +562,16 @@ const IPC_DEFINITIONS = Object.freeze({
         })
     ),
     "provider-file": invoke(
-        schema.operation({
+        fileOperation({
             ...Object.fromEntries(
-                ["read", "open"].map((name) => [
+                ["read", "open", "reveal"].map((name) => [
                     name,
                     schema.tuple([
-                        schema.record({ home: schema.string, kind: schema.oneOf("proxy", "rule"), name: schema.string })
+                        schema.record({
+                            home: schema.string,
+                            kind: schema.oneOf("proxy", "rule"),
+                            name: schema.string
+                        })
                     ])
                 ])
             ),
@@ -587,6 +580,7 @@ const IPC_DEFINITIONS = Object.freeze({
                     home: schema.string,
                     kind: schema.oneOf("proxy", "rule"),
                     name: schema.string,
+                    expectedDigest: schema.optional(sourceDigest),
                     source: schema.string
                 })
             ]),
@@ -649,7 +643,9 @@ const IPC_DEFINITIONS = Object.freeze({
     "wlan-status-listen-error": event(text),
     "wlan-status-wanted": invoke(none),
     "break-connections": event(text),
-    "persist-selected-proxy": event(schema.union(none, schema.tuple([proxyName, proxyName])))
+    "persist-selected-proxy": event(
+        schema.union(none, schema.tuple([proxyName, schema.union(proxyName, schema.oneOf(null))]))
+    )
 });
 
 class IpcContract {

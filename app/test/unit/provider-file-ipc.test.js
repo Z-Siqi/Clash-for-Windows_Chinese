@@ -68,6 +68,32 @@ function harness(t, getLanguage, filesystem = fs, selectDialog) {
     };
 }
 
+test("a provider refresh or another editor cannot be overwritten by an old text draft", async (t) => {
+    const host = harness(t);
+    if (!globalThis.crypto) globalThis.crypto = require("node:crypto").webcrypto;
+    const { createProviderFileClient } = require("../../main/src/renderer/core/native/provider-file-client");
+    const { assertIpcMessage } = require("../../main/src/shared/core/ipc/contracts");
+    const client = createProviderFileClient({
+        ipcRenderer: {
+            invoke: (channel, ...args) => {
+                assertIpcMessage(channel, "invoke", args);
+                return host.handler(host.event, ...args);
+            }
+        },
+        getHome: () => host.home
+    });
+    const original = await client.read("proxy", "cached");
+    fs.writeFileSync(host.target, "proxies: [refreshed]");
+    await assert.rejects(client.write("proxy", "cached", "old draft", original), /Provider file operation failed/);
+    const refreshed = await client.read("proxy", "cached");
+    assert.equal(refreshed, "proxies: [refreshed]");
+    await client.write("proxy", "cached", "proxies: [new]", refreshed);
+    assert.equal(fs.readFileSync(host.target, "utf8"), "proxies: [new]");
+    await assert.rejects(client.write("proxy", "cached", "other draft", refreshed));
+    assert.equal(fs.readFileSync(host.target, "utf8"), "proxies: [new]");
+    assert.deepEqual(fs.readdirSync(path.dirname(host.target)), [path.basename(host.target)]);
+});
+
 test("provider files resolve active names and fixed hashes without accepting caller paths", async (t) => {
     const host = harness(t),
         request = { home: host.home, kind: "proxy", name: "cached", path: "unrelated" };
@@ -309,4 +335,86 @@ test("a cache reveal delayed by metadata cannot outlive its authorized main fram
     gate.resolve();
     assert.equal((await revealing).ok, false);
     assert.deepEqual(host.calls, []);
+});
+
+test("MRS local files, hashed HTTP caches and aliases never enter text or external edit operations", async (t) => {
+    const host = harness(t);
+    const cached = `providers/rule/${host.hash}.yaml`;
+    const bytes = Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0, 0xff]);
+    const rules = {
+        local: { type: "file", path: "local.data", format: "mrs" },
+        remote: { type: "http", path: cached, format: "MRS" },
+        alias: { type: "file", path: "./" + cached },
+        inherited: { path: "inherited", "<<": [{ format: "mrs" }, { format: "text" }] }
+    };
+    host.providers["rule-providers"] = rules;
+    for (const [name, provider] of Object.entries(rules)) {
+        const file = path.join(host.home, provider.path);
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, bytes);
+        host.select([file]);
+        const request = { home: host.home, kind: "rule", name, format: "yaml", source: "payload: []" };
+        for (const operation of ["read", "write", "open"]) {
+            assert.equal((await host.handler(host.event, operation, request)).ok, false, `${operation} ${name}`);
+            assert.deepEqual(fs.readFileSync(file), bytes);
+        }
+    }
+    assert.deepEqual(host.calls, []);
+    assert.equal(
+        (await host.handler(host.event, "reveal", { home: host.home, kind: "rule", name: "remote" })).ok,
+        true
+    );
+    assert.deepEqual(host.calls, [path.join(host.home, cached)]);
+});
+
+test("stale format metadata cannot overwrite an MRS cache even through a different provider kind", async (t) => {
+    const host = harness(t);
+    const bytes = Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 1, 2, 3]);
+    fs.writeFileSync(host.target, bytes);
+    const request = { home: host.home, kind: "proxy", name: "cached", source: "not binary" };
+    for (const operation of ["read", "write", "open"]) {
+        assert.equal((await host.handler(host.event, operation, request)).ok, false);
+        assert.deepEqual(fs.readFileSync(host.target), bytes);
+    }
+});
+
+test("a provider read inspects the same bytes it decodes and rechecks the active format at completion", async (t) => {
+    for (const stale of [true, false]) {
+        let opened = 0;
+        const host = harness(t, undefined, {
+            ...fs,
+            promises: {
+                ...fs.promises,
+                async open(...args) {
+                    opened++;
+                    const handle = await fs.promises.open(...args);
+                    const read = handle.read.bind(handle);
+                    handle.read = async (...options) => {
+                        const result = await read(...options);
+                        if (stale) host.providers["rule-providers"] = { binary: { format: "mrs", path: host.target } };
+                        return result;
+                    };
+                    return handle;
+                }
+            }
+        });
+        if (!stale) fs.writeFileSync(host.target, Buffer.from([0x28, 0xb5, 0x2f, 0xfd]));
+        const response = await host.handler(host.event, "read", { home: host.home, kind: "proxy", name: "cached" });
+        assert.equal(opened, 1);
+        assert.equal(response.ok, false);
+        assert.equal(response.value, undefined);
+    }
+});
+
+test("switching the same provider path to MRS during consent blocks publication", async (t) => {
+    const host = harness(t, undefined, fs, async (_window, options) => {
+        host.providers["rule-providers"].one.format = "mrs";
+        return { canceled: false, filePaths: [options.defaultPath] };
+    });
+    const file = path.join(host.home, "rules.data");
+    fs.writeFileSync(file, "before");
+    host.providers["rule-providers"] = { one: { path: "rules.data", format: "yaml" } };
+    const request = { home: host.home, kind: "rule", name: "one", source: "after" };
+    assert.equal((await host.handler(host.event, "write", request)).ok, false);
+    assert.equal(fs.readFileSync(file, "utf8"), "before");
 });

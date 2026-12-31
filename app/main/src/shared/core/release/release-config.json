@@ -7,6 +7,7 @@
   "repository": "Z-Siqi/Clash-for-Windows_Chinese",
   "updateBranch": "main",
   "subscriptionUserAgent": "Mihomo.ClashforWindows/Optimize",
+  "legacySubscriptionUserAgent": "ClashforWindows/Optimize",
   "publishedTargets": [
     { "target": "win-x64", "format": "legacy" },
     { "target": "win-x64", "format": "portable" },

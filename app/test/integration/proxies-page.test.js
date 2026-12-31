@@ -1,6 +1,7 @@
 "use strict";
 
 const { mountView } = require("../fixtures/mount-view");
+const { rendererComponents } = require("../fixtures/renderer-components");
 
 const { homeWorkflow, homeProvider } = require("../fixtures/home-workflow");
 const { homePage } = require("../fixtures/home-page");
@@ -16,6 +17,7 @@ const { createProxiesPage } = require("../../main/src/renderer/features/proxies/
 const { rendererPath } = require("../fixtures/renderer-harness");
 const { assertRendererComposition } = require("../fixtures/assert-renderer-composition");
 const { createTranslator } = require("../../main/src/shared/core/i18n/language");
+const { mergeSettings } = require("../../main/src/shared/features/settings/settings-defaults");
 const { createProvidersPage } = require("../../main/src/renderer/features/providers/page");
 const { createAppMutations } = require("../../main/src/renderer/features/application-state/mutations");
 
@@ -131,6 +133,122 @@ test("retained Proxies instances refresh after configuration apply and provider 
     api.updateProxyProvider = async () => ({ status: 500, data: {} });
     await providerPage.methods.handleProviderUpdate.call(providers, 0);
     assert.equal(store.state.app.proxyRefreshTimes, 1);
+});
+
+test("entering Proxies checks nested groups once and repairs every visible reference without expanding sections", async (t) => {
+    const url = "http://127.0.0.1:8080/check";
+    const state = {
+        settings: { proxyCore: "mihomo", latencyUrl: url, latencyTimeout: 1800, proxyOrder: 1 },
+        mode: "rule",
+        profileRefreshTimes: 0,
+        proxyRefreshTimes: 0,
+        clashAxiosFlyingRequestCount: 0
+    };
+    const store = Vuex.createStore({ modules: { app: { state } } });
+    const proxies = {
+        GLOBAL: { type: "Selector", all: ["Parent", "Backup", "Inner", "Balance", "Other"] },
+        Parent: { type: "Selector", now: "Inner", all: ["node", "Inner", "Balance", "provider-node"] },
+        Backup: { type: "Fallback", now: "Inner", all: ["node", "Inner"] },
+        Inner: { type: "URLTest", now: "node", all: ["node"], alive: false, history: [{ delay: 0 }] },
+        Balance: { type: "LoadBalance", all: ["node"], history: [] },
+        Other: { type: "Selector", all: ["node"] },
+        node: { type: "Http", alive: true, history: [{ delay: 40 }] }
+    };
+    const calls = [];
+    let finish, poll;
+    const pending = new Promise((resolve) => {
+        finish = resolve;
+    });
+    const api = {
+        isReady: () => true,
+        getProxies: async () => ({ data: { proxies } }),
+        getProxyProviders: async () => ({
+            data: {
+                providers: {
+                    fixture: { name: "fixture", proxies: [{ name: "provider-node", history: [{ delay: 0 }] }] }
+                }
+            }
+        }),
+        async testProxyDelay(name, { params }, provider) {
+            calls.push([name, params, provider?.name]);
+            await pending;
+            if (provider) return { status: 504, data: {} };
+            const delay = name === "Inner" ? 12 : 0;
+            proxies[name].history = [{ delay }];
+            proxies[name].alive = delay > 0;
+            if (!delay) throw Object.assign(Error("unreachable"), { response: { status: 503 } });
+            return { data: { delay } };
+        }
+    };
+    const page = createPage({
+        scheduler: {
+            add(fn) {
+                poll = fn;
+                return "timer";
+            },
+            stop() {}
+        },
+        CancelToken: require("../../main/node_modules/axios").CancelToken
+    });
+    const view = mountView(
+        {
+            ...page,
+            computed: { ...page.computed, clashApi: () => api, settings: () => store.state.app.settings },
+            methods: { ...page.methods, getMode: async () => {} }
+        },
+        { provide: homeProvider(), store }
+    );
+    t.after(() => view.unmount());
+    const vm = view.vm;
+    const enter = async () => {
+        let entered;
+        page.beforeRouteEnter({}, {}, (hook) => {
+            entered = hook(vm);
+        });
+        await entered;
+    };
+    await enter();
+    assert.deepEqual(calls, [
+        ["Inner", { timeout: 1800, url }, undefined],
+        ["Balance", { timeout: 1800, url }, undefined],
+        ["provider-node", { timeout: 1800, url }, "fixture"]
+    ]);
+    assert.deepEqual(vm.showSecIdxs, []);
+    await poll();
+    vm.showSecIdxs = [0, 1];
+    vm.hideTimeoutSecNames = ["Parent"];
+    await Vue.nextTick();
+    const selected = () => view.findAll(".proxy-item.selected");
+    assert.equal(selected().length, 2);
+    assert.deepEqual(vm.errorIndexes, []);
+    assert.equal(view.findAll(".proxy-item.selected .offline").length, 0);
+    assert.ok(selected().every((node) => node.get(".time").text() === "- ms" && node.element.style.display !== "none"));
+    finish();
+    await new Promise(setImmediate);
+    assert.deepEqual(vm.errorIndexes, []);
+    assert.ok(
+        selected().every((node) => node.get(".time.online").text() === "12 ms" && !node.find(".offline").exists())
+    );
+    const members = (name) => vm.proxyInMode.find((group) => group.name === name).data.all;
+    assert.deepEqual(
+        members("Parent").map((row) => row.name),
+        ["Inner", "node", "Balance", "provider-node"]
+    );
+    assert.deepEqual(
+        members("Backup").map((row) => row.name),
+        ["node", "Inner"]
+    );
+    assert.equal(members("Parent")[2].latency, 0);
+    assert.equal(members("Parent")[2].alive, false);
+    assert.equal(members("Parent")[3].latency, 0);
+    await poll();
+    assert.equal(calls.length, 3);
+    assert.equal(members("Parent")[0].latency, "12 ms");
+    page.beforeRouteLeave.call(vm, {}, {}, () => {});
+    proxies.Inner.history = [{ delay: 0 }];
+    proxies.Inner.alive = false;
+    await enter();
+    assert.equal(calls.filter(([name]) => name === "Inner").length, 2);
 });
 
 test("Proxies polling across suspend and the Home wake probe defers only the transient read warning", async (t) => {
@@ -313,7 +431,10 @@ async function mountProxySelection(locale, selectProxy) {
         getProxyProviders: async () => ({ data: { providers: {} } }),
         selectProxy
     };
-    const page = createPage({ getLanguage: () => createTranslator(locale) });
+    const page = createPage({
+        getLanguage: () => createTranslator(locale),
+        Navigator: rendererComponents({ locale }).navigator
+    });
     const view = mountView(
         {
             ...page,
@@ -324,6 +445,7 @@ async function mountProxySelection(locale, selectProxy) {
             store,
             plugins: [(app) => (app.config.errorHandler = () => errors.push("vue"))],
             globals: {
+                $removeEmoji: (text) => text,
                 async $alert(options) {
                     alerts.push(options);
                     throw Error("dismissed");
@@ -336,6 +458,97 @@ async function mountProxySelection(locale, selectProxy) {
     const click = () => view.findAll(".proxy-item")[1].trigger("click");
     return { view, home, page, click, alerts, errors, effects };
 }
+
+test("Mini List Width changes only the expanded navigator and leaves the legacy proxy grid intact", async (t) => {
+    const style = document.createElement("style");
+    style.textContent = fs.readFileSync(
+        path.join(__dirname, "../../main/src/renderer/styles/features/proxies/proxies-page.css"),
+        "utf8"
+    );
+    document.head.append(style);
+    t.after(() => style.remove());
+    const { view, errors } = await mountProxySelection(1);
+    const grid = () => {
+        const list = window.getComputedStyle(view.get(".proxy-list").element);
+        assert.equal(list.marginLeft, "30px");
+        assert.equal(list.marginRight, "20px");
+    };
+    for (const width of [undefined, "156"]) {
+        view.vm.settings.proxyMiniListWidth = width;
+        await Vue.nextTick();
+        const navigator = view.get(".main-proxy-navigator");
+        assert.equal(navigator.element.style.width, "20px");
+        assert.equal(navigator.text(), "A");
+        grid();
+        await navigator.get(".item").trigger("mouseover");
+        assert.equal(navigator.element.style.width, (width || "100") + "px");
+        assert.equal(navigator.text(), "Auto");
+        grid();
+        await navigator.trigger("mouseleave");
+        assert.equal(navigator.element.style.width, "20px");
+        grid();
+    }
+    view.vm.settings.proxyMiniListWidth = "0";
+    await Vue.nextTick();
+    assert.equal(view.find(".main-proxy-navigator").exists(), false);
+    grid();
+    assert.deepEqual(errors, []);
+});
+
+test("group icons follow live settings, failures, hidden groups and GLOBAL members in both languages", async () => {
+    for (const locale of [0, 1]) {
+        const labels = createTranslator(locale);
+        const { view, errors } = await mountProxySelection(locale);
+        const { vm } = view;
+        const auto = vm.proxies.find((group) => group.name === "Auto");
+        const url = "https://icons.example.test/auto.png";
+        vm.$store.state.app.settings = mergeSettings();
+        auto.data.icon = url;
+        vm.proxies.push({
+            name: "GLOBAL",
+            data: { type: "Selector", now: "Auto", all: [{ name: "Auto", alive: true, latency: -1 }] }
+        });
+        await Vue.nextTick();
+        const remote = view.get(".proxy-section-name img.group-icon");
+        assert.equal(remote.attributes("src"), url);
+        assert.equal(remote.attributes("crossorigin"), "anonymous");
+        assert.equal(remote.attributes("referrerpolicy"), "no-referrer");
+        await remote.trigger("error");
+        assert.equal(view.get(".icon-status").attributes("aria-label"), labels.profileIconFailure());
+        for (const mode of ["rule", "global"]) {
+            vm.$store.state.app.mode = mode;
+            vm.settings.allowRemoteGroupIcons = false;
+            await Vue.nextTick();
+            const name = mode === "rule" ? ".proxy-section-name" : ".proxy-item .item-name";
+            assert.ok(view.get(name).text().includes("Auto"));
+            assert.equal(view.find(".group-icon, .icon-status, [role=img]").exists(), false);
+            vm.settings.allowRemoteGroupIcons = true;
+            await Vue.nextTick();
+            assert.equal(view.get(name + " img.group-icon").attributes("src"), url);
+        }
+        vm.settings.allowRemoteGroupIcons = false;
+        await Vue.nextTick();
+        assert.equal(view.find(".group-icon").exists(), false);
+        vm.$store.state.app.mode = "rule";
+        auto.data.icon = "http://icons.example.test/insecure.png";
+        await Vue.nextTick();
+        assert.equal(view.find(".group-icon").exists(), false);
+        auto.data.icon = "data:image/png;base64,YQ==";
+        await Vue.nextTick();
+        assert.equal(view.get("img.group-icon").attributes("src"), auto.data.icon);
+        auto.data.icon = "🍀";
+        await Vue.nextTick();
+        assert.equal(view.get(".proxy-section-name .group-icon").text(), "🍀");
+        vm.$store.state.app.mode = "global";
+        await Vue.nextTick();
+        assert.equal(view.get(".proxy-item .group-icon").text(), "🍀");
+        auto.data.hidden = true;
+        await Vue.nextTick();
+        assert.equal(view.find(".group-icon").exists(), false);
+        assert.deepEqual(errors, []);
+        view.unmount();
+    }
+});
 
 test("a proxy click reports only the unconfirmed choice in the active language, without changing selection", async () => {
     for (const locale of [0, 1]) {

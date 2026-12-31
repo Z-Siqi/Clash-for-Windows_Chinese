@@ -68,6 +68,69 @@ function harness(overrides = {}) {
     };
 }
 
+test("only intentional automatic choices restore on compatible Mihomo groups", async () => {
+    for (const [core, type, currentType, expected] of [
+        ["mihomo", "url-test", "URLTest", true],
+        ["mihomo", "fallback", "Fallback", true],
+        ["clash", "fallback", "Fallback", false],
+        ["mihomo", "select", "Selector", false],
+        ["mihomo", "load-balance", "LoadBalance", false]
+    ]) {
+        const h = harness();
+        const selected = [{ name: "Auto", now: "manual", fixed: true }];
+        h.input.settings.proxyCore = core;
+        h.input.profiles.files[0].selected = selected;
+        h.deps.readProfileSource = async () =>
+            yaml.stringify({
+                "proxy-groups": [{ name: "Auto", type, proxies: ["fast", "manual"] }]
+            });
+        h.deps.clashApi.getProxies = async () => ({
+            status: 200,
+            data: {
+                proxies: {
+                    GLOBAL: { type: "Selector", name: "GLOBAL" },
+                    Auto: { type: currentType, name: "Auto", now: "fast", fixed: "", all: ["fast", "manual"] }
+                }
+            }
+        });
+        assert.equal((await h.apply(h.input)).success, true);
+        assert.deepEqual(
+            h.calls.filter(([op]) => op === "select"),
+            expected ? [["select", "Auto", "manual"]] : []
+        );
+        assert.deepEqual(selected, [{ name: "Auto", now: "manual", fixed: true }]);
+    }
+});
+
+test("manual pins stay pending without a matching live Mihomo automatic group", async () => {
+    for (const live of [undefined, { type: "Selector" }, { type: "URLTest" }, { type: "Fallback", fixed: "" }]) {
+        const h = harness();
+        const choice = { name: "Auto", now: "manual", fixed: true };
+        h.input.settings.proxyCore = "mihomo";
+        h.input.profiles.files[0].selected = [choice];
+        h.deps.readProfileSource = async () =>
+            yaml.stringify({
+                "proxy-groups": [{ name: "Auto", type: "url-test", proxies: ["fast", "manual"] }]
+            });
+        h.deps.clashApi.getProxies = async () => ({
+            status: live ? 200 : 503,
+            data: {
+                proxies: {
+                    GLOBAL: { name: "GLOBAL", type: "Selector" },
+                    Auto: { name: "Auto", now: "fast", all: ["fast", "manual"], ...live }
+                }
+            }
+        });
+        const result = await h.apply(h.input);
+        assert.deepEqual(result.warnings, [createTranslator(1).profileGroupWarning()]);
+        assert.deepEqual(
+            h.calls.filter(([op]) => op === "select"),
+            []
+        );
+        assert.deepEqual(h.input.profiles.files[0].selected, [choice]);
+    }
+});
+
 test("profile applies overrides, restores all groups then mode and stops TAP", async () => {
     const h = harness();
     h.input.profiles.files[0].selected = [
@@ -89,6 +152,245 @@ test("profile applies overrides, restores all groups then mode and stops TAP", a
     assert.equal(h.calls[0][1].ipv6, false);
     assert.equal(h.calls[0][2].timeout, 60000);
     assert.equal(h.calls[1][1].ipv6, undefined);
+});
+
+test("a stale Script mode without script logic runs the declared rules on Mihomo without editing the source", async () => {
+    const source = "mode: script\nrules: ['MATCH,DIRECT']";
+    for (const proxyCore of ["clash", "mihomo"]) {
+        const h = harness({ readProfileSource: async () => source });
+        h.input.settings = { proxyCore };
+        const result = await h.apply(h.input);
+        assert.equal(result.success, true);
+        assert.equal(h.calls[0][1].mode, proxyCore === "clash" ? "script" : "rule");
+        assert.deepEqual(h.calls[0][1].rules, ["MATCH,DIRECT"]);
+        assert.equal(result.warnings?.length ?? 0, proxyCore === "clash" ? 0 : 1);
+        assert.equal(yaml.parse(source).mode, "script");
+    }
+});
+
+test("compatibility checks the effective configuration before Core or system operations and reports only safe fields", async () => {
+    for (const [proxyCore, config, expected] of [
+        ["mihomo", { mode: "script", script: { code: "private-text" } }, /Script/],
+        ["mihomo", { rules: ["SCRIPT,private-text,DIRECT"] }, /Script/],
+        ["mihomo", { rules: ["script,private-text,DIRECT"] }, /Script/],
+        ["mihomo", { "proxy-groups": [{ name: "private-text", type: "relay" }] }, /dialer-proxy/],
+        ["mihomo", { rules: ["UID,1000,DIRECT"] }, /Linux/],
+        ["mihomo", { proxies: [{ type: "ss", cipher: "dummy" }] }, /Shadowsocks/],
+        ["clash", { proxies: [{ type: "ss", cipher: "2022-blake3-aes-128-gcm" }] }, /Shadowsocks/],
+        ["clash", { proxies: [{ type: "ss", cipher: "chacha20" }] }, /Shadowsocks/],
+        ["clash", { proxies: [{ type: "vmess", cipher: "aes-128-cfb" }] }, /VMess/],
+        ["clash", { proxies: [{ type: "vless", network: "grpc", tls: false }] }, /TLS/],
+        ["clash", { proxies: [{ type: "vmess", network: "h2" }] }, /TLS/],
+        ["clash", { proxies: [{ type: "vless", uuid: "private-text" }] }, /UUID/],
+        ["clash", { dns: { enable: true, nameserver: ["ts://private-text"] } }, /Tailscale/],
+        ["clash", { dns: { "nameserver-policy": { "test.example": "et://private-text" } } }, /EasyTier/],
+        ["mihomo", { "sub-rules": { branch: ["OR,((NETWORK,UDP),(UID,1000)),DIRECT"] } }, /Linux/],
+        [
+            "mihomo",
+            { "proxy-groups": [{ name: "private-text", type: "select", "include-all-providers": true }] },
+            /include-all-providers/
+        ],
+        ["clash", { proxies: [{ name: "private-text", type: "hysteria2" }] }, /hysteria2/],
+        ["clash", { "rule-providers": { "private-text": { format: "mrs" } } }, /MRS/],
+        ["clash", { rules: ["DOMAIN-WILDCARD,private-text,DIRECT"] }, /DOMAIN-WILDCARD/],
+        ["clash", { rules: ["DOMAIN,private-text,PASS-RULE"] }, /PASS-RULE/],
+        [
+            "clash",
+            { "proxy-groups": [{ name: "private-text", proxies: ["REJECT-DROP", "COMPATIBLE"] }] },
+            /REJECT-DROP, COMPATIBLE/
+        ],
+        ["clash", { "proxy-groups": [{ "include-all": true }] }, /include-all/]
+    ]) {
+        const h = harness({ platform: "win32" });
+        h.input.mixinEnabled = true;
+        h.input.settings = { proxyCore, mixinText: yaml.stringify({ mixin: config }) };
+        const result = await h.apply(h.input);
+        assert.equal(result.coreState, "not-submitted");
+        assert.match(result.message, expected);
+        assert.doesNotMatch(result.message, /private-text/);
+        assert.deepEqual(h.calls, []);
+    }
+});
+
+test("Mihomo checks domain filters and Linux route sets against providers in the final Mixin", async () => {
+    const { reviewCompatibility } = require("../../main/src/renderer/features/profiles/profile-compatibility");
+    const rules = {
+        office: { type: "inline", behavior: "ipcidr", payload: ["10.0.0.0/8"] },
+        site: { type: "inline", behavior: "domain", payload: ["example.test"] }
+    };
+    const tun = { enable: true, "auto-redirect": true, "auto-route": true, "route-address-set": ["office"] };
+    const dns = {
+        enable: true,
+        "enhanced-mode": "fake-ip",
+        "fake-ip-filter-mode": "rule",
+        "fake-ip-filter": ["RULE-SET,site, real-ip", "MATCH,fake-ip"]
+    };
+    const review = (extra = {}, platform = "linux") =>
+        reviewCompatibility({ tun, dns, "rule-providers": rules, ...extra }, "mihomo", platform, createTranslator(1));
+    assert.deepEqual(review().errors, []);
+    assert.match(review({ tun: { ...tun, "auto-route": false } }).errors.join(" "), /auto-route/i);
+    assert.match(review({ tun: { ...tun, "auto-route": undefined } }).errors.join(" "), /auto-route/i);
+    assert.match(
+        review({ tun: { ...tun, "route-exclude-address-set": ["site"] } }).errors.join(" "),
+        /route-address-set/
+    );
+    assert.match(
+        review({ dns: { ...dns, "fake-ip-filter": ["RULE-SET,office,real-ip"] } }).errors.join(" "),
+        /Fake-IP/
+    );
+    assert.deepEqual(review({ tun: { ...tun, "route-address-set": ["missing"] } }, "win32").errors, []);
+    assert.deepEqual(review({ tun: { ...tun, enable: false, "route-address-set": ["missing"] } }).errors, []);
+    const h = harness({ readProfileSource: async () => yaml.stringify({ tun, dns, "rule-providers": rules }) });
+    h.input.mixinEnabled = true;
+    h.input.settings = {
+        proxyCore: "mihomo",
+        mixinText: yaml.stringify({ mixin: { "rule-providers": { site: rules.site } } })
+    };
+    const denied = await h.apply(h.input);
+    assert.equal(denied.coreState, "not-submitted");
+    assert.match(denied.message, /route-address-set/);
+    assert.deepEqual(h.calls, []);
+});
+
+test("Clash converts only singleton DNS policies for submission and warns about ignored network fields", async () => {
+    const { reviewCompatibility } = require("../../main/src/renderer/features/profiles/profile-compatibility");
+    const config = {
+        tun: { enable: true, "strict-route": true },
+        dns: {
+            enable: true,
+            nameserver: ["127.0.0.1"],
+            "respect-rules": true,
+            "proxy-server-nameserver": ["ts://private-text"],
+            "direct-nameserver": ["easytier://private-text"],
+            "proxy-server-nameserver-policy": { "private.test": "et://private-text" },
+            "nameserver-policy": { "private.example": ["127.0.0.2"], "plain.example": "127.0.0.1" }
+        }
+    };
+    const original = structuredClone(config);
+    const result = reviewCompatibility(config, "clash", "win32", createTranslator(1));
+    assert.deepEqual(result.errors, []);
+    assert.deepEqual(result.config.dns["nameserver-policy"], {
+        "private.example": "127.0.0.2",
+        "plain.example": "127.0.0.1"
+    });
+    assert.match(result.warnings.join(" "), /respect-rules/);
+    assert.match(result.warnings.join(" "), /strict-route/);
+    assert.doesNotMatch(result.warnings.join(" "), /private\.|private-text|127\.0\.0/);
+    assert.deepEqual(config, original);
+    config.dns["nameserver-policy"]["private.example"].push("127.0.0.3");
+    const h = harness({ readProfileSource: async () => yaml.stringify(config) });
+    h.input.settings.proxyCore = "clash";
+    const resultOld = await h.apply(h.input);
+    assert.equal(resultOld.coreState, "not-submitted");
+    assert.match(resultOld.message, /nameserver-policy/);
+    assert.deepEqual(h.calls, []);
+    assert.equal(reviewCompatibility(config, "mihomo", "win32", createTranslator(1)).config, config);
+});
+
+test("Mihomo supplies missing VMess defaults after Mixin without modifying the original or explicit values", async () => {
+    const { reviewCompatibility } = require("../../main/src/renderer/features/profiles/profile-compatibility");
+    const first = { name: "node", type: "vmess", uuid: "custom" };
+    const second = { ...first, name: "explicit", alterId: 42, cipher: "aes-128-gcm" };
+    const lower = { ...first, name: "lower", alterid: 8, cipher: "auto" };
+    const blank = { ...first, name: "blank", alterID: 7, Cipher: null };
+    const upper = { ...first, name: "upper", AlterID: 3, CIPHER: "NONE" };
+    const original = {
+        proxies: [first, second, lower, blank, upper],
+        "proxy-providers": { local: { type: "inline", payload: [{ ...first, "alter-id": 3, cipher: "" }] } }
+    };
+    const snapshot = structuredClone(original);
+    const { config, warnings } = reviewCompatibility(original, "mihomo", "win32", createTranslator(1));
+    assert.deepEqual(original, snapshot);
+    assert.deepEqual(config.proxies, [
+        { ...first, alterId: 0, cipher: "auto" },
+        second,
+        lower,
+        { ...blank, cipher: "auto" },
+        upper
+    ]);
+    const legacy = reviewCompatibility(
+        { proxies: [{ ...upper, uuid: "00000000-0000-4000-8000-000000000000" }] },
+        "clash",
+        "win32",
+        createTranslator(1)
+    );
+    assert.deepEqual(legacy.errors, []);
+    assert.match(legacy.warnings.join(" "), /AlterID/);
+    assert.match(legacy.warnings.join(" "), /CIPHER/);
+    assert.doesNotMatch(legacy.warnings.join(" "), /NONE|upper/);
+    assert.deepEqual(config["proxy-providers"].local.payload, [
+        { ...first, "alter-id": 3, alterId: 3, cipher: "auto" }
+    ]);
+    assert.match(warnings[0], /VMess/);
+    assert.deepEqual(reviewCompatibility(config, "mihomo", "win32", createTranslator(1)).warnings, []);
+    const h = harness();
+    h.input.mixinEnabled = true;
+    h.input.settings = { proxyCore: "mihomo", mixinText: yaml.stringify({ mixin: { proxies: [first] } }) };
+    const result = await h.apply(h.input);
+    assert.equal(result.success, true);
+    assert.equal(h.calls[0][1].proxies[0].alterId, 0);
+});
+
+test("legacy Clash keeps working transports, reports ignored options and never logs node details", async () => {
+    const node = {
+        type: "vmess",
+        name: "private-node",
+        uuid: "00000000000040008000000000000000",
+        network: "grpc",
+        tls: true,
+        "dialer-proxy": "private-proxy",
+        "reality-opts": { value: "private-data" }
+    };
+    const h = harness({ readProfileSource: async () => yaml.stringify({ proxies: [node] }) });
+    h.input.settings.proxyCore = "clash";
+    const result = await h.apply(h.input);
+    assert.equal(result.success, true);
+    assert.deepEqual(h.calls[0][1].proxies, [node]);
+    assert.match(result.warnings.join(" "), /dialer-proxy/);
+    assert.doesNotMatch(result.warnings.join(" "), /private-/);
+});
+
+test("legacy profiles can retain inactive sub-rules and explicit members alongside include-all options", async () => {
+    for (const flag of ["include-all", "include-all-proxies", "include-all-providers"]) {
+        for (const explicit of [{ proxies: ["DIRECT"] }, { use: ["local"] }, { proxies: [], use: [] }]) {
+            const config = {
+                "proxy-providers": { local: { type: "file", path: "local.yaml" } },
+                "proxy-groups": [{ name: "route", type: "select", [flag]: true, ...explicit }],
+                rules: ["MATCH,route"],
+                "sub-rules": { unused: ["NETWORK,TCP,PASS-RULE"] }
+            };
+            const h = harness({ readProfileSource: async () => yaml.stringify(config) });
+            h.input.settings.proxyCore = "clash";
+            const result = await h.apply(h.input);
+            if (!explicit.use?.length && !explicit.proxies?.length) {
+                assert.equal(result.coreState, "not-submitted");
+                assert.match(result.message, /include-all/);
+                assert.deepEqual(h.calls, []);
+                continue;
+            }
+            assert.equal(result.success, true);
+            assert.match(result.warnings.join(" "), /include-all/);
+            assert.match(result.warnings.join(" "), /sub-rules/);
+            assert.deepEqual(h.calls[0][1]["proxy-groups"], config["proxy-groups"]);
+        }
+    }
+});
+
+test("Clash accepts its own definitions of modern target names and explains the generated GLOBAL", async () => {
+    const config = {
+        proxies: [{ name: "PASS", type: "http", server: "127.0.0.1", port: 9000 }],
+        "proxy-groups": [
+            { name: "COMPATIBLE", type: "select", proxies: ["PASS"] },
+            { name: "GLOBAL", type: "select", proxies: ["COMPATIBLE"] }
+        ],
+        rules: ["MATCH,PASS"]
+    };
+    const h = harness({ readProfileSource: async () => yaml.stringify(config) });
+    h.input.settings.proxyCore = "clash";
+    const result = await h.apply(h.input);
+    assert.equal(result.success, true);
+    assert.match(result.warnings[0], /GLOBAL/);
+    assert.deepEqual(h.calls[0][1].rules, config.rules);
 });
 
 test("a saved group absent from both the applied profile and the live Core is skipped without rewriting preferences", async () => {
@@ -163,14 +465,38 @@ function changedGroup({ group = {}, live = {}, global = {}, config = {}, status 
     return h;
 }
 
+test("a former selector cannot silently pin a Mihomo automatic group even without a usable snapshot", async () => {
+    for (const type of ["url-test", "fallback"]) {
+        for (const status of [200, 503]) {
+            const h = changedGroup({
+                group: { type, proxies: ["New", "Old"] },
+                live: { type: type === "url-test" ? "URLTest" : "Fallback", fixed: "" },
+                status
+            });
+            h.input.settings.proxyCore = "mihomo";
+            const selected = structuredClone(h.input.profiles.files[0].selected);
+            const result = await h.apply(h.input);
+            assert.equal(result.success, true);
+            assert.deepEqual(result.warnings, status === 200 ? undefined : [createTranslator(1).profileGroupWarning()]);
+            assert.deepEqual(
+                h.calls.filter(([op]) => op === "select"),
+                [["select", "Other", "New"]]
+            );
+            assert.deepEqual(h.input.profiles.files[0].selected, selected);
+        }
+    }
+});
+
 test("only a confirmed obsolete choice is skipped without selecting a replacement or changing saved preferences", async () => {
     for (const setup of [
         {},
         { saved: "GLOBAL" },
         { saved: "GLOBAL", config: { "proxy-providers": {} } },
-        { group: { type: "url-test" }, live: { type: "URLTest" } }
+        { group: { type: "url-test" }, live: { type: "URLTest" }, core: "clash" },
+        { group: { type: "load-balance" }, live: { type: "LoadBalance" } }
     ]) {
         const h = changedGroup(setup);
+        h.input.settings.proxyCore = setup.core ?? "mihomo";
         const saved = structuredClone(h.input.profiles.files[0].selected);
         const result = await h.apply(h.input);
         assert.equal(result.success, true);
@@ -193,7 +519,8 @@ test("providers, incomplete snapshots and a still selectable choice retain the r
         { saved: "GLOBAL", config: { "proxy-providers": { feed: {} } } },
         { saved: "GLOBAL", global: { all: ["Old", "New"] } },
         { group: { proxies: ["New", "Old"] } },
-        { group: { type: "url-test" } },
+        { group: { type: "url-test" }, core: "clash" },
+        { group: { type: "load-balance" } },
         { live: { all: ["New", "Old"] } },
         { live: { all: [] } },
         { live: { all: ["Other"], now: "Other" } },
@@ -202,6 +529,7 @@ test("providers, incomplete snapshots and a still selectable choice retain the r
         { status: 503 }
     ]) {
         const h = changedGroup(setup);
+        h.input.settings.proxyCore = setup.core ?? "mihomo";
         const result = await h.apply(h.input);
         assert.deepEqual(result.warnings, [createTranslator(1).profileGroupWarning()], JSON.stringify(setup));
         assert.deepEqual(
@@ -255,6 +583,7 @@ test("a group replaced by a plain node requires the same recognized type on disk
         ["anytls", "AnyTLS", true],
         ["hysteria2", "Hysteria2", true],
         ["wireguard", "WireGuard", true],
+        ["wireguard", "Wireguard", true],
         ["tuic", "Tuic", true],
         ["gost-relay", "GostRelay", true],
         ["ss", "Shadowsocks", true],
@@ -380,6 +709,42 @@ test("TUN then async code mixin, secured HTTP providers and file aliases", async
     assert.equal(h.calls[0][1]["proxy-providers"].alias.path, "./providers/proxy/hashed-proxy.yaml");
     assert.equal(h.calls[0][1]["rule-providers"].rules.path, "./providers/rule/hashed-rules.yaml");
     assert.deepEqual(h.calls.find((c) => c[0] === "setDns")[1], ["8.8.8.8"]);
+});
+
+test("provider file aliases follow the right HTTP cache across path spellings and YAML anchors", async () => {
+    const { createBrowserPath } = require("../../main/src/shared/core/runtime/browser-path");
+    for (const platform of ["win32", "linux"]) {
+        const win = platform === "win32",
+            clashPath = win ? "D:/temp/data" : "/temp/data";
+        const source = [
+            "rule-template: &rules {type: http, url: list, behavior: domain, format: mrs, path: ./lists/all.mrs}",
+            "proxy-providers:",
+            "  local: {type: http, url: nodes, path: ./lists/all.mrs}",
+            "  alias: {type: file, path: lists/all.mrs}",
+            "rule-providers:",
+            "  remote: *rules",
+            "  alias: {type: file, path: lists/../lists/all.mrs, format: mrs, behavior: domain}",
+            "  abs: {type: file, path: '" + clashPath + "/lists/all.mrs'}",
+            "  case: {type: file, path: 'LISTS\\ALL.mrs'}",
+            "  other: {type: file, path: ../lists/all.mrs}"
+        ].join("\n");
+        const h = harness({
+            platform,
+            clashPath,
+            path: createBrowserPath({ platform, cwd: clashPath }),
+            readProfileSource: async () => source
+        });
+        assert.equal((await h.apply(h.input)).success, true);
+        const payload = h.calls[0][1],
+            rules = payload["rule-providers"];
+        assert.equal(payload["rule-template"].path, "./lists/all.mrs");
+        assert.equal(payload["proxy-providers"].alias.path, "./providers/proxy/hashed-nodes.yaml");
+        assert.equal(rules.remote.path, "./providers/rule/hashed-list.yaml");
+        assert.equal(rules.alias.path, rules.remote.path);
+        assert.equal(rules.abs.path, rules.remote.path);
+        assert.equal(rules.case.path, win ? rules.remote.path : "LISTS\\ALL.mrs");
+        assert.equal(rules.other.path, "../lists/all.mrs");
+    }
 });
 
 test("YAML mixin overrides TUN; malformed optional mixin retains profile", async () => {
@@ -643,6 +1008,63 @@ test("DNS hijacks preserve supported IPv4 and any forms", () => {
         "1.1.1.1",
         "2.2.2.2"
     ]);
+});
+
+test("DNS sync accepts protocol prefixes and IPv6 but rejects malformed, non-DNS and duplicate targets", async () => {
+    const listeners = [
+        "udp://any:53",
+        "tcp://0.0.0.0:53",
+        "tcp://[::1]:53",
+        "[0:0:0:0:0:0:0:1]:53",
+        "2001:db8::1",
+        "udp://[::1]:5353",
+        "[::]:53",
+        "ftp://1.2.3.4:53",
+        "1.1.1.1.foo",
+        "x1.2.3.4",
+        "300.9.9.9:53",
+        "1.2.3.4:53:81",
+        "[::1]/x:53",
+        null
+    ];
+    assert.deepEqual(dnsHijackAddresses(listeners), ["8.8.8.8", "::1", "2001:db8::1"]);
+    assert.deepEqual(dnsHijackAddresses(listeners, true), ["8.8.8.8"]);
+    const h = harness({
+        platform: "darwin",
+        readProfileSource: async () =>
+            yaml.stringify({ tun: { enable: true, "auto-detect-interface": true, "dns-hijack": listeners } })
+    });
+    assert.equal((await h.apply(h.input)).success, true);
+    assert.deepEqual(h.calls.find(([key]) => key === "setDns")[1], ["8.8.8.8", "::1", "2001:db8::1"]);
+});
+
+test("Mihomo reports displaced network settings by key and checks DNS dependencies after Mixin", async () => {
+    const h = harness({
+        readProfileSource: async () =>
+            yaml.stringify({
+                tun: { stack: "mixed", "strict-route": true },
+                dns: { "respect-rules": true, "proxy-server-nameserver": ["private.resolver.test"] }
+            })
+    });
+    h.input.tunConfig = {
+        tun: { enable: true, stack: "gvisor", "auto-detect-interface": true },
+        dns: { enable: true }
+    };
+    h.input.mixinEnabled = true;
+    h.input.settings.mixinText =
+        "mixin: {tun: {enable: true, stack: mixed, auto-detect-interface: true}, dns: {respect-rules: true}}";
+    const denied = await h.apply(h.input);
+    assert.equal(denied.success, false);
+    assert.match(denied.message, /proxy-server-nameserver/);
+    assert.deepEqual(h.calls, []);
+    h.input.settings.mixinText = "mixin: {tun: {enable: true, stack: mixed, auto-detect-interface: true}}";
+    const applied = await h.apply(h.input);
+    assert.equal(applied.success, true);
+    const warning = applied.warnings.join(" ");
+    assert.match(warning, /tun.strict-route/);
+    assert.match(warning, /dns.proxy-server-nameserver/);
+    assert.doesNotMatch(warning, /private|tun.stack/);
+    assert.equal(h.calls.find(([key]) => key === "put")[1].tun.stack, "mixed");
 });
 
 test("absent TAP prepares the authorized physical interface but never starts an absent adapter", async () => {

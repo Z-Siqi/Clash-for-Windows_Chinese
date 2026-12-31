@@ -107,6 +107,21 @@
                     ><span class="icon text-[color:var(--general-settings-icon-c)]">dns</span></Hint
                 >
                 <Hint
+                    v-if="settings.proxyCore !== 'clash'"
+                    class="tun-settings-icon"
+                    :hint="labels.runtimeMihomo()"
+                    position="right"
+                    @click.stop="!proxyBusy && !geoipUpdating && (isMihomoRuntimeVisible = true)"
+                    ><button
+                        type="button"
+                        :aria-label="labels.runtimeMihomo()"
+                        :disabled="proxyBusy || geoipUpdating"
+                        class="icon text-[color:var(--general-settings-icon-c)]"
+                    >
+                        tune
+                    </button></Hint
+                >
+                <Hint
                     v-if="scriptModeVisible"
                     class="tun-settings-icon"
                     :hint="labels.testByScriptMode()"
@@ -128,7 +143,7 @@
             </div>
         </div>
         <div v-if="!isWindows" class="item">
-            <div class="item-left">{{ labels.geoIPDatabase() }}</div>
+            <div class="item-left">{{ labels.geoIPDatabase() }} (Country.mmdb)</div>
             <div class="item-right">
                 <div class="clickable" @click="handleGeoipDatabaseUpdate">{{ geoipUpdateTime }}</div>
             </div>
@@ -257,6 +272,12 @@
         @action="handleTapManagementAction"
     />
     <tun-settings-view v-if="isTunSettingsVisible" @close="isTunSettingsVisible = false" />
+    <MihomoRuntimeView
+        v-if="isMihomoRuntimeVisible && settings.proxyCore !== 'clash' && !proxyBusy && clashApi"
+        :api="clashApi"
+        :profile="currentProfilePayload || {}"
+        @close="isMihomoRuntimeVisible = false"
+    />
     <interfaces-view v-if="isInterfacesVisible" @close="isInterfacesVisible = false" />
     <div class="empty-div" />
 </div>

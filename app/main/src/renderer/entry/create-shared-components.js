@@ -74,6 +74,7 @@ function createSharedComponents({
         editorLanguagesOverride ||
         installEditorLanguage({
             monaco,
+            getCoreType: () => store.state.app.settings?.proxyCore,
             publicContent,
             providerFiles,
             hashText: utilities.hashText,

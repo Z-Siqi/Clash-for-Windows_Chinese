@@ -392,8 +392,10 @@ Settings opens parser, script and GUI logs by fixed identity.
 External editors receive only a private temporary document. The host loads the
 editor command from saved settings and spawns it without a shell; shell pipelines
 and redirection are not supported in custom editor commands. GeoIP downloads and
-archive extraction are hosted in the main process and replace only the fixed
-`Country.mmdb` atomically, with bounded downloads and expanded archives.
+archive extraction for the CFW updater are hosted in the main process and
+replace only the fixed `Country.mmdb` atomically, with bounded downloads and
+expanded archives. The separate Mihomo Geo operation goes through the semantic
+controller API. The core owns its sources, enabled databases and update logic.
 
 User-defined executables come only from saved settings and their process handles
 remain in the main process. Provider editing resolves names from the last
@@ -403,6 +405,28 @@ selection before access is granted. Monaco cache links use validated hashes,
 never renderer-supplied filesystem paths. Folder and current-log navigation also
 use fixed host operations. HTTPS external links and loopback HTTP dashboard links
 are validated by the host before opening.
+
+An active MRS definition protects every provider resolving to its path, even
+when the HTTP cache name ends in `.yaml`. The host rejects text reads, saves
+and external editing for binary providers. The host also checks for Zstandard
+frames on the bytes it decodes, before external open and at atomic publication.
+Revealing a file uses the same path and consent checks. Inline providers have no
+file operation and can run health checks when the core reports a test URL.
+HTTP provider path rewrites respect platform path rules and keep proxy and
+rule caches separate. File aliases sharing a cache reload after the download
+completes. After rule-provider updates the renderer reads the collection once
+per batch because Mihomo can reject a single-provider GET.
+The built-in text editor sends the original provider content digest with
+the save request. The host compares it against the file before publication.
+An intervening download or edit invalidates the save. A failed save offers
+a read-only draft, and switching cores retires pending provider operations.
+
+The text and graphical profile editors submit the digest of the source they
+read with `write-profile`. The host checks it again before publishing the
+atomic replacement. The rule editor rereads the current document, merges
+only the edited rule sections and sends the digest of that fresh read.
+If the file changes during the save, the user can retain the draft and reload
+the current version.
 
 Windows TAP filters IPv4 multicast before lwIP/SOCKS in the pinned native helper
 to prevent local discovery traffic from recursively re-entering the proxy. The

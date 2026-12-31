@@ -90,6 +90,7 @@ function createDefaultSettings(overrides = {}) {
         latencyTimeout: 3000,
         showProxyFilter: true,
         hideUnselectableGroup: false,
+        allowRemoteGroupIcons: false,
         connProxy: 0,
         connProfile: true,
         connMode: true,
@@ -101,6 +102,7 @@ function createDefaultSettings(overrides = {}) {
         selectAfterUpdated: true,
         updateProfileThroughClashProxy: false,
         logPreloadLineCount: 30,
+        logRetentionDays: 7,
         actionScriptsEnabled: true,
         shortcutSystemProxy: "",
         shortcutTun: "",
@@ -457,7 +459,8 @@ test("Settings sections preserve every control model expression in exact documen
                 "settings.latencyUrl",
                 "settings.latencyTimeout",
                 "settings.showProxyFilter",
-                "settings.hideUnselectableGroup"
+                "settings.hideUnselectableGroup",
+                "settings.allowRemoteGroupIcons"
             ],
             [mounted.labels.connections()]: [
                 "settings.connProxy",
@@ -475,7 +478,7 @@ test("Settings sections preserve every control model expression in exact documen
                 "settings.selectAfterUpdated",
                 "settings.updateProfileThroughClashProxy"
             ],
-            [mounted.labels.logs()]: ["settings.logPreloadLineCount"],
+            [mounted.labels.logs()]: ["settings.logPreloadLineCount", "settings.logRetentionDays"],
             [mounted.labels.ssid()]: [],
             [mounted.labels.actions()]: ["settings.actionScriptsEnabled"],
             [mounted.labels.shortcut()]: [
@@ -494,6 +497,64 @@ test("Settings sections preserve every control model expression in exact documen
         });
     } finally {
         mounted.destroy();
+    }
+});
+
+test("log retention commits whole days only on blur or Enter, independently of the Logs page preload", async () => {
+    for (const locale of [0, 1]) {
+        const mounted = mountSettingsView({ locale });
+        try {
+            const { element, labels, vm } = mounted;
+            const input = element.querySelector(`input[aria-label="${labels.logRetention()}"]`);
+            const edit = async (value) => {
+                input.focus();
+                input.value = value;
+                input.dispatchEvent(new Event("input", { bubbles: true }));
+                await Vue.nextTick();
+            };
+            assert.equal(input.value, "7");
+            assert.equal(input.min, "1");
+            assert.equal(
+                element.querySelector(".log-retention .info-icon-main .content").textContent,
+                labels.logRetentionDescribe({ days: 7 })
+            );
+            assert.equal(input.parentElement.querySelector(".suffix").textContent, labels.logRetentionUnit());
+            await edit("1");
+            if (!locale) await new Promise((resolve) => setTimeout(resolve, 550));
+            assert.equal(vm.settings.logRetentionDays, 7, "a partial edit must never trigger a purge");
+            await edit("14");
+            input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+            await Vue.nextTick();
+            assert.equal(vm.settings.logRetentionDays, 14);
+            for (const invalid of ["", "0", "-1", "1.5", "2e3", "9007199254740992"]) {
+                await edit(invalid);
+                assert.equal(input.getAttribute("aria-invalid"), "true");
+                assert.equal(
+                    input.parentElement.querySelector('[role="alert"]').textContent,
+                    labels.logRetentionInvalid()
+                );
+                input.blur();
+                await Vue.nextTick();
+                assert.equal(input.value, "14");
+                assert.equal(vm.settings.logRetentionDays, 14);
+            }
+            await edit("1");
+            input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+            await Vue.nextTick();
+            assert.equal(input.value, "14");
+            await edit("3");
+            input.blur();
+            await Vue.nextTick();
+            assert.equal(vm.settings.logRetentionDays, 3);
+            await edit("1");
+            input.blur();
+            await Vue.nextTick();
+            assert.equal(vm.settings.logRetentionDays, 1);
+            assert.equal(input.parentElement.querySelector(".suffix").textContent, locale ? "day" : "天");
+            assert.equal(vm.settings.logPreloadLineCount, 30);
+        } finally {
+            mounted.destroy();
+        }
     }
 });
 

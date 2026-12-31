@@ -1,6 +1,8 @@
 // @ts-check
 "use strict";
 
+const { parseProfileYaml } = require("../../../../shared/core/clash-core/profile-yaml");
+
 /** @typedef {import("./profile-parser-types").DocumentObject} DocumentObject */
 /** @typedef {import("./profile-parser-types").NamedItem} NamedItem */
 /** @typedef {import("./profile-parser-types").ProfileDocument} ProfileDocument */
@@ -151,7 +153,7 @@ class ProfileDocumentPolicy {
             commands = [],
             "key-orders": keyOrders = []
         } = /** @type {import("./profile-parser-types").ProfileMixin} */ (mixin);
-        const original = yaml.parse(source);
+        const original = parseProfileYaml(yaml, source);
         const result = cloneDeep(original);
         if (prependRules || appendRules) result.rules = prependRules.concat(original.rules || []).concat(appendRules);
         if (prependProxies || appendProxies)

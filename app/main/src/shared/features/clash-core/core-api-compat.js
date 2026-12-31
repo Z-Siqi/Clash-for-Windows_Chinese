@@ -10,6 +10,38 @@ const LEVELS = Object.freeze({
     FTL: "fatal"
 });
 
+/** @param {string} value */
+function logEndpoint(value) {
+    if (value.length > 320) return false;
+    const match = /^(?:[\p{L}\p{N}._-]+|\[[a-f\d:.]+\]):(\d{1,5})$/iu.exec(value);
+    return !!match && +match[1] > 0 && +match[1] <= 65535;
+}
+
+// The packaged Mihomo sends structured envelopes with plain TCP/UDP messages.
+// Parse only its connection grammar. A generic arrow in an error is not an address.
+/** @param {string} message */
+function connectionLogFields(message) {
+    if (!message.startsWith("[TCP] ") && !message.startsWith("[UDP] ")) return [];
+    const arrow = message.indexOf(" --> ", 6);
+    if (arrow < 0) return [];
+    const end = message.indexOf(" ", arrow + 5);
+    if (end < 0) return [];
+    const remote = message.slice(arrow + 5, end);
+    if (!logEndpoint(remote)) return [];
+    const detail = message.slice(end + 1);
+    if (!["match ", "using ", "doesn't match any rule using ", "error:"].some((prefix) => detail.startsWith(prefix)))
+        return [];
+    const fields = [
+        { key: "rAddr", value: remote },
+        { key: "network", value: message.slice(1, 4).toLowerCase() }
+    ];
+    const local = message.slice(6, arrow).split("(", 1)[0];
+    if (logEndpoint(local)) fields.push({ key: "lAddr", value: local });
+    const route = detail.indexOf(" using ");
+    if (route > 6 && detail.startsWith("match ")) fields.push({ key: "rule", value: detail.slice(6, route) });
+    return fields;
+}
+
 class ClashCoreProtocol {
     /** @param {{version?:unknown,meta?:unknown,premium?:unknown}} [data] @param {string} [coreType] */
     normalizeCoreVersion(data = {}, coreType = "clash") {
@@ -28,11 +60,15 @@ class ClashCoreProtocol {
             : rawFields && typeof rawFields === "object"
               ? Object.entries(rawFields).map(([key, value]) => ({ key, value: String(value) }))
               : [];
+        const message = String(entry.message || entry.payload || "");
+        const inferred = fields.some((field) => field?.key === "rAddr") ? [] : connectionLogFields(message);
         return {
             level: String(entry.level || entry.type || "info"),
-            message: String(entry.message || entry.payload || ""),
+            message,
             time: String(entry.time || ""),
-            fields
+            fields: inferred.length
+                ? [...fields, ...inferred.filter((item) => !fields.some((field) => field?.key === item.key))]
+                : fields
         };
     }
 

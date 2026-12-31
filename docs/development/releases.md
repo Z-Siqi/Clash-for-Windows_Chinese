@@ -49,9 +49,11 @@ Runtime code reads the configuration directly. Packaging takes its Electron
 version, application version and bundle identity from it. The Electron package
 manifest must still contain a version because Electron and npm require one;
 the synchronization check catches drift rather than maintaining a second
-editable version. Subscription downloads take their default User-Agent from
-`subscriptionUserAgent`. Per-profile headers override it; global headers override profile
-headers, including case-insensitive User-Agent names.
+editable version. Subscription downloads use `subscriptionUserAgent` for Mihomo
+and `legacySubscriptionUserAgent` for an explicit legacy Clash choice. These
+defaults help services that select their output format by client. Per-profile
+headers override the default. Global headers override profile headers, including
+case-insensitive User-Agent names.
 
 ## Package filenames and version metadata
 

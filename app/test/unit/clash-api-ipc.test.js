@@ -65,6 +65,43 @@ test("semantic controller IPC cannot override transport, endpoints or serialize 
     await assert.rejects(handler(event, "getProvider", { id: 2, args: ["../configs", "name"] }), /provider type/);
 });
 
+test("live rule writes are validated and ordered after profile replacement through IPC", async () => {
+    const calls = [];
+    let finish;
+    const { handler, event } = harness({
+        async putConfig() {
+            calls.push("apply");
+            await new Promise((resolve) => {
+                finish = resolve;
+            });
+            return { status: 204 };
+        },
+        async setRuleDisabled(rule, disabled, options) {
+            calls.push([rule, disabled, options.timeout]);
+            return { status: 204 };
+        }
+    });
+    const rule = { index: 0, type: "Match", payload: "", proxy: "DIRECT" };
+    for (const invalid of [
+        [{ ...rule, index: -1 }, true],
+        [{ ...rule, index: 0.5 }, true],
+        [rule, 1],
+        [{ index: 1 }, false]
+    ])
+        await assert.rejects(handler(event, "setRuleDisabled", { id: 3, args: invalid }), /Invalid live rule/);
+    const client = createClashApiClient({
+        ipcRenderer: { invoke: (_channel, ...args) => handler(event, ...args) },
+        isReady: () => true
+    });
+    const apply = client.putConfig({ payload: "example" });
+    const change = client.setRuleDisabled({ ...rule, extra: { hitCount: 0 } }, true, { timeout: 0 });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(calls, ["apply"]);
+    finish();
+    await Promise.all([apply, change]);
+    assert.deepEqual(calls, ["apply", [rule, true, 10000]]);
+});
+
 test("UI reload retires old replies and serializes an accepted PUT before the new page's configuration", async () => {
     let handler, resolveOld;
     const calls = [],

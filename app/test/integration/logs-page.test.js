@@ -301,5 +301,9 @@ test("Logs production adapters normalize structured socket entries and native te
             ["debug", "socket entry", [{ key: "network", value: "udp" }]]
         ]
     );
+    receive(
+        JSON.stringify({ type: "info", payload: "[TCP] 127.0.0.1:1234 --> example.test:443 match Match using DIRECT" })
+    );
+    assert.equal(page.methods.addrFieldStr(context.listData.at(-1)), "example.test:443");
     page.beforeUnmount.call(context);
 });

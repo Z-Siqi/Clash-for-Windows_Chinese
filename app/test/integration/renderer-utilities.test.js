@@ -166,8 +166,10 @@ test("Editor foundation: production bridge registers YAML completion, provider l
             }
         }
     };
+    let core = "clash";
     const api = installEditorLanguage({
         monaco,
+        getCoreType: () => core,
         hashText: () => "hash",
         showMessageBox: (options) => calls.push(options),
         providerFiles: { findCache: async () => "proxy", revealCache: async (hash) => calls.push(hash) },
@@ -195,9 +197,11 @@ test("Editor foundation: production bridge registers YAML completion, provider l
     assert.ok(result.suggestions.some((item) => item.label === "node"));
     assert.equal(calls[0], "rules");
     fail = true;
-    assert.deepEqual(await providers.completion.provideCompletionItems(model, { lineNumber: 4, column: 3 }), {
-        suggestions: []
-    });
+    core = "mihomo";
+    const offline = await providers.completion.provideCompletionItems(model, { lineNumber: 4, column: 3 });
+    assert.ok(offline.suggestions.some((item) => item.label === "PASS-RULE"));
+    assert.ok(offline.suggestions.some((item) => item.label === "node"));
+    assert.ok(offline.suggestions.every((item) => item.kind === monaco.languages.CompletionItemKind.Keyword));
     const lenses = await providers.lens.provideCodeLenses(model);
     assert.equal(lenses.lenses[0].command.id, "openFile");
     const file = lenses.lenses[0].command.arguments[0];

@@ -14,11 +14,23 @@ const vueComponent = require("vue").defineComponent;
 
 const { render: renderProxiesPage } = require("./page.template.html");
 const { render: renderProxyModeSwitcher } = require("./mode-switcher.template.html");
+const { render: renderGroupIcon } = require("./group-icon.template.html");
+const { describeGroupIcon } = require("../../core/ui/group-icon");
 
 const { homeWorkflowInjection } = require("../../../shared/core/runtime/home-workflow-contract");
 
-const { supportsScriptMode } = require("../../../shared/core/clash-core/core-capabilities");
+const {
+    isMihomo,
+    supportsScriptMode,
+    canPinGroup,
+    selectableGroup
+} = require("../../../shared/core/clash-core/core-capabilities");
 const { ProxySession, TIMEOUT_LATENCY } = require("./proxy-session");
+
+/** @param {import("./proxy-session").ProxyNode} proxy */
+function isProxyOffline(proxy) {
+    return proxy.latency !== -1 && proxy.alive === false;
+}
 
 /**
  * @param {PageBase & {
@@ -132,10 +144,33 @@ function createProxiesPage({
         "357c3e79"
     );
 
+    const GroupIcon = defineComponent(
+        vueComponent({
+            props: { value: String, remote: Boolean },
+            data: () => ({ failed: false }),
+            computed: {
+                icon() {
+                    return describeGroupIcon(this.value, this.remote);
+                },
+                hint() {
+                    const labels = getLanguage();
+                    return this.failed ? labels.profileIconFailure() : labels.profileIconUnsupported();
+                }
+            },
+            watch: {
+                icon() {
+                    this.failed = false;
+                }
+            }
+        }),
+        renderGroupIcon,
+        "0729f95b"
+    );
+
     const pageOptions = vueComponent({
         inject: homeWorkflowInjection,
         setup: useRouteScroll,
-        components: { ProxyModeSwitcher, Navigator, Hint },
+        components: { ProxyModeSwitcher, Navigator, Hint, GroupIcon },
         data() {
             return {
                 proxies: /** @type {import("./proxy-session").ProxyGroup[]} */ ([]),
@@ -158,6 +193,7 @@ function createProxiesPage({
         watch: {
             clashStatus(value) {
                 if (value === connectedStatus) this.fetchData();
+                else if (this.testingProxyNames.length) this.cancelLatencyTest();
             },
             filterKeyword: {
                 handler: lodash.debounce(function updateFilter(value) {
@@ -170,6 +206,7 @@ function createProxiesPage({
                 }, 500)
             },
             profileRefreshTimes() {
+                this.cancelLatencyTest();
                 this.fetchData();
             },
             proxyRefreshTimes() {
@@ -240,18 +277,35 @@ function createProxiesPage({
                     const selected = group.data.now
                         ? group.data.all.find((proxy) => proxy.name === group.data.now)
                         : null;
-                    if (selected && !selected.alive) indexes.push(index);
+                    if (selected && isProxyOffline(selected)) indexes.push(index);
                     return indexes;
                 }, /** @type {number[]} */ ([]));
             },
+            groupIcons() {
+                // In Global mode the configured groups appear as members of GLOBAL.
+                const icons = new Map();
+                for (const group of this.proxies) {
+                    const value = group.data.icon;
+                    if (typeof value === "string" && value && !group.data.hidden) icons.set(group.name, value);
+                }
+                return icons;
+            },
             proxyInMode() {
-                if (this.currentMode === "global") return this.proxies.filter((group) => group.name === "GLOBAL");
+                if (this.currentMode === "global")
+                    return this.proxies.filter((group) => group.name === "GLOBAL" && !group.data.hidden);
                 if (this.currentMode === "direct") return [];
-                const visibleTypes = this.settings.hideUnselectableGroup
-                    ? ["Selector"]
-                    : ["Selector", "Fallback", "URLTest", "LoadBalance", "Relay"];
+                const groups = this.currentProfilePayload?.["proxy-groups"];
+                const explicitGlobal =
+                    isMihomo(this.settings.proxyCore) &&
+                    Array.isArray(groups) &&
+                    groups.some((group) => group?.name === "GLOBAL");
                 return this.proxies.filter(
-                    (group) => group.name !== "GLOBAL" && visibleTypes.includes(group.data.type || "")
+                    (group) =>
+                        (group.name !== "GLOBAL" || explicitGlobal) &&
+                        !group.data.hidden &&
+                        (selectableGroup(this.settings.proxyCore, group.data) ||
+                            (!this.settings.hideUnselectableGroup &&
+                                ["Fallback", "URLTest", "LoadBalance", "Relay"].includes(group.data.type || "")))
                 );
             },
             isShowNavigator() {
@@ -261,6 +315,7 @@ function createProxiesPage({
         methods: {
             ...Vuex.mapActions({ changeProfile: "CHANGE_PROFILE" }),
             ...Vuex.mapActions(["getMode", "setMode"]),
+            isProxyOffline,
             debounceScroll: lodash.debounce(
                 /** @this {{isScrolling:boolean}} */ function finishScrolling() {
                     this.isScrolling = false;
@@ -420,9 +475,17 @@ function createProxiesPage({
             cancelLatencyTest() {
                 return ownerFor(this).cancelLatencyTest();
             },
+            /** @param {import("./proxy-session").ProxyGroup} group */
+            canPin(group) {
+                return canPinGroup(this.settings.proxyCore, group.data);
+            },
+            /** @param {import("./proxy-session").ProxyGroup} group */
+            canSelect(group) {
+                return selectableGroup(this.settings.proxyCore, group.data);
+            },
             async switchProxy(
                 /** @type {string} */ groupName,
-                /** @type {string} */ proxyName,
+                /** @type {string|null} */ proxyName,
                 isUnselectable = false,
                 /** @type {(() => void) | undefined} */ onFailure = undefined
             ) {
@@ -464,7 +527,7 @@ function createProxiesPage({
             next(async (instance) => {
                 const viewModel = /** @type {InstanceType<typeof pageOptions>} */ (/** @type {unknown} */ (instance));
                 ownerFor(viewModel).activate();
-                viewModel.getMode();
+                const mode = viewModel.getMode();
                 const sections = cache.get(keys.PROXY_SHOW_SEC_IDXS);
                 viewModel.showSecIdxs = Array.isArray(sections)
                     ? sections.filter((value) => typeof value === "number")
@@ -481,6 +544,7 @@ function createProxiesPage({
                         await ownerFor(viewModel).poll();
                     }
                 }, 5000);
+                await mode;
                 await viewModel.fetchData().catch(() => {
                     /* Fetch is opportunistic when the page mounts before the core is available. */
                 });

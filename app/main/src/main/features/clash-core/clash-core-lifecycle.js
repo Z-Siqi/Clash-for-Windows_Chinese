@@ -3,6 +3,8 @@
 
 const { sleep: delay } = require("../../../shared/core/time/delay");
 const { applicationConsole } = require("../../core/native/application-console");
+const { pruneLogArchives } = require("../../core/storage/log-archives");
+const { DEFAULT_LOG_RETENTION_DAYS } = require("../../../shared/core/storage/log-retention");
 
 const { resolveCoreBinaryPath } = require("../../../shared/core/clash-core/core-selection");
 const { LocalCoreProcess } = require("./local-core-process");
@@ -13,12 +15,13 @@ const { ManagedCoreSession } = require("./managed-core-session");
  * @typedef {"silent" | "error" | "warning" | "info" | "debug"} LogLevel
  * @typedef {{coreType?: "clash" | "mihomo", clashPath: string, logLevel?: LogLevel, isLocalMode?: boolean, lightweightMode?: boolean}} CoreStartRequest
  * @typedef {(type: "ready" | "log", value?: string) => void} PublishCoreEvent
+ * @typedef {{clashPath:string,logs:string,startId?:string}} ReusedServiceLogs
  * @typedef {{clashPath: string, logs: string, binaryPath: string, logLevel: LogLevel, serviceMode: boolean,
  * publish: PublishCoreEvent, active: boolean, identity: Readonly<{binaryPath: string, serviceMode: boolean}>,
  * local?: LocalCoreProcess, managed?: ManagedCoreSession, stopping?: boolean}} CoreRun
  * @typedef {object} CoreLifecycleDependencies
  * @property {import("./local-core-process").LocalCoreDependencies["childProcess"]} childProcess
- * @property {Pick<typeof import("node:fs"), "promises" | "createWriteStream" | "readdir" | "unlink">} fs
+ * @property {Pick<typeof import("node:fs"), "promises" | "createWriteStream">} fs
  * @property {typeof import("node:path")} path
  * @property {import("./managed-core-session").ManagedCoreDependencies["serviceApi"]} serviceApi
  * @property {{getConfig(options: {validateStatus: () => boolean, timeout: number}): Promise<{status: number, data?: {"mixed-port"?: number}}>}} clashApi
@@ -30,6 +33,7 @@ const { ManagedCoreSession } = require("./managed-core-session");
  * @property {() => number | undefined} [getControllerPort]
  * @property {() => number} [now]
  * @property {() => Date} [logDate]
+ * @property {boolean} [deferRetention]
  * @property {number} [startupBudget]
  * @property {() => string} [createId]
  * @property {{error(message: string): void, info(message: string): void}} [logger]
@@ -46,7 +50,12 @@ class ClashCoreLifecycle {
     #preserveService = false;
     /** @type {CoreRun | undefined} */
     #current;
+    /** @type {ReusedServiceLogs|undefined} */
+    #reusedLogs;
     #logFile = "";
+    /** @type {Map<string,number>} */
+    #retentionByHome = new Map();
+    #cleanup = Promise.resolve();
     #serviceState = { managed: false, local: false, reason: "" };
 
     /** @param {CoreLifecycleDependencies} dependencies */
@@ -66,6 +75,7 @@ class ClashCoreLifecycle {
         stopTimeout = 2500,
         now,
         logDate = () => new Date(),
+        deferRetention = false,
         startupBudget = 12000,
         createId,
         sleep = delay
@@ -87,6 +97,7 @@ class ClashCoreLifecycle {
             sleep,
             now,
             logDate,
+            deferRetention,
             startupBudget,
             createId
         };
@@ -98,17 +109,26 @@ class ClashCoreLifecycle {
     async currentLogFile() {
         const run = this.#current;
         if (run?.managed && run.active && !run.stopping && run.logLevel !== "silent") {
-            try {
-                const latest = await run.managed.currentLogFile();
-                if (latest && latest !== this.#logFile) {
-                    const file = await this.#validateLogFile(run.logs, latest);
-                    if (this.#current === run && !run.stopping) this.#logFile = file;
-                }
-            } catch (_unavailable) {
-                // A busy helper must not prevent reading the last confirmed log.
-            }
+            await this.#refreshServiceLog(run);
         }
         return this.#logFile;
+    }
+
+    /** @param {CoreRun} run */
+    async #refreshServiceLog(run) {
+        try {
+            const latest = await run.managed?.currentLogFile(this.#logFile);
+            if (!latest) return false;
+            if (latest !== this.#logFile) {
+                const file = await this.#validateLogFile(run.logs, latest);
+                if (this.#current !== run || run.stopping) return false;
+                this.#logFile = file;
+            }
+            return true;
+        } catch (_unavailable) {
+            // The last confirmed file can still be read, but defer deletion.
+            return false;
+        }
     }
     getServiceState() {
         return { ...this.#serviceState };
@@ -140,12 +160,15 @@ class ClashCoreLifecycle {
             this.#requireOpen();
             const options = await this.#resolveStart(request);
             if (request.lightweightMode === true && (await this.getStatus()).connected) {
+                if (!this.#current && request.isLocalMode !== true) {
+                    this.#reusedLogs = { clashPath: options.clashPath, logs: options.logs };
+                    this.cleanupLogs();
+                }
                 return { processHandle: null, skipped: true };
             }
             this.#requireOpen();
             await this.#stopOwned();
             this.#requireOpen();
-            this.#deleteExpiredLogs(options.logs);
             const serviceMode = request.isLocalMode !== true;
             const run = {
                 ...options,
@@ -156,7 +179,10 @@ class ClashCoreLifecycle {
             };
             this.#current = run;
             this.#logFile = "";
-            return serviceMode ? this.#startService(run) : this.#startLocal(run);
+            const result = await (serviceMode ? this.#startService(run) : this.#startLocal(run));
+            // Only sweep after the writer has confirmed its active log.
+            if (this.#current === run) this.#scheduleCleanup(run);
+            return result;
         });
     }
 
@@ -179,7 +205,10 @@ class ClashCoreLifecycle {
     shutdown({ preserveService = false } = {}) {
         if (!this.#shutdown) {
             this.#preserveService = preserveService;
-            this.#shutdown = this.#enqueue(() => this.#stopOwned({ preserveService }));
+            this.#shutdown = this.#enqueue(async () => {
+                await this.#cleanup;
+                await this.#stopOwned({ preserveService });
+            });
         }
         return this.#shutdown;
     }
@@ -198,6 +227,7 @@ class ClashCoreLifecycle {
     }
 
     async #stopOwned({ preserveService = false } = {}) {
+        if (!preserveService) this.#reusedLogs = undefined;
         const run = this.#current;
         if (!run || (run.serviceMode && preserveService)) return;
         run.stopping = true;
@@ -253,8 +283,8 @@ class ClashCoreLifecycle {
                         const file = await this.#validateLogFile(run.logs, path.join(run.logs, name));
                         const output = fs.createWriteStream(file, { flags: "a", mode: 0o600 });
                         if (this.#current === run) {
-                            if (this.#logFile) this.#deleteExpiredLogs(run.logs);
                             this.#logFile = file;
+                            if (run.active) this.#scheduleCleanup(run);
                             this.#publish(run, "log", file);
                         }
                         return output;
@@ -370,25 +400,93 @@ class ClashCoreLifecycle {
 
     /** @param {string} first @param {string} second */
     #samePath(first, second) {
-        return this.#deps.platform === "win32" ? first.toLowerCase() === second.toLowerCase() : first === second;
+        return this.#pathKey(first) === this.#pathKey(second);
     }
 
-    /** @param {string} logs */
-    #deleteExpiredLogs(logs) {
-        const { fs, path } = this.#deps;
-        fs.readdir(logs, (error, files) => {
-            if (error) return;
-            for (const file of files) {
-                // Service helpers append a unique suffix to avoid log collisions.
-                const match = /^(\d{4})-(\d{2})-(\d{2})-(\d{2})(\d{2})(\d{2})(?:-[a-fA-F0-9-]{1,64})?\.log$/.exec(file);
-                if (!match) continue;
-                const [year, month, day, hour, minute, second] = match.slice(1).map(Number);
-                const timestamp = new Date(year, month - 1, day, hour, minute, second).getTime();
-                if (Date.now() - timestamp > 7 * 24 * 60 * 60 * 1000)
-                    fs.unlink(path.join(logs, file), () => {
-                        /* Expired-log cleanup is best effort and must not interrupt core startup. */
-                    });
+    /** @param {string} file */
+    #pathKey(file) {
+        return this.#deps.platform === "win32" ? file.toLowerCase() : file;
+    }
+
+    /** @param {string} home @param {number} days */
+    setLogRetentionDays(home, days) {
+        const key = this.#pathKey(home);
+        if (this.#retentionByHome.get(key) === days) return;
+        this.#retentionByHome.set(key, days);
+        const source = this.#current ?? this.#reusedLogs;
+        if (source && this.#samePath(source.clashPath, home)) this.cleanupLogs();
+    }
+
+    cleanupLogs() {
+        const source = this.#current ?? this.#reusedLogs;
+        if (source && !this.#shutdown && (!("active" in source) || (source.active && !source.stopping)))
+            this.#scheduleCleanup(source, true);
+        return this.#cleanup;
+    }
+
+    /** @param {ReusedServiceLogs} source */
+    async #reusedLogFile(source) {
+        // A reachable controller alone proves nothing about a reused writer.
+        // Verify the helper without claiming the process or exposing its log.
+        const { serviceApi, getControllerPort, fs } = this.#deps;
+        try {
+            const controllerPort = getControllerPort();
+            if (!controllerPort) return;
+            const status = await serviceApi.getCoreStatus({ extended: true, timeout: 1000, controllerPort });
+            if (
+                !status.running ||
+                !status.controllerOwned ||
+                !status.capabilities?.includes("launch-identity-v1") ||
+                !status.startId ||
+                (source.startId && source.startId !== status.startId) ||
+                !status.dataDirectory ||
+                !this.#samePath(await fs.promises.realpath(status.dataDirectory), source.clashPath)
+            )
+                return;
+            const file = await this.#validateLogFile(source.logs, status.logFile);
+            source.startId = status.startId;
+            return file;
+        } catch (_unavailable) {
+            // Older helpers cannot confirm a writer following a lightweight close.
+        }
+    }
+
+    /** @param {CoreRun|ReusedServiceLogs} run @param {boolean} [refresh] */
+    #scheduleCleanup(run, refresh = false) {
+        const { fs, path, logDate } = this.#deps;
+        const key = this.#pathKey(run.clashPath);
+        const fallback = this.#deps.deferRetention ? undefined : DEFAULT_LOG_RETENTION_DAYS;
+        const retention = () => this.#retentionByHome.get(key) ?? fallback;
+        const days = retention();
+        if (days === undefined) return;
+        const current = () => (this.#current ?? this.#reusedLogs) === run && retention() === days;
+        this.#cleanup = this.#cleanup.then(async () => {
+            if (!current()) return;
+            /** @type {string|undefined} */
+            let active;
+            if ("active" in run) {
+                if (refresh && run.managed && run.logLevel !== "silent" && !(await this.#refreshServiceLog(run)))
+                    return;
+                active = this.#logFile;
+                if (!active && run.logLevel !== "silent") return;
+            } else {
+                active = await this.#reusedLogFile(run);
+                if (!active) return;
             }
+            if (!current()) return;
+            const protectedFile = active && path.resolve(active);
+            await pruneLogArchives({
+                fs: fs.promises,
+                path,
+                folder: path.join(run.clashPath, "logs"),
+                kind: "core",
+                days,
+                now: logDate(),
+                canRemove: (file) =>
+                    current() &&
+                    (!protectedFile || !this.#samePath(file, protectedFile)) &&
+                    (!this.#logFile || !this.#samePath(file, path.resolve(this.#logFile)))
+            });
         });
     }
 }

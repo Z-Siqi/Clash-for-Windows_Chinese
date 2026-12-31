@@ -40,13 +40,34 @@ const { render: renderAppendProxyView } = require("./append-proxy-view.template.
 const { render: renderProfileEditor } = require("./profile-editor-page.template.html");
 
 const { ProfileDocumentSession } = require("./profile-document-session");
-const { profileConfig } = require("./profile-config-reader");
+const { requiresResolver } = require("./dns-references");
+const { vmessFormValues } = require("./profile-node-policy");
+const { formInputs } = require("./profile-form-inputs");
+const { describeGroupIcon } = require("../../core/ui/group-icon");
+const { profileConfig, emptyStaticGroup, GROUP_TYPES } = require("./profile-config-reader");
 
 const { parsePort } = require("../../../shared/core/network/tcp-port");
-const { supportsAnyTls } = require("../../../shared/core/clash-core/core-capabilities");
 const {
-    proxyNames,
+    usesEndpoint,
+    usesPeers,
+    missingOption,
+    optionFields,
+    advancedNodeFields,
+    applyOptions,
+    displayOption,
+    fieldRequirements,
+    invalidNodeOption
+} = require("./profile-option-fields");
+const {
+    isMihomo,
+    proxyTypes,
+    builtinGroupMembers,
+    reservedProxyName
+} = require("../../../shared/core/clash-core/core-capabilities");
+const {
     references,
+    referenceNameFilter,
+    replacementTargets,
     replaceReferences,
     removeReferences,
     invalidReferences,
@@ -55,6 +76,31 @@ const {
 
 const GROUPS = "proxy-groups";
 const PROXIES = "proxies";
+
+/** @param {string} type */
+function protocolDefaults(type) {
+    return {
+        proxyChipher: type === "vmess" ? "auto" : "",
+        proxyPassword: "",
+        proxyUuid: "",
+        proxyAlterid: /** @type {string|number} */ (type === "vmess" ? 0 : ""),
+        proxyObfs: "",
+        proxyObfshost: "",
+        proxyTls: false,
+        proxyUsername: "",
+        proxySkipCertVerify: false,
+        proxyNetwork: "tcp",
+        proxyWsPath: "",
+        proxyWsHeaders: "",
+        proxyClientFingerprint: "chrome",
+        proxyUdp: true,
+        proxySni: "",
+        proxyAlpn: "h2,http/1.1",
+        proxyIdleSessionCheckInterval: 30,
+        proxyIdleSessionTimeout: 30,
+        proxyMinIdleSession: 0
+    };
+}
 
 /** @param {PageBase & {buildProxyConfig:typeof import("./proxy-editor-config").buildProxyConfig,profileFiles:import("./profile-document-session").DocumentRepository,yaml:typeof import("yaml"),draggable:Component}} dependencies */
 function createProfileEditor({ defineComponent, getLanguage, buildProxyConfig, profileFiles, yaml, draggable }) {
@@ -68,7 +114,8 @@ function createProfileEditor({ defineComponent, getLanguage, buildProxyConfig, p
             props: {
                 type: { type: Number, required: true },
                 data: { type: /** @type {import("vue").PropType<EditorSource>} */ (Object) },
-                coreType: String
+                coreType: String,
+                remoteIcons: Boolean
             },
             data() {
                 return {
@@ -88,40 +135,21 @@ function createProfileEditor({ defineComponent, getLanguage, buildProxyConfig, p
                         "rc4-md5",
                         "xchacha20-ietf-poly1305"
                     ],
-                    vmessCipher: ["none", "auto", "aes-128-gcm", "chacha20-poly1305"],
-                    pType: ["ss", "vmess", "socks5", "http", "anytls"],
-                    gType: ["url-test", "fallback", "select", "load-balance"],
-                    vmessType: ["tcp", "ws"],
+                    vmessCipher: ["none", "auto", "zero", "aes-128-gcm", "chacha20-poly1305"],
+                    optionChanges: /** @type {Record<string,string>} */ ({}),
+                    expandedOptions: false,
                     groupName: "",
                     groupType: "select",
-                    groupUrl: "https://www.gstatic.com/generate_204",
-                    groupInterval: 600,
+                    groupUrl: "",
+                    groupInterval: "",
                     proxyType: "ss",
                     proxyName: "",
                     proxyServer: "",
                     proxyPort: /** @type {string|number} */ (""),
-                    proxyChipher: "",
-                    proxyPassword: "",
-                    proxyUuid: "",
-                    proxyAlterid: /** @type {string|number} */ (""),
-                    proxyObfs: "",
-                    proxyObfshost: "",
-                    proxyTls: false,
-                    proxyUsername: "",
                     alterIdx: -1,
-                    proxySkipCertVerify: false,
-                    proxyNetwork: "tcp",
-                    proxyWsPath: "",
-                    proxyWsHeaders: "",
-                    proxyClientFingerprint: "chrome",
-                    proxyUdp: true,
-                    proxySni: "",
-                    proxyAlpn: "h2,http/1.1",
-                    proxyIdleSessionCheckInterval: 30,
-                    proxyIdleSessionTimeout: 30,
-                    proxyMinIdleSession: 0,
+                    ...protocolDefaults("ss"),
                     initialValues: /** @type {Record<string,unknown>|undefined} */ (undefined),
-                    validationError: ""
+                    submitted: false
                 };
             },
             computed: {
@@ -129,32 +157,258 @@ function createProfileEditor({ defineComponent, getLanguage, buildProxyConfig, p
                     return getLanguage();
                 },
                 proxyTypes() {
-                    return this.pType.filter((type) => type !== "anytls" || supportsAnyTls(this.coreType));
+                    return proxyTypes(this.coreType);
+                },
+                modernOptions() {
+                    return isMihomo(this.coreType);
+                },
+                ciphers() {
+                    if (this.proxyType === "vmess")
+                        return this.modernOptions ? [...this.vmessCipher, "aes-128-cfb"] : this.vmessCipher;
+                    if (!this.modernOptions) return [...this.ssCipher, "dummy"];
+                    return [
+                        "2022-blake3-aes-128-gcm",
+                        "2022-blake3-aes-256-gcm",
+                        "2022-blake3-chacha20-poly1305",
+                        ...this.ssCipher,
+                        "chacha20",
+                        "none"
+                    ];
+                },
+                gType() {
+                    return GROUP_TYPES.filter((type) => type !== "relay" || !isMihomo(this.coreType));
+                },
+                vmessType() {
+                    return ["tcp", "ws", "http", "h2", "grpc", ...(isMihomo(this.coreType) ? ["mkcp", "mekya"] : [])];
+                },
+                hasEndpoint() {
+                    return usesEndpoint(this.proxyType);
+                },
+                basicFields() {
+                    return formInputs(this);
+                },
+                inputValues() {
+                    // The input descriptors bind only to fields declared by this form.
+                    return /** @type {Record<string,unknown>} */ (this.$data);
+                },
+                draftValues() {
+                    const same = this.type === 0 || this.data?.type === this.proxyType;
+                    const changes = { ...this.optionChanges };
+                    const values = { ...(same ? this.data : {}), ...changes };
+                    // An empty YAML list or a comma-only provider list supplies no endpoints.
+                    const lists = this.fields.filter(({ name }) => ["use", "peers", "listeners"].includes(name));
+                    applyOptions(values, lists, changes, yaml);
+                    return {
+                        ...values,
+                        ...Object.fromEntries(
+                            this.basicFields.map((field) => [field.name, this.inputValues[field.model]])
+                        )
+                    };
+                },
+                requirements() {
+                    const group = this.type === 0;
+                    return fieldRequirements(
+                        group ? this.groupType : this.proxyType,
+                        group,
+                        this.draftValues,
+                        this.coreType
+                    );
+                },
+                choiceLabel() {
+                    if (this.proxyType === "openvpn") return this.labels.profileAuthentication();
+                    return this.requirements.exclusive ? this.labels.profileExactlyOne() : this.labels.profileOneOf();
+                },
+                checked() {
+                    return this.submitted ? this.checkInput() : undefined;
+                },
+                validationError() {
+                    return this.checked?.message || "";
+                },
+                invalidFields() {
+                    const invalid = new Set(this.checked?.field ? this.checked.field.split(" / ") : []);
+                    if (!this.validationError) return invalid;
+                    const { required, either } = this.requirements;
+                    const empty = (/** @type {string} */ name) => {
+                        const value = this.draftValues[name];
+                        return missingOption(value) || (name === "tls" && value !== true && value !== "true");
+                    };
+                    for (const name of required) if (empty(name)) invalid.add(name);
+                    if (either.every(empty)) for (const name of either) invalid.add(name);
+                    return invalid;
+                },
+                iconPreview() {
+                    // Editing a URL must never issue requests for partially typed addresses.
+                    return describeGroupIcon(this.draftValues.icon);
+                },
+                iconHint() {
+                    if (this.draftValues.hidden === true || this.draftValues.hidden === "true")
+                        return getLanguage().profileGroupHidden();
+                    if (this.iconPreview?.issue === "unsupported") return getLanguage().profileIconUnsupported();
+                    if (this.iconPreview?.issue === "disabled" && !this.remoteIcons)
+                        return getLanguage().profileIconRemoteOff();
+                    return getLanguage().profileIconHint();
+                },
+                fields() {
+                    return optionFields(
+                        this.type === 0 ? this.groupType : this.proxyType,
+                        this.type === 0,
+                        this.coreType
+                    );
+                },
+                advancedFields() {
+                    return this.type === 1 ? advancedNodeFields(this.proxyType, this.coreType) : [];
                 },
                 protocolUnavailable() {
-                    return this.type === 1 && this.proxyType === "anytls" && !supportsAnyTls(this.coreType);
+                    return this.type === 1
+                        ? !this.proxyTypes.includes(this.proxyType)
+                        : !this.gType.includes(this.groupType);
                 }
             },
             methods: {
-                checkboxChecked(/** @type {"proxyTls"|"proxySkipCertVerify"} */ field) {
-                    return Array.isArray(this[field]) ? this[field].includes(null) : this[field];
+                /** @param {string} name */
+                inputAttributes(name) {
+                    const required = this.requirements.required.has(name);
+                    const invalid = this.invalidFields.has(name);
+                    return {
+                        name,
+                        required,
+                        "aria-required": String(required),
+                        "aria-invalid": String(invalid),
+                        "aria-describedby": invalid ? "proxy-input-error" : undefined
+                    };
                 },
-                changeCheckbox(/** @type {"proxyTls"|"proxySkipCertVerify"} */ field, /** @type {Event} */ event) {
-                    if (event.target instanceof HTMLInputElement) this[field] = event.target.checked;
+                changeType() {
+                    this.submitted = false;
+                    if (this.type === 1) this.changeProtocol();
+                    else if (
+                        !this.data &&
+                        !["select", "relay"].includes(this.groupType) &&
+                        !this.groupUrl &&
+                        !this.groupInterval &&
+                        !(Array.isArray(this.draftValues.use) && this.draftValues.use.length)
+                    ) {
+                        this.groupUrl = "https://www.gstatic.com/generate_204";
+                        this.groupInterval = "600";
+                    }
+                },
+                changeProtocol() {
+                    // Only the name and endpoint are shared across protocols.
+                    const defaults = protocolDefaults(this.proxyType);
+                    const original = this.data?.type === this.proxyType ? this.initialValues : undefined;
+                    Object.assign(
+                        this,
+                        original
+                            ? Object.fromEntries(Object.keys(defaults).map((key) => [key, original[key]]))
+                            : defaults
+                    );
+                    this.optionChanges = {};
+                    this.expandedOptions = false;
+                    this.submitted = false;
+                },
+                /** @param {import("./profile-option-fields").OptionField} field */
+                optionValue(field) {
+                    if (Object.hasOwn(this.optionChanges, field.name)) return this.optionChanges[field.name];
+                    const same = this.type === 0 || this.data?.type === this.proxyType;
+                    return displayOption(field, same ? this.data?.[field.name] : undefined, yaml);
+                },
+                /** @param {string} name @param {Event} event */
+                setOption(name, event) {
+                    const input = event.target;
+                    if (
+                        input instanceof HTMLInputElement ||
+                        input instanceof HTMLSelectElement ||
+                        input instanceof HTMLTextAreaElement
+                    )
+                        this.optionChanges[name] = input.value;
+                },
+                /** @param {Record<string,unknown>} content */
+                validateContent(content) {
+                    const invalid = applyOptions(
+                        content,
+                        [...this.fields, ...this.advancedFields],
+                        // Track new option keys as well as changes to existing ones.
+                        { ...this.optionChanges },
+                        yaml
+                    );
+                    if (invalid) return this.invalid(invalid);
+                    if (this.type === 0 && !["select", "relay"].includes(this.groupType)) {
+                        const { required } = fieldRequirements(this.groupType, true, content, this.coreType);
+                        if (required.has("url") && !String(content.url ?? "").trim()) return this.invalid("url");
+                        if (required.has("interval") && !(Number(content.interval) > 0))
+                            return this.invalid("interval");
+                    }
+                    if (this.type === 1 && this.hasEndpoint) {
+                        if (this.proxyType === "ss" && this.optionChanges.plugin === "") delete content["plugin-opts"];
+                        const peers = this.proxyType === "wireguard" && usesPeers(content, this.coreType);
+                        const range =
+                            (this.proxyType === "mieru" && content["port-range"]) ||
+                            (["hysteria", "hysteria2"].includes(this.proxyType) && content.ports);
+                        if (parsePort(this.proxyPort) === null && (this.proxyPort !== "" || !(peers || range))) {
+                            return this.invalid("port", getLanguage().invalidPort());
+                        }
+                        if (
+                            !peers &&
+                            !String(this.proxyServer).trim() &&
+                            (this.data?.type !== this.proxyType || this.data.server)
+                        ) {
+                            return this.invalid("server");
+                        }
+                    }
+                    const issue =
+                        this.type === 1 && invalidNodeOption(this.proxyType, content, this.data, this.coreType);
+                    if (issue) return this.invalid(issue);
+                    return { content, field: "", message: "" };
+                },
+                /** @param {string} field @param {string} [message] */
+                invalid(field, message) {
+                    return {
+                        field,
+                        message: message || getLanguage().invalidProfileOption({ field }),
+                        content: undefined
+                    };
                 },
                 confirmInput() {
-                    this.validationError = "";
-                    if (this.protocolUnavailable) {
-                        this.validationError = getLanguage().anyTlsRequiresMihomo();
+                    this.submitted = true;
+                    const checked = this.checked;
+                    if (!checked) return;
+                    if (checked.content) {
+                        this.$emit("inputDone", { type: this.type, content: checked.content, index: this.alterIdx });
                         return;
+                    }
+                    if (this.advancedFields.some((field) => this.invalidFields.has(field.name)))
+                        this.expandedOptions = true;
+                    this.$nextTick(() => {
+                        const form = this.$refs.form;
+                        if (!(form instanceof HTMLElement)) return;
+                        const control = form.querySelector('[aria-invalid="true"]');
+                        if (control instanceof HTMLElement) {
+                            control.focus({ preventScroll: true });
+                            control.scrollIntoView?.({ block: "center" });
+                        }
+                    });
+                },
+                checkboxChecked(/** @type {"proxyTls"|"proxySkipCertVerify"|"proxyUdp"} */ field) {
+                    return Array.isArray(this[field]) ? this[field].includes(null) : this[field];
+                },
+                changeCheckbox(
+                    /** @type {"proxyTls"|"proxySkipCertVerify"|"proxyUdp"} */ field,
+                    /** @type {Event} */ event
+                ) {
+                    if (event.target instanceof HTMLInputElement) this[field] = event.target.checked;
+                },
+                checkInput() {
+                    if (this.protocolUnavailable) {
+                        return this.invalid(
+                            "type",
+                            this.type === 0
+                                ? getLanguage().profileRelayUnsupported()
+                                : this.proxyType === "anytls"
+                                  ? getLanguage().anyTlsRequiresMihomo()
+                                  : getLanguage().profileModernNodes({ types: this.proxyType })
+                        );
                     }
                     if (!String(this.type === 0 ? this.groupName : this.proxyName).trim()) {
-                        this.validationError = getLanguage().requiredFieldMissing();
-                        return;
-                    }
-                    if (this.type === 1 && parsePort(this.proxyPort) === null) {
-                        this.validationError = getLanguage().invalidPort();
-                        return;
+                        return this.invalid("name", getLanguage().requiredFieldMissing());
                     }
                     if (
                         this.type === 1 &&
@@ -167,8 +421,7 @@ function createProfileEditor({ defineComponent, getLanguage, buildProxyConfig, p
                             if (!headers || typeof headers !== "object" || Array.isArray(headers))
                                 throw new Error("Invalid headers");
                         } catch (_invalidJson) {
-                            this.validationError = getLanguage().invalidWebSocketHeaders();
-                            return;
+                            return this.invalid("ws-headers", getLanguage().invalidWebSocketHeaders());
                         }
                     }
                     if (this.type === 0) {
@@ -179,12 +432,25 @@ function createProfileEditor({ defineComponent, getLanguage, buildProxyConfig, p
                             type: this.groupType
                         };
                         delete content._index;
-                        if (["url-test", "fallback", "load-balance"].includes(this.groupType)) {
-                            content.url = this.groupUrl;
-                            content.interval = this.groupInterval;
+                        if (this.basicFields.some((field) => field.name === "interval")) {
+                            if (this.groupInterval !== this.initialValues?.groupInterval) {
+                                if (String(this.groupInterval).trim() === "") delete content.interval;
+                                else {
+                                    if (
+                                        !/^\d+$/.test(String(this.groupInterval)) ||
+                                        !Number.isSafeInteger(Number(this.groupInterval))
+                                    )
+                                        return this.invalid("interval");
+                                    content.interval = Number(this.groupInterval);
+                                }
+                            }
+                            if (this.groupUrl !== this.initialValues?.groupUrl) {
+                                if (this.groupUrl.trim()) content.url = this.groupUrl;
+                                else delete content.url;
+                            }
                         }
-                        this.$emit("inputDone", { type: 0, content, index: this.alterIdx });
-                    } else if (this.type === 1) {
+                        return this.validateContent(content);
+                    } else {
                         const content = buildProxyConfig({
                             original: this.data,
                             initialValues: this.initialValues,
@@ -212,7 +478,7 @@ function createProfileEditor({ defineComponent, getLanguage, buildProxyConfig, p
                             proxyIdleSessionTimeout: this.proxyIdleSessionTimeout,
                             proxyMinIdleSession: this.proxyMinIdleSession
                         });
-                        this.$emit("inputDone", { type: 1, content, index: this.alterIdx });
+                        return this.validateContent(content);
                     }
                 }
             },
@@ -221,8 +487,8 @@ function createProfileEditor({ defineComponent, getLanguage, buildProxyConfig, p
                 if (this.type === 0) {
                     this.groupName = this.data.name;
                     this.groupType = this.data.type;
-                    if ("url" in this.data) this.groupUrl = this.data.url ?? this.groupUrl;
-                    if ("interval" in this.data) this.groupInterval = this.data.interval ?? this.groupInterval;
+                    this.groupUrl = String(this.data.url ?? "");
+                    this.groupInterval = String(this.data.interval ?? "");
                 } else if (this.type === 1) {
                     this.proxyName = this.data.name;
                     this.proxyPort = this.data.port ?? this.proxyPort;
@@ -236,9 +502,9 @@ function createProfileEditor({ defineComponent, getLanguage, buildProxyConfig, p
                     }
                     if ("obfs-host" in this.data) this.proxyObfshost = this.data["obfs-host"] ?? this.proxyObfshost;
                     if ("tls" in this.data) this.proxyTls = this.data.tls ?? this.proxyTls;
-                    if ("cipher" in this.data) this.proxyChipher = this.data.cipher ?? this.proxyChipher;
+                    if (this.proxyType === "vmess") Object.assign(this, vmessFormValues(this.data, this.coreType));
+                    else if ("cipher" in this.data) this.proxyChipher = this.data.cipher ?? this.proxyChipher;
                     if ("uuid" in this.data) this.proxyUuid = this.data.uuid ?? this.proxyUuid;
-                    if ("alterId" in this.data) this.proxyAlterid = this.data.alterId ?? this.proxyAlterid;
                     if ("skip-cert-verify" in this.data)
                         this.proxySkipCertVerify = this.data["skip-cert-verify"] ?? this.proxySkipCertVerify;
                     if ("network" in this.data) this.proxyNetwork = this.data.network ?? this.proxyNetwork;
@@ -285,7 +551,6 @@ function createProfileEditor({ defineComponent, getLanguage, buildProxyConfig, p
             data() {
                 return {
                     conf: /** @type {import("./profile-policy-types").ProfileConfig|null} */ (null),
-                    specialProxies: [{ name: "DIRECT" }, { name: "REJECT" }],
                     addType: -1,
                     addData: /** @type {Record<string,unknown>|null} */ (null),
                     removedNames: /** @type {string[]} */ ([]),
@@ -298,6 +563,12 @@ function createProfileEditor({ defineComponent, getLanguage, buildProxyConfig, p
             computed: {
                 proxyCore() {
                     return this.$store?.state.app.settings?.proxyCore;
+                },
+                remoteIcons() {
+                    return this.$store?.state.app.settings?.allowRemoteGroupIcons === true;
+                },
+                specialProxies() {
+                    return builtinGroupMembers(this.proxyCore).map((name) => ({ name }));
                 },
                 saveDisabled() {
                     return (
@@ -315,6 +586,7 @@ function createProfileEditor({ defineComponent, getLanguage, buildProxyConfig, p
                 sourceDragProps() {
                     return {
                         class: "dragArea",
+                        disabled: this.saving || this.referenceBusy,
                         clone: this.proxy2group,
                         group: { name: "people", pull: "clone", put: false, revertClone: true },
                         delay: 300,
@@ -337,7 +609,11 @@ function createProfileEditor({ defineComponent, getLanguage, buildProxyConfig, p
                 },
                 /** @param {number} group @param {number} index */
                 removeFromGroup(group, index) {
-                    this.conf?.[GROUPS]?.[group]?.proxies?.splice(index, 1);
+                    if (this.saving || this.referenceBusy) return;
+                    const target = this.conf?.[GROUPS]?.[group];
+                    // Other groups can share this array through a YAML anchor.
+                    if (target?.proxies)
+                        target.proxies = target.proxies.filter((_member, position) => position !== index);
                 },
                 /** @param {Event} event @param {number} index */
                 removeFromProxies(event, index) {
@@ -375,9 +651,13 @@ function createProfileEditor({ defineComponent, getLanguage, buildProxyConfig, p
                                 ]
                             });
                             if (choice === 1) {
-                                const targets = proxyNames(config, this.proxyCore).filter(
+                                const targets = replacementTargets(config, affected, this.proxyCore).filter(
                                     (name) => name !== object.name
                                 );
+                                if (!targets.length && affected.some((item) => item.resolver)) {
+                                    await this.$alert({ content: labels.profileDnsResolverInUse() });
+                                    return false;
+                                }
                                 const [action, target] = await this.$select({
                                     title: labels.profileReplacementTarget(),
                                     choiceTitle: labels.profileReplacementTarget(),
@@ -396,8 +676,13 @@ function createProfileEditor({ defineComponent, getLanguage, buildProxyConfig, p
                                     return false;
                                 }
                                 replaceReferences(config, object.name, targets[target]);
-                            } else if (choice === 2) cleanReferences = true;
-                            else if (choice !== 3) return false;
+                            } else if (choice === 2) {
+                                if (requiresResolver(config.dns, object.name)) {
+                                    await this.$alert({ content: labels.profileDnsResolverInUse() });
+                                    return false;
+                                }
+                                cleanReferences = true;
+                            } else if (choice !== 3) return false;
                         }
                         this.removedNames.push(object.name);
                         const items = config[kind];
@@ -429,11 +714,25 @@ function createProfileEditor({ defineComponent, getLanguage, buildProxyConfig, p
                     const collection = result.type === 0 ? GROUPS : PROXIES;
                     const names = [...(config[GROUPS] || []), ...(config[PROXIES] || [])];
                     const old = config[collection]?.[result.index];
+                    const affected =
+                        old && old.name !== result.content.name
+                            ? references(config).filter((item) => item.target === old.name)
+                            : [];
+                    if (!referenceNameFilter(affected)(result.content.name)) {
+                        const labels = getLanguage();
+                        this.$alert({
+                            content: affected.some((item) => item.resolver)
+                                ? labels.profileResolverNameInvalid()
+                                : labels.profileInvalidReferenceName()
+                        }).catch(() => {
+                            // A dismissed warning keeps the edit open.
+                        });
+                        return false;
+                    }
                     if (
                         names.some((item) => item !== old && item.name === result.content.name) ||
-                        ["DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE", "GLOBAL"].includes(
-                            result.content.name
-                        )
+                        (old?.name !== result.content.name &&
+                            reservedProxyName(this.proxyCore, result.content.name, result.type === 0))
                     ) {
                         this.$alert({
                             content: getLanguage().profileDuplicateName({ name: result.content.name })
@@ -475,7 +774,7 @@ function createProfileEditor({ defineComponent, getLanguage, buildProxyConfig, p
                 },
                 /** @param {import("./profile-policy-types").ProxyGroup} group @param {number} index */
                 editGroup(group, index) {
-                    if (["url-test", "fallback", "select", "load-balance"].includes(group.type || "")) {
+                    if (GROUP_TYPES.includes(group.type || "")) {
                         this.addType = 0;
                         this.addData = { ...group, _index: index };
                     } else this.$alert({ content: `${getLanguage().couldNotEditProxyGroupType()} [${group.type}].` });
@@ -486,7 +785,7 @@ function createProfileEditor({ defineComponent, getLanguage, buildProxyConfig, p
                 },
                 /** @param {import("./profile-policy-types").ProxyNode} proxy @param {number} index */
                 editProxy(proxy, index) {
-                    if (["ss", "vmess", "http", "socks5", "anytls"].includes(proxy.type || "")) {
+                    if (proxyTypes("mihomo").includes(proxy.type || "")) {
                         this.addType = 1;
                         this.addData = { ...proxy, _index: index };
                     } else this.$alert({ content: `${getLanguage().cannotEditProxyType()} [${proxy.type}].` });
@@ -529,6 +828,13 @@ function createProfileEditor({ defineComponent, getLanguage, buildProxyConfig, p
                         await this.$alert({
                             title: getLanguage().failed(),
                             content: `${getLanguage().profileUnresolvedReferences()}\n${missing.map((item) => `${item.path}: ${item.target}`).join("\n")}`
+                        });
+                        return false;
+                    }
+                    const empty = this.conf[GROUPS]?.filter(emptyStaticGroup) || [];
+                    if (empty.length) {
+                        await this.$alert({
+                            content: [getLanguage().profileEmptyGroup(), ...empty.map((group) => group.name)].join("\n")
                         });
                         return false;
                     }

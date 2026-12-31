@@ -291,6 +291,86 @@ async function verifyInteractionAudit(
             }
         }
     }
+    async function verifyEditorFields(graphics) {
+        const toolbar = graphics.$el.querySelector(".floating");
+        for (const method of ["newProxy", "newGroup"]) {
+            graphics[method]();
+            await tick();
+            const dialog = graphics.$el.querySelector("#main-append-proxy-view");
+            const fields = dialog.querySelector(".form-scroll");
+            const header = dialog.querySelector(".form-header");
+            const actions = header.querySelector(".btns");
+            const traffic = document.querySelector(".main-clash-traffic-view").getBoundingClientRect();
+            assert(!toolbar.offsetHeight, "the underlying toolbar cannot spill into the window title bar");
+            // At 200% zoom the minimum window leaves 255 CSS pixels beside the sidebar.
+            dialog.style.width = "255px";
+            const narrow = header.getBoundingClientRect();
+            const buttons = actions.getBoundingClientRect();
+            const heading = header.querySelector("h2").getBoundingClientRect();
+            const help = header.querySelector(".form-help").getBoundingClientRect();
+            dialog.style.removeProperty("width");
+            assert(
+                heading.top >= narrow.top &&
+                    heading.right <= buttons.left &&
+                    buttons.right <= narrow.right &&
+                    Math.max(buttons.bottom, heading.bottom) <= help.top &&
+                    help.bottom <= narrow.bottom,
+                "the narrow editor fits the title, actions and required-field hint without overlap"
+            );
+            const title = header.getBoundingClientRect();
+            const before = actions.getBoundingClientRect();
+            assert(
+                Math.abs(title.bottom - traffic.bottom) <= 0.5 &&
+                    Math.abs(title.left - traffic.right) <= 0.5 &&
+                    before.left > title.left + title.width / 2 &&
+                    before.right <= title.right &&
+                    before.top >= title.top &&
+                    before.bottom <= title.bottom,
+                "editor actions sit at the top right and the divider lines up with the traffic panel"
+            );
+            const name = fields.querySelector('[name="name"]');
+            assert(name.required && name.closest("label").querySelector(".required-mark"), "visible name requirement");
+            if (method === "newProxy") {
+                assert(fields.querySelector('[name="password"]').type === "text", "node password is editable as text");
+                const type = fields.querySelector('[name="type"]');
+                type.value = "vless";
+                type.dispatchEvent(new Event("change", { bubbles: true }));
+                await tick();
+                const uuid = fields.querySelector('[name="uuid"]');
+                assert(uuid.type === "text" && getComputedStyle(uuid).webkitTextSecurity === "none", "visible UUID");
+                fields.scrollTop = fields.scrollHeight;
+                await tick();
+                const after = actions.getBoundingClientRect();
+                assert(fields.scrollTop > 0, "the long node form scrolls independently");
+                assert(
+                    before.top === after.top &&
+                        before.right === after.right &&
+                        fields.getBoundingClientRect().top >= title.bottom &&
+                        Math.abs(fields.getBoundingClientRect().bottom - dialog.getBoundingClientRect().bottom) <= 0.5,
+                    "only the fields scroll below the fixed header, with no footer covering the last row"
+                );
+            }
+            actions.querySelector(".confirm").click();
+            await tick();
+            const message = dialog.querySelector('[role="alert"]').getBoundingClientRect();
+            assert(
+                actions.getBoundingClientRect().top === before.top &&
+                    message.top >= title.bottom &&
+                    message.bottom <= fields.getBoundingClientRect().top,
+                "validation keeps the header in place and the message clear of the fields"
+            );
+            assert(
+                name.getAttribute("aria-invalid") === "true" &&
+                    document.activeElement === name &&
+                    getComputedStyle(name).outlineStyle !== "none" &&
+                    name.getBoundingClientRect().top >= fields.getBoundingClientRect().top,
+                "the first missing field is visible, highlighted and focused"
+            );
+            actions.querySelector(".cancel").click();
+            await tick();
+            assert(!dialog.isConnected && toolbar.offsetHeight, "cancel closes the draft and restores the toolbar");
+        }
+    }
     async function tunDraftRoundTrip(general, view) {
         const stored = root.$store.state.app.tunSettings;
         const original = stored == null ? stored : JSON.parse(JSON.stringify(stored));
@@ -590,7 +670,7 @@ async function verifyInteractionAudit(
                         proxies: [{ name: "Drag Node", type: "http", server: "127.0.0.1", port: 1234 }],
                         "proxy-groups": [
                             { name: "Drag Source", type: "select", proxies: ["DIRECT"] },
-                            { name: "Drag Target", type: "select", proxies: ["REJECT"] }
+                            { name: "Drag Target", type: "select", proxies: [] }
                         ],
                         rules: ["MATCH,Drag Target"]
                     };
@@ -602,6 +682,12 @@ async function verifyInteractionAudit(
                         .children(graphics)
                         .find((child) => child.realList === graphics.conf["proxy-groups"][1].proxies);
                     assert(sources.length === 3 && target, "all mounted drag sources and destination");
+                    assert(
+                        target.$el.getBoundingClientRect().height >= 36 &&
+                            target.$el.dataset.dropLabel &&
+                            target.$el.childElementCount === 0,
+                        "an empty group has a usable drop area without a sortable placeholder"
+                    );
                     for (const [source, index] of [
                         [sources[0], 0],
                         [sources[0], 1],
@@ -637,13 +723,31 @@ async function verifyInteractionAudit(
                     }
                     assert(
                         JSON.stringify(target.realList) ===
-                            JSON.stringify(["REJECT", "DIRECT", "REJECT", "Drag Source", "Drag Node"]),
+                            JSON.stringify(["DIRECT", "REJECT", "Drag Source", "Drag Node"]),
                         "all drag names reach the group"
                     );
                     assert(target.$el.children.length === target.realList.length, "dragged group renders all members");
+                    await verifyEditorFields(graphics);
                     graphics.conf = original;
                     await tick();
                     result.Profiles.push("drag/nodes/groups/builtins");
+                } else if (graphics.editRule) {
+                    await waitForAuditCondition(() => !graphics.loading, "rule editor is ready");
+                    graphics.editRule(null);
+                    await tick();
+                    const dialog = graphics.$el.querySelector("#modal-template .modal-container");
+                    const input = dialog.querySelector("#rule-content");
+                    input.value = "long-preview.".repeat(40) + "test";
+                    input.dispatchEvent(new Event("input", { bubbles: true }));
+                    dialog.querySelector(".rule-floating-ok").click();
+                    await settle();
+                    const bounds = dialog.getBoundingClientRect();
+                    assert(
+                        bounds.top >= 30 && bounds.bottom <= innerHeight && dialog.querySelector('[role="alert"]'),
+                        "a long rule preview and validation message fit below the title bar"
+                    );
+                    dialog.querySelector(".rule-floating-cancel").click();
+                    await settle();
                 }
                 await models(graphics, "Profiles/editor");
                 graphics.$emit("cancel");
@@ -710,17 +814,62 @@ async function verifyInteractionAudit(
         connections.$el.querySelector("input").click();
         await tick();
         assert(connections.isShowTypeFilter, "connection filter opens");
-        const filters = nodes(connections).filter((node) =>
-            functions(node.data?.on?.click).some((fn) => /filterTypeIndex\s*=/.test(String(fn)))
-        );
-        assert(filters.length === 9, "all connection filter fields");
-        for (let index = 0; index < filters.length; index++) {
-            filters[index].elm.click();
+        const commonFields = [
+            "sourceIP",
+            "destinationIP",
+            "host",
+            "processPath",
+            "network",
+            "type",
+            "sourcePort",
+            "destinationPort",
+            "dnsMode",
+            "rule",
+            "rulePayload",
+            "chains"
+        ];
+        const mihomoFields = [
+            "sniffHost",
+            "providerChains",
+            "inboundName",
+            "inboundIP",
+            "inboundPort",
+            "process",
+            "uid",
+            "remoteDestination",
+            "sourceGeoIP",
+            "destinationGeoIP",
+            "sourceIPASN",
+            "destinationIPASN",
+            "dscp",
+            "specialProxy",
+            "specialRules",
+            "rematchName"
+        ];
+        const priorCore = connections.settings.proxyCore;
+        for (const core of ["mihomo", "clash"]) {
+            connections.settings.proxyCore = core;
             await tick();
-            assert(connections.filterTypeIndex === index, "connection filter type");
+            const expected = core === "mihomo" ? commonFields.concat(mihomoFields) : commonFields;
+            const filters = [...connections.$el.querySelectorAll("[data-connection-field]")];
+            assert(filters.length === expected.length, core + " connection filter count");
+            if (core === "clash") assert(connections.filterTypeIndex === 0, "retire Mihomo-only selection");
+            for (const [index, filter] of filters.entries()) {
+                const key = expected[index];
+                assert(filter.dataset.connectionField === key && filter.textContent.trim(), core + " filter " + key);
+                filter.scrollIntoView({ block: "nearest" });
+                filter.click();
+                await tick();
+                assert(
+                    connections.filterTypeIndex === index && connections.viewQuery().field === key,
+                    core + " selected filter " + key
+                );
+            }
+            result.Connections.push(core + " filter fields");
         }
+        connections.settings.proxyCore = priorCore;
         connections.isShowTypeFilter = false;
-        result.Connections.push("nine filter fields");
+        await tick();
         const row = nodes(connections).find((node) =>
             functions(node.data?.on?.click).some((fn) => String(fn).includes("handleItemSelected"))
         );
@@ -795,6 +944,17 @@ async function verifyInteractionAudit(
             const section = [...proxies.$el.querySelectorAll("[data-proxy-group]")].find(
                 (candidate) => candidate.getAttribute("data-proxy-group") === group.name
             );
+            const navigator = proxies.$el.querySelector(".main-proxy-navigator");
+            if (navigator && navigator.offsetWidth === 20) {
+                const scroll = section.parentElement;
+                const list = section.querySelector(".proxy-list").getBoundingClientRect();
+                const edge = scroll.getBoundingClientRect().left + scroll.clientWidth;
+                const limit = navigator.getBoundingClientRect().left;
+                assert(Math.abs(edge - list.right - 20) <= 0.5, "proxy grid keeps a single mini list gutter");
+                assert(Math.abs(edge - limit - 24) <= 0.5, "collapsed proxy index follows the scrollbar");
+                for (const item of section.querySelectorAll(".proxy-section-right, .proxy-item"))
+                    assert(item.getBoundingClientRect().right <= limit + 0.5, "proxy index clears group controls");
+            }
             const selectable = section?.querySelector(".proxy-item.clickable:not(.selected)");
             if (selectable) await verifyProxyNodeSelection(proxies, selectable, { tick, wait });
             await proxies.switchHideTimeout(group.name);

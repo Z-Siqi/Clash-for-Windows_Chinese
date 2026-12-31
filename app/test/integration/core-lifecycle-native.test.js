@@ -106,6 +106,14 @@ test(
                 if (!connected) await new Promise((resolve) => setTimeout(resolve, 50));
             }
             assert.equal(connected, true);
+            const log = lifecycle.getLogFile();
+            const archive = path.join(home, "logs", "2000-01-01-000000.log");
+            fs.writeFileSync(archive, "expired");
+            lifecycle.setLogRetentionDays(fs.realpathSync(home), coreType === "mihomo" ? 3 : 1);
+            await lifecycle.cleanupLogs();
+            assert.ok(fs.existsSync(log));
+            assert.equal(fs.existsSync(archive), false);
+            assert.equal(lifecycle.getActiveCore().binaryPath, binaryPath);
         }
         assert.ok(children[0].exitCode !== null || children[0].signalCode !== null);
         await lifecycle.shutdown();

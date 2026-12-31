@@ -7,7 +7,10 @@
 }
 
 .modal-container[data-v-eea841c4] {
-  width: 500px;
+  display: flex;
+  flex-direction: column;
+  width: min(500px, calc(100% - 24px));
+  max-height: calc(100vh - 54px);
   margin: 0px auto;
   padding: 20px 30px;
   background-color: var(--bgc);
@@ -22,6 +25,7 @@
 }
 
 .scroll-view[data-v-eea841c4] {
+  min-height: 0;
   margin-top: 20px;
   max-height: 400px;
   padding: 0 10px;

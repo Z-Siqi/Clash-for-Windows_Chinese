@@ -10,6 +10,7 @@
 /** @typedef {import("./profile-view-contracts").ProfilesOptionsDependencies} ProfilesOptionsDependencies */
 
 const { ProfileFileMonitor } = require("./profile-file-monitor");
+const { parseProfileYaml } = require("../../../shared/core/clash-core/profile-yaml");
 const { ProfileSelectionController } = require("./profile-selection-controller");
 const { ProfileDisplayPolicy } = require("./profile-display-policy");
 const { ProfileFileEditor } = require("./profile-file-editor");
@@ -267,7 +268,7 @@ function createProfilesPageOptions({
             const text = this.settings.profileParsersText;
             if (text)
                 try {
-                    const parsed = /** @type {unknown} */ (yaml.parse(text));
+                    const parsed = /** @type {unknown} */ (parseProfileYaml(yaml, text, { merge: false }));
                     if (parsed && typeof parsed === "object" && "parsers" in parsed && Array.isArray(parsed.parsers))
                         parsers = parsed.parsers.filter(
                             (/** @type {unknown} */ item) => item !== null && typeof item === "object"
@@ -461,6 +462,10 @@ function createProfilesPageOptions({
         dragOverProfile(event) {
             event.preventDefault();
             event.stopPropagation();
+        },
+        profileEditorFailure() {
+            // Keep the draft open so the user can inspect it after a conflicting update.
+            return this.$alert({ content: labels.profileSaveUnconfirmed(), title: labels.failed() });
         },
         editDone() {
             if (profileFiles?.claimEdit?.(this.profilesPath, this.editProfileName) !== false)

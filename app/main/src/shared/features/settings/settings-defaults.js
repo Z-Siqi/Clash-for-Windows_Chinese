@@ -2,6 +2,7 @@
 "use strict";
 const { normalizeCoreType } = require("../../core/clash-core/core-selection");
 const { resolveTapMode } = require("../../core/network/legacy-tap-policy");
+const { logRetentionDays } = require("../../core/storage/log-retention");
 
 const DEFAULT_TRAY_ORDERS = [["icon"], ["status", "traffic", "text"]];
 
@@ -32,8 +33,11 @@ class SettingsDefaults {
             hideTrayIcon: settings.hideTrayIcon === true,
             connShowProcess: settings.connShowProcess !== false,
             connProxyDisconnect: settings.connProxyDisconnect !== false,
+            logRetentionDays: logRetentionDays(settings.logRetentionDays),
             legacyTapMode: resolveTapMode(settings),
             tapAllowMulticast: settings.tapAllowMulticast === true,
+            allowRemoteGroupIcons:
+                settings.allowRemoteGroupIcons === undefined || settings.allowRemoteGroupIcons === true,
             showTrayProxyDelayIndicator: settings.showTrayProxyDelayIndicator !== false,
             checkForUpdates: settings.checkForUpdates !== false,
             actionScriptsEnabled: settings.actionScriptsEnabled !== false,

@@ -1,5 +1,6 @@
 // @ts-check
 "use strict";
+const { isRuleIdentity } = require("./clash-api-contract");
 
 /** @typedef {{status:number,data:Record<string,unknown>}} ClashResponse */
 /** @typedef {Pick<import("axios").AxiosInstance,"get"|"post"|"put"|"patch"|"delete">} ControllerClient */
@@ -36,6 +37,10 @@ class ClashApi {
         return this.request("get", "/proxies", options);
     }
     /** @param {RequestOptions} [options] */
+    getGroups(options) {
+        return this.request("get", "/group", options);
+    }
+    /** @param {RequestOptions} [options] */
     getProxyProviders(options) {
         return this.request("get", "/providers/proxies", options);
     }
@@ -46,6 +51,25 @@ class ClashApi {
     /** @param {RequestOptions} [options] */
     getRules(options) {
         return this.request("get", "/rules", options);
+    }
+    // Mihomo accepts an index alone and can return 204 for a missing rule.
+    // Recheck its identity inside the host's serialized configuration queue.
+    /** @param {import("./clash-api-contract").RuleIdentity} rule @param {boolean} disabled @param {RequestOptions} [options] */
+    async setRuleDisabled(rule, disabled, options) {
+        if (!isRuleIdentity(rule) || typeof disabled !== "boolean") throw new TypeError("Invalid live rule");
+        const { status, data } = await this.getRules(options);
+        const current = Array.isArray(data?.rules) ? data.rules[rule.index] : null;
+        if (
+            status !== 200 ||
+            !isRuleIdentity(current) ||
+            current.index !== rule.index ||
+            current.type !== rule.type ||
+            current.payload !== rule.payload ||
+            current.proxy !== rule.proxy ||
+            typeof (/** @type {{extra?:{disabled?:unknown}}} */ (current).extra?.disabled) !== "boolean"
+        )
+            return { status: 409, data: {} };
+        return this.request("patch", "/rules/disable", { [rule.index]: disabled }, options);
     }
     /** @param {RequestOptions} [options] */
     getConnections(options) {
@@ -58,6 +82,10 @@ class ClashApi {
     /** @param {string} groupName @param {string} proxyName */
     selectProxy(groupName, proxyName) {
         return this.request("put", `/proxies/${encodeURIComponent(groupName)}`, { name: proxyName });
+    }
+    /** @param {string} groupName @param {RequestOptions} [options] */
+    unpinProxy(groupName, options) {
+        return this.request("delete", `/proxies/${encodeURIComponent(groupName)}`, options);
     }
     closeConnections() {
         return this.request("delete", "/connections");
@@ -108,6 +136,14 @@ class ClashApi {
     /** @param {RequestOptions} [options] */
     flushFakeIpCache(options) {
         return this.request("post", "/cache/fakeip/flush", {}, options);
+    }
+    /** @param {RequestOptions} [options] */
+    flushDnsCache(options) {
+        return this.request("post", "/cache/dns/flush", {}, options);
+    }
+    /** @param {RequestOptions} [options] */
+    updateGeoDatabases(options) {
+        return this.request("post", "/configs/geo", {}, options);
     }
     /** @param {unknown} payload @param {RequestOptions} [options] */
     runScript(payload, options) {

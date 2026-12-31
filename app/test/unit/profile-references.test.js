@@ -10,6 +10,7 @@ const { createTranslator } = require("../../main/src/shared/core/i18n/language")
 const { createProfileEditor } = require("../../main/src/renderer/features/profiles/profile-editor-page");
 const {
     references,
+    replacementTargets,
     replaceReferences,
     removeReferences,
     invalidReferences,
@@ -160,11 +161,219 @@ test("provider node names and built-in targets are valid; deleted local targets 
     );
 });
 
+test("Mihomo empty-fallback accepts static nodes and built-ins, never groups or provider-only nodes", async () => {
+    const document = config();
+    document["proxy-providers"] = { feed: { type: "inline", payload: [{ name: "dynamic", type: "direct" }] } };
+    const group = document["proxy-groups"][0];
+    for (const name of ["GLOBAL", "Group", "dynamic"]) {
+        group["empty-fallback"] = name;
+        assert.deepEqual(
+            invalidReferences(document, [], "mihomo").map((item) => item.path),
+            ["proxy-groups[1].empty-fallback"]
+        );
+        assert.deepEqual(invalidReferences(document, [], "clash"), []);
+    }
+    for (const name of ["DIRECT", "COMPATIBLE", "A"]) {
+        group["empty-fallback"] = name;
+        assert.deepEqual(invalidReferences(document), []);
+    }
+    const f = editor(document, [1, [1, 0]]);
+    await f.vm.loadData();
+    assert.equal(await f.vm.removeObject("proxies", 0), true);
+    assert.ok(!f.prompts[1].choiceItems.includes("Group"));
+    assert.ok(!f.prompts[1].choiceItems.includes("GLOBAL"));
+    assert.equal(f.vm.conf["proxy-groups"][0]["empty-fallback"], "DIRECT");
+    await f.vm.saveData();
+    assert.equal(f.writes, 1);
+    f.unmount();
+});
+
 test("replacement targets follow the selected core instead of offering Mihomo-only policies on Clash", () => {
     assert.deepEqual(builtinProxyTargets("clash"), ["DIRECT", "REJECT", "GLOBAL"]);
     assert.ok(builtinProxyTargets("mihomo").includes("PASS"));
     assert.equal(invalidReferences({ rules: ["MATCH,PASS"] }, [], "clash").length, 1);
     assert.equal(invalidReferences({ rules: ["MATCH,PASS"] }, [], "mihomo").length, 0);
+});
+
+test("graphical saves accept merged names and preserve tunnel shorthand when renaming or removing targets", async () => {
+    const short = "tcp/udp, [::1]:9999, 127.0.0.1:88";
+    const f = editor({
+        proxies: [{ "<<": { name: "merged", type: "http" }, port: 80, server: "localhost" }],
+        tunnels: [short, short + ", merged ", { proxy: "merged" }],
+        rules: ["DOMAIN,one.example,PASS-RULE", "MATCH,merged"]
+    });
+    await f.vm.loadData();
+    assert.equal(f.vm.loadFailed, false);
+    assert.equal(f.vm.conf.proxies[0].name, "merged");
+    f.vm.handleInputDone({ type: 1, content: { ...f.vm.conf.proxies[0], name: "new" }, index: 0 });
+    await f.vm.saveData();
+    assert.equal(f.writes, 1);
+    const document = f.saved();
+    assert.deepEqual(document.tunnels, [short, short + ", new ", { proxy: "new" }]);
+    assert.deepEqual(document.rules, ["DOMAIN,one.example,PASS-RULE", "MATCH,new"]);
+    removeReferences(document, "new");
+    assert.deepEqual(document.tunnels, [short, short, {}]);
+    assert.throws(() => profileConfig({ tunnels: ["invalid"] }), /Invalid profile/);
+    f.unmount();
+});
+
+test("renaming an outbound updates provider dialers and DNS selectors without disturbing interfaces and parameters", async () => {
+    const base = "https://127.0.0.1/dns-query";
+    const f = editor({
+        proxies: [{ name: "Old Node", type: "direct" }],
+        "proxy-providers": {
+            feed: {
+                type: "inline",
+                "dialer-proxy": "Old Node",
+                override: { "dialer-proxy": "Old Node" },
+                payload: [{ name: "local", type: "http", server: "127.0.0.1", port: 7777, "dialer-proxy": "Old Node" }]
+            }
+        },
+        dns: {
+            nameserver: [base + "#Old%20Node&h3=true", base + "#eth0", base + "#RULES", base + "#extra=Old Node"],
+            fallback: [base + "#h3=true&Old Node"],
+            "default-nameserver": ["127.0.0.1#Old Node"],
+            "direct-nameserver": [base + "#Old Node"],
+            "proxy-server-nameserver": [base + "#Old Node"],
+            "nameserver-policy": { "example.test": base + "#Old Node" },
+            "proxy-server-nameserver-policy": { "fixture.test": [base + "#Old Node&ecs=192.0.2.0/24"] },
+            "fake-ip-filter": ["#Old Node"]
+        }
+    });
+    await f.vm.loadData();
+    f.vm.handleInputDone({ type: 1, index: 0, content: { name: "New", type: "direct" } });
+    await f.vm.saveData();
+    assert.equal(f.writes, 1);
+    const config = f.saved(),
+        dns = config.dns,
+        feed = config["proxy-providers"].feed;
+    for (const provider of [feed, feed.override, feed.payload[0]]) assert.equal(provider["dialer-proxy"], "New");
+    assert.deepEqual(dns.nameserver, [
+        base + "#New&h3=true",
+        base + "#eth0",
+        base + "#RULES",
+        base + "#extra=Old Node"
+    ]);
+    assert.equal(dns.fallback[0], base + "#h3=true&New");
+    assert.equal(dns["nameserver-policy"]["example.test"], base + "#New");
+    assert.equal(dns["proxy-server-nameserver-policy"]["fixture.test"][0], base + "#New&ecs=192.0.2.0/24");
+    assert.deepEqual(dns["fake-ip-filter"], ["#Old Node"]);
+    for (const key of ["default-nameserver", "direct-nameserver", "proxy-server-nameserver"])
+        assert.ok(dns[key][0].endsWith("#New"));
+    assert.equal(references(config).filter((item) => item.target === "New").length, 10);
+    config.proxies = [];
+    assert.equal(invalidReferences(config, ["New"]).length, 10);
+    removeReferences(config, "New");
+    assert.equal(dns.nameserver[0], base + "#h3=true");
+    assert.equal(dns.fallback[0], base + "#h3=true");
+    assert.equal(dns["nameserver-policy"]["example.test"], base);
+    for (const provider of [feed, feed.override, feed.payload[0]])
+        assert.equal(Object.hasOwn(provider, "dialer-proxy"), false);
+    assert.deepEqual(invalidReferences(config, ["New"]), []);
+    f.unmount();
+});
+
+test("Tailscale and EasyTier DNS addresses follow only matching adapters, including resolver policies", async () => {
+    for (const [type, alias] of [
+        ["tailscale", "ts"],
+        ["easytier", "et"]
+    ]) {
+        const f = editor({
+            proxies: [
+                { name: "Old", type },
+                { name: "New", type },
+                { name: "wrong", type: "http" },
+                { name: "Invalid Name", type }
+            ],
+            dns: {
+                enable: true,
+                nameserver: [alias + "://Old#option=true", "127.0.0.1"],
+                fallback: [type + "://Old/"],
+                "nameserver-policy": { "one.test": type + "://Old", "two.test": [alias + "://Old"] }
+            },
+            rules: ["MATCH,Old"]
+        });
+        await f.vm.loadData();
+        const doc = f.vm.conf;
+        const affected = references(doc).filter((r) => r.target === "Old");
+        assert.equal(affected.length, 5);
+        assert.deepEqual([...replacementTargets(doc, affected, "mihomo")], ["Old", "New"]);
+        for (const name of ["bad name", "bad:port", "bad/name", "bad#host", "bad%20name", "bad|name"]) {
+            assert.equal(f.vm.handleInputDone({ type: 1, index: 0, content: { name, type } }), false);
+            assert.equal(doc.proxies[0].name, "Old");
+        }
+        f.vm.handleInputDone({ type: 1, index: 0, content: { name: "新节点", type } });
+        assert.deepEqual([...doc.dns.nameserver], [alias + "://新节点#option=true", "127.0.0.1"]);
+        assert.equal(doc.dns.fallback[0], type + "://新节点/");
+        assert.equal(doc.dns["nameserver-policy"]["one.test"], type + "://新节点");
+        await f.vm.saveData();
+        assert.equal(f.writes, 1);
+        doc.proxies[0].type = "http";
+        assert.equal(invalidReferences(doc, [], "mihomo").length, 4);
+        removeReferences(doc, "新节点");
+        assert.deepEqual([...doc.dns.nameserver], ["127.0.0.1"]);
+        assert.deepEqual(Object.keys(doc.dns["nameserver-policy"]), []);
+        f.unmount();
+    }
+});
+
+test("cleaning a sole overlay resolver cannot silently remove required DNS", async () => {
+    const base = { proxies: [{ name: "sole", type: "tailscale" }], dns: { enable: true, nameserver: ["ts://sole"] } };
+    for (const choice of [1, 2]) {
+        const f = editor(base, [choice]);
+        await f.vm.loadData();
+        assert.equal(await f.vm.removeObject("proxies", 0), false);
+        assert.equal(f.vm.conf.proxies[0].name, "sole");
+        assert.equal(f.alerts.length, 1);
+        assert.equal(f.writes, 0);
+        f.unmount();
+    }
+});
+
+test("reference separators cannot turn a group rename or replacement into a different routing policy", async () => {
+    const names = ["A", "a,b", "A&B", "A=B", "RULES", "good"];
+    const f = editor({
+        proxies: names.map((name) => ({ name, type: "direct" })),
+        rules: ["MATCH,A"],
+        dns: { nameserver: ["127.0.0.1#A", "127.0.0.1#RULES", "127.0.0.1#eth0"] }
+    });
+    await f.vm.loadData();
+    const config = f.vm.conf;
+    const choices = replacementTargets(
+        config,
+        references(config).filter((item) => item.target === "A"),
+        "mihomo"
+    );
+    assert.deepEqual(
+        names.filter((name) => choices.includes(name)),
+        ["A", "good"]
+    );
+    assert.deepEqual(invalidReferences(config), []);
+    for (const name of ["ex,tra", "X&Y", "x=y", " leading"]) {
+        assert.equal(f.vm.handleInputDone({ type: 1, index: 0, content: { name, type: "direct" } }), false);
+        assert.equal(config.proxies[0].name, "A");
+    }
+    assert.deepEqual(config.rules, ["MATCH,A"]);
+    replaceReferences(config, "RULES", "other");
+    assert.equal(config.dns.nameserver[1], "127.0.0.1#RULES");
+    f.unmount();
+});
+
+test("Mihomo permits defining GLOBAL explicitly while reserving PASS-RULE", async () => {
+    const f = editor({
+        "proxy-groups": [{ name: "route", type: "select", proxies: ["GLOBAL"] }],
+        rules: ["MATCH,GLOBAL"]
+    });
+    await f.vm.loadData();
+    assert.equal(invalidReferences(f.vm.conf).length, 1);
+    const add = (name) =>
+        f.vm.handleInputDone({ type: 0, content: { name, type: "select", proxies: ["DIRECT"] }, index: -1 });
+    assert.equal(add("PASS-RULE"), false);
+    add("GLOBAL");
+    await f.vm.saveData();
+    assert.equal(f.writes, 1);
+    assert.equal(f.saved()["proxy-groups"][1].name, "GLOBAL");
+    f.unmount();
 });
 
 test("AnyTLS creation is available only for Mihomo and existing AnyTLS data is not silently rewritten on Clash", async () => {
@@ -224,6 +433,22 @@ test("circular groups and dialer chains cannot be saved or introduced by replace
     f.vm.conf["proxy-groups"][0].proxies = ["G"];
     assert.equal(await f.vm.saveData(), false);
     assert.equal(f.writes, 0);
+    f.unmount();
+});
+
+test("a manual last-member removal requires repair for a static group and preserves its rules", async () => {
+    const group = { name: "Choice", type: "select", proxies: ["DIRECT"] };
+    const f = editor({ "proxy-groups": [group], rules: ["MATCH,Choice"] });
+    await f.vm.loadData();
+    f.vm.removeFromGroup(0, 0);
+    assert.equal(await f.vm.saveData(), false);
+    assert.equal(f.writes, 0);
+    assert.match(f.alerts[0].content, /Choice/);
+    assert.deepEqual(f.saved()["proxy-groups"], [group]);
+    f.vm.conf["proxy-groups"][0].proxies.push("REJECT");
+    await f.vm.saveData();
+    assert.equal(f.writes, 1);
+    assert.deepEqual(f.saved().rules, ["MATCH,Choice"]);
     f.unmount();
 });
 
@@ -314,3 +539,42 @@ test("plain deletion preserves unrelated entries when YAML aliases share member 
     assert.deepEqual(rules, ["MATCH,DIRECT"]);
     assert.equal(document["proxy-groups"].length, 2);
 });
+
+for (const source of [
+    { "include-all": true },
+    { "include-all-proxies": true },
+    { "include-all-providers": true },
+    { use: ["local"] },
+    { "<<": { "include-all-providers": true } }
+])
+    test(`deleting a group retains dynamic members and their transitive rules via ${JSON.stringify(source)}`, async () => {
+        const original = {
+            proxies: [{ name: "other", type: "http", server: "localhost", port: 80 }],
+            "proxy-providers": { local: { type: "file", path: "local.yaml" } },
+            "proxy-groups": [
+                { name: "pool", type: "select", proxies: ["other"] },
+                { name: "static", type: "select", proxies: ["pool"], "include-all": false },
+                { name: "route", type: "select", proxies: ["static", "pool"], ...source },
+                { name: "top", type: "select", proxies: ["route"] }
+            ],
+            rules: ["DOMAIN,old.example,static", "DOMAIN,active.example,route", "MATCH,top"],
+            "sub-rules": { sub: ["MATCH,route"] }
+        };
+        const f = editor(original, [2]);
+        try {
+            await f.vm.loadData();
+            assert.equal(await f.vm.removeObject("proxy-groups", 0), true);
+            await f.vm.saveData();
+            assert.equal(f.writes, 1);
+            const saved = f.saved();
+            assert.deepEqual(
+                saved["proxy-groups"].map((group) => group.name),
+                ["route", "top"]
+            );
+            assert.deepEqual(saved["proxy-groups"][0].proxies, []);
+            assert.deepEqual(saved.rules, original.rules.slice(1));
+            assert.deepEqual(saved["sub-rules"], original["sub-rules"]);
+        } finally {
+            f.unmount();
+        }
+    });

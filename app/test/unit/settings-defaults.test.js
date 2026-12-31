@@ -31,8 +31,10 @@ assert.deepEqual(defaults, {
     hideTrayIcon: false,
     connShowProcess: true,
     connProxyDisconnect: true,
+    logRetentionDays: 7,
     legacyTapMode: "mixin",
     tapAllowMulticast: false,
+    allowRemoteGroupIcons: true,
     showTrayProxyDelayIndicator: true,
     checkForUpdates: true,
     actionScriptsEnabled: true,
@@ -75,6 +77,35 @@ assert.equal(custom.allowHttpExternalLinks, true);
 assert.equal(mergeSettings({ actionScriptsEnabled: false }).actionScriptsEnabled, false);
 assert.equal(mergeSettings({ shortcutTun: "Control+F9" }).shortcutTun, "Control+F9");
 assert.equal(mergeSettings({ allowHttpExternalLinks: "true" }).allowHttpExternalLinks, false);
+
+test("both cores use a seven day log default and accept only positive whole days", () => {
+    for (const proxyCore of ["mihomo", "clash"]) {
+        for (const logRetentionDays of [
+            undefined,
+            null,
+            "",
+            false,
+            0,
+            -1,
+            2.5,
+            "2e3",
+            "14d",
+            Number.MAX_SAFE_INTEGER + 1
+        ])
+            assert.equal(mergeSettings({ proxyCore, logRetentionDays }).logRetentionDays, 7);
+        for (const logRetentionDays of [1, "14", 30, 365])
+            assert.equal(mergeSettings({ proxyCore, logRetentionDays }).logRetentionDays, Number(logRetentionDays));
+    }
+});
+
+test("remote group icons default to on and respect a saved opt-out", () => {
+    for (const proxyCore of ["mihomo", "clash"]) {
+        assert.equal(mergeSettings({ proxyCore }).allowRemoteGroupIcons, true);
+        assert.equal(mergeSettings({ proxyCore, allowRemoteGroupIcons: true }).allowRemoteGroupIcons, true);
+        for (const allowRemoteGroupIcons of [false, null, "false", "true", 1])
+            assert.equal(mergeSettings({ proxyCore, allowRemoteGroupIcons }).allowRemoteGroupIcons, false);
+    }
+});
 
 const defaultsAgain = mergeSettings({});
 defaults.trayOrders[0].push("mutated");

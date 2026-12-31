@@ -106,6 +106,10 @@ class ClashApiClient {
         return this.#request("getProxies", [options]);
     }
     /** @param {ClashRequestOptions} [options] @returns {Promise<ClashResponse<Record<string,unknown>>>} */
+    getGroups(options) {
+        return this.#request("getGroups", [options]);
+    }
+    /** @param {ClashRequestOptions} [options] @returns {Promise<ClashResponse<Record<string,unknown>>>} */
     getProxyProviders(options) {
         return this.#request("getProxyProviders", [options]);
     }
@@ -116,6 +120,11 @@ class ClashApiClient {
     /** @param {ClashRequestOptions} [options] @returns {Promise<ClashResponse<Record<string,unknown>>>} */
     getRules(options) {
         return this.#request("getRules", [options]);
+    }
+    /** @param {import("../../../shared/core/network/clash-api-contract").RuleIdentity} rule @param {boolean} disabled @param {ClashRequestOptions} [options] @returns {Promise<ClashResponse<unknown>>} */
+    setRuleDisabled(rule, disabled, options) {
+        const { index, type, payload, proxy } = rule;
+        return this.#request("setRuleDisabled", [{ index, type, payload, proxy }, disabled, options]);
     }
     /** @param {ClashRequestOptions} [options] @returns {Promise<ClashResponse<Record<string,unknown>>>} */
     getConnections(options) {
@@ -128,6 +137,10 @@ class ClashApiClient {
     /** @param {string} groupName @param {string} proxyName @returns {Promise<ClashResponse<unknown>>} */
     selectProxy(groupName, proxyName) {
         return this.#request("selectProxy", [groupName, proxyName]);
+    }
+    /** @param {string} groupName @param {ClashRequestOptions} [options] @returns {Promise<ClashResponse<unknown>>} */
+    unpinProxy(groupName, options) {
+        return this.#request("unpinProxy", [groupName, options]);
     }
     /**  @returns {Promise<ClashResponse<unknown>>} */
     closeConnections() {
@@ -168,6 +181,14 @@ class ClashApiClient {
     /** @param {ClashRequestOptions} [options] @returns {Promise<ClashResponse<unknown>>} */
     flushFakeIpCache(options) {
         return this.#request("flushFakeIpCache", [options]);
+    }
+    /** @param {ClashRequestOptions} [options] @returns {Promise<ClashResponse<unknown>>} */
+    flushDnsCache(options) {
+        return this.#request("flushDnsCache", [options]);
+    }
+    /** @param {ClashRequestOptions} [options] @returns {Promise<ClashResponse<unknown>>} */
+    updateGeoDatabases(options) {
+        return this.#request("updateGeoDatabases", [options]);
     }
     /** @param {Record<string,unknown>} payload @param {ClashRequestOptions} [options] @returns {Promise<ClashResponse<unknown>>} */
     runScript(payload, options) {

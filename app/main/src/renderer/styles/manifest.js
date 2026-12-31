@@ -262,6 +262,13 @@ const STYLE_MANIFEST = Object.freeze([
         description: "GeneralPage layout, setting rows, interfaces popup card, and TUN icon button"
     }),
     Object.freeze({
+        path: "features/clash-core/mihomo-runtime.css",
+        layer: "features",
+        owner: "clash-core/mihomo-runtime-view",
+        scopeIds: Object.freeze(["91e5a802"]),
+        description: "Mihomo runtime configuration, rule controls, and database sources"
+    }),
+    Object.freeze({
         path: "features/clash-core/error-view.css",
         layer: "features",
         owner: "clash-core/error-view",

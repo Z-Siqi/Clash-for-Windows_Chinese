@@ -1,6 +1,7 @@
 // @ts-check
 "use strict";
 const { IPC_CHANNELS } = require("../../../shared/core/ipc/contracts");
+const { profileSourceDigest } = require("../../../shared/core/storage/profile-source-digest");
 const { bindClientMethods, unwrapResponse, responseRecord } = require("./client-support");
 const { RequestIds } = require("./request-ids");
 /** @typedef {{id:number,observed:boolean,replacementPending?:boolean,state:"writing"|"written"|"queued",claim:()=>boolean}} EditorWrite */
@@ -96,15 +97,20 @@ class ProfilesRepositoryClient {
             release?.();
         }
     }
-    /** @template Result @param {string} operation @param {string} profilesPath @param {Record<string,unknown>} [extra] @returns {Promise<Result>} */
-    async #files(operation, profilesPath, extra = {}) {
+    /** @template Result @param {string} operation @param {string} profilesPath @param {Record<string,unknown>} [extra] @param {string} [expectedSource] @returns {Promise<Result>} */
+    async #files(operation, profilesPath, extra = {}, expectedSource) {
         // Cleanup must remain available while a directory transition freezes writes.
         const release = operation === "stop-watch" ? undefined : this.#deps.activity?.begin();
         try {
+            const home = this.#deps.getHome();
+            if (expectedSource !== undefined) {
+                extra = { ...extra, expectedDigest: await profileSourceDigest(expectedSource) };
+                if (home !== this.#deps.getHome()) throw Error("Profile directory changed");
+            }
             return /** @type {Result} */ (
                 unwrapResponse(
                     await this.#deps.ipcRenderer.invoke(IPC_CHANNELS.PROFILE_FILES, operation, {
-                        home: this.#deps.getHome(),
+                        home,
                         profilesPath,
                         ...extra
                     }),
@@ -156,11 +162,11 @@ class ProfilesRepositoryClient {
             throw Error("Invalid profile review");
         return { source: file.source, version: file.version, writeVersion: file.writeVersion };
     }
-    /** @param {string} profilesPath @param {string} time @param {string} source @param {"editor"} [origin] @returns {Promise<void>} */
-    async writeProfile(profilesPath, time, source, origin) {
+    /** @param {string} profilesPath @param {string} time @param {string} source @param {"editor"} [origin] @param {string} [expectedSource] @returns {Promise<void>} */
+    async writeProfile(profilesPath, time, source, origin, expectedSource) {
         const watch = this.#watch;
         if (origin !== "editor" || !watch || watch.directory !== profilesPath)
-            return this.#files("write-profile", profilesPath, { time, source });
+            return this.#files("write-profile", profilesPath, { time, source }, expectedSource);
         // Either the graphical editor's completion or the native event may
         // arrive first. A missing completion leaves the event free to apply.
         let applied = false;
@@ -177,7 +183,7 @@ class ProfilesRepositoryClient {
         };
         watch.edits.set(time, edit);
         try {
-            await this.#files("write-profile", profilesPath, { time, source, editId: edit.id });
+            await this.#files("write-profile", profilesPath, { time, source, editId: edit.id }, expectedSource);
             edit.state = "written";
         } catch (error) {
             if (watch.edits.get(time) === edit) watch.edits.delete(time);

@@ -2,7 +2,9 @@
 "use strict";
 
 const { ProfilePreparation } = require("./prepare-profile");
-const { buildChoiceReview, savedProxyChoices } = require("./proxy-group-preferences");
+const { dnsHijackAddresses } = require("../../core/network/dns-hijack");
+const { reviewCompatibility } = require("./profile-compatibility");
+const { buildChoiceReview, matchingPinMembers, savedProxyChoices } = require("./proxy-group-preferences");
 const { createTranslator } = require("../../../shared/core/i18n/language");
 const { allowsLegacyTap, isTapDns } = require("../../../shared/core/network/legacy-tap-policy");
 const { normalizeCoreType, CORE_TYPES } = require("../../../shared/core/clash-core/core-selection");
@@ -56,41 +58,46 @@ class ProfileApplication {
         this.#bindings = { yaml, platform, clashApi, effects, messages };
         this.#preparation = new ProfilePreparation(dependencies);
     }
-    /** @param {string[]} [hijacks] */
-    static dnsHijackAddresses(hijacks = []) {
-        return hijacks.reduce(
-            /** @param {string[]} addresses */ (addresses, value) => {
-                const [host, port] = value.split(":");
-                if (port === "53" || port === undefined) {
-                    if (host === "any") addresses.push("8.8.8.8");
-                    else if (/\d+\.\d+\.\d+\.\d+/.test(host)) addresses.push(host);
-                }
-                return addresses;
-            },
-            []
-        );
-    }
     /**
      * @param {Pick<ApplyDependencies["clashApi"],"selectProxy"|"getProxies">} clashApi
      * @param {NonNullable<import("../../../shared/core/ipc/contracts").ProfileEntry["selected"]>} selected
      * @param {ProfileConfig} config
      * @param {()=>boolean} isCurrent
      * @param {ApplyDependencies["onUnrestored"]} [onUnrestored]
+     * @param {unknown} [coreType]
      */
-    static async restoreGroups(clashApi, selected, config, isCurrent, onUnrestored) {
+    static async restoreGroups(clashApi, selected, config, isCurrent, onUnrestored, coreType) {
         if (!Array.isArray(selected)) return true;
-        let choices = savedProxyChoices(selected);
+        // A PUT to a Mihomo automatic group pins it. A saved Selector choice
+        // must never become a pin on reload, even if the live snapshot fails.
+        const automatic = new Map(
+            normalizeCoreType(coreType) === CORE_TYPES.MIHOMO
+                ? config["proxy-groups"]
+                      ?.filter((group) => group.type === "url-test" || group.type === "fallback")
+                      .map((group) => [group.name, group])
+                : []
+        );
+        let choices = savedProxyChoices(selected).filter(
+            (choice) => !choice.fixed || (!!choice.now && automatic.has(choice.name))
+        );
         const review = buildChoiceReview(config, choices);
+        /** @type {unknown} */
+        let table;
         if (review) {
             try {
-                choices = review(await clashApi.getProxies());
+                const snapshot = await clashApi.getProxies();
+                if (snapshot.status === 200) table = snapshot.data?.proxies;
+                choices = review(snapshot);
             } catch {
-                // An unavailable snapshot proves nothing. Keep the per-group writes and error handling.
+                // An unavailable snapshot proves nothing. Leave unsafe choices
+                // pending for a read-only review while restoring the others.
             }
             if (!isCurrent()) return false;
         }
         const results = await Promise.allSettled(
-            choices.map(async ({ name, now }) => {
+            choices.map(async ({ name, now, fixed }) => {
+                if (!fixed && automatic.has(name)) return false;
+                if (fixed && !matchingPinMembers(automatic.get(name), table)?.includes(now)) return false;
                 const response = await clashApi.selectProxy(name, now);
                 if (response && typeof response === "object" && "status" in response) {
                     const status = response.status;
@@ -103,7 +110,7 @@ class ProfileApplication {
             const result = results[index];
             return result.status === "rejected" || !result.value;
         });
-        if (failed.length && isCurrent()) onUnrestored?.(failed.map(({ name, now }) => ({ name, now })));
+        if (failed.length && isCurrent()) onUnrestored?.(failed);
         return !failed.length;
     }
     // Retry only the already prepared body, never preparation, scripts or
@@ -184,7 +191,12 @@ class ProfileApplication {
                 const labels = this.#dependencies.getLanguage?.() || createTranslator(1);
                 return { success: false, coreState, message: labels.profileCoreUnknown() };
             }
-            const { config, hasProviders, tapAuthorized } = await this.#preparation.prepare({
+            const {
+                config: prepared,
+                hasProviders,
+                replaced,
+                tapAuthorized
+            } = await this.#preparation.prepare({
                 ...input,
                 source,
                 profile: {
@@ -193,23 +205,17 @@ class ProfileApplication {
                 }
             });
             if (!isCurrent()) return superseded();
+            const labels = this.#dependencies.getLanguage?.() || createTranslator(1);
+            const review = reviewCompatibility(prepared, input.settings?.proxyCore, platform, labels);
+            if (review.errors.length) return { success: false, coreState, message: review.errors.join("\n") };
+            const { config } = review;
+            warnings.push(...review.warnings);
+            if (replaced?.length && normalizeCoreType(input.settings?.proxyCore) === CORE_TYPES.MIHOMO)
+                warnings.push(labels.tunOverrideWarning({ fields: replaced.join(", ") }));
             const tun = config.tun || {};
             if (input.requireTunOff && tun.enable) {
                 const labels = this.#dependencies.getLanguage?.() || createTranslator(1);
                 return { success: false, coreState, message: labels.profileTunOverride() };
-            }
-            // The packaged Mihomo passes syntax validation for this unsupported
-            // combination, then panics when creating the redirect listener.
-            if (
-                platform === "linux" &&
-                normalizeCoreType(input.settings?.proxyCore) === CORE_TYPES.MIHOMO &&
-                tun.enable === true &&
-                tun["auto-redirect"] === true &&
-                tun["auto-route"] !== true
-            ) {
-                throw Object.assign(new Error("Auto Redir requires automatic routing"), {
-                    code: "CFW_AUTO_REDIRECT_ROUTE"
-                });
             }
             const dns = config.dns || {};
             const autoDetect = tun["auto-detect-interface"] || tun["macOS-auto-detect-interface"];
@@ -296,7 +302,6 @@ class ProfileApplication {
             }
             effects.setPayload(config, { tapAuthorized, submitted });
             effects.setProvidersVisible(hasProviders);
-            const labels = this.#dependencies.getLanguage?.() || createTranslator(1);
             if (Array.isArray(profile.selected)) {
                 // A stale group must not prevent the remaining groups or mode from restoring.
                 const { onUnrestored } = this.#dependencies;
@@ -305,7 +310,8 @@ class ProfileApplication {
                     profile.selected,
                     config,
                     isCurrent,
-                    onUnrestored
+                    onUnrestored,
+                    input.settings.proxyCore
                 );
                 if (!restored && !onUnrestored) warnings.push(labels.profileGroupWarning());
                 await this.#dependencies.waitForReview?.();
@@ -321,10 +327,7 @@ class ProfileApplication {
             await this.#dependencies.waitForReview?.();
             if (!isCurrent()) return superseded();
             if (tun.enable) {
-                const hijacks = tun["dns-hijack"];
-                const addresses = ProfileApplication.dnsHijackAddresses(
-                    Array.isArray(hijacks) ? hijacks.filter((value) => typeof value === "string") : []
-                );
+                const addresses = dnsHijackAddresses(tun["dns-hijack"]);
                 if (platform === "darwin" && addresses.length) {
                     try {
                         // A failed update must not erase ownership of an earlier DNS change.
@@ -404,7 +407,6 @@ class ProfileApplication {
                 CFW_PROFILE_NOT_MAPPING: "profileNotMapping",
                 CFW_MIXIN_NOT_MAPPING: "mixinNotMapping",
                 CFW_PROFILE_MISSING: "selectedProfileMissing",
-                CFW_AUTO_REDIRECT_ROUTE: "autoRedirectNeedsAutoRoute",
                 CFW_TAP_STATUS_UNKNOWN: "tapStatusUnknown"
             });
             const key = Object.hasOwn(keys, code) ? keys[/** @type {keyof typeof keys} */ (code)] : undefined;
@@ -442,5 +444,5 @@ function createProfileApplication(dependencies) {
 module.exports = {
     ProfileApplication,
     createProfileApplication,
-    dnsHijackAddresses: ProfileApplication.dnsHijackAddresses
+    dnsHijackAddresses
 };

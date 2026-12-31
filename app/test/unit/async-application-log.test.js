@@ -130,6 +130,144 @@ test("GUI log splits queued messages by local day and archives a previous sessio
     assert.equal(await fs.readFile(file, "utf8"), "today\n");
 });
 
+test("GUI retention waits for saved settings, trims sparse archives and expires only an old size backup", async (t) => {
+    const root = await temporary(t);
+    const file = path.join(root, "main.log");
+    const backup = path.join(root, "main.old.log");
+    const old = new Date(2026, 0, 5, 9);
+    const now = new Date(2026, 0, 15, 12);
+    await fs.writeFile(file, "prior session");
+    await fs.utimes(file, old, old);
+    await fs.writeFile(backup, "backup");
+    await fs.utimes(backup, old, old);
+    const kept = [
+        "main.2026-01-12.log",
+        "main.2026-01-14.log",
+        "main.2025-02-30.log",
+        "main.2026-02-01.log",
+        "other.log",
+        "2000-01-01-000000.log"
+    ];
+    for (const name of [...kept, "main.2025-12-01.log"]) await fs.writeFile(path.join(root, name), "keep");
+    const logger = new AsyncApplicationLog({
+        fs,
+        path,
+        file,
+        console: consoleFixture(),
+        now: () => now,
+        deferRetention: true
+    });
+    logger.info("today");
+    await logger.flush();
+    const previous = path.join(root, "main.2026-01-05.log");
+    assert.equal(await fs.readFile(previous, "utf8"), "prior session");
+    logger.setLogRetentionDays(14);
+    await logger.flush();
+    await assert.rejects(fs.stat(path.join(root, "main.2025-12-01.log")), { code: "ENOENT" });
+    assert.equal(await fs.readFile(previous, "utf8"), "prior session");
+    assert.equal(await fs.readFile(backup, "utf8"), "backup");
+    logger.setLogRetentionDays(3);
+    await logger.close();
+    assert.deepEqual((await fs.readdir(root)).sort(), [...kept, "main.log"].sort());
+    assert.match(await fs.readFile(file, "utf8"), /today/);
+});
+
+test("GUI retention checks idle logs and respects a longer setting even during an in-flight scan", async (t) => {
+    const root = await temporary(t);
+    const archive = path.join(root, "main.2026-01-01.log");
+    await fs.writeFile(archive, "archived");
+    let now = new Date(2026, 0, 10);
+    let scans = 0;
+    const logger = new AsyncApplicationLog({
+        fs: {
+            ...fs,
+            async readdir(...args) {
+                if (++scans === 1) logger.setLogRetentionDays(14);
+                return fs.readdir(...args);
+            }
+        },
+        path,
+        file: path.join(root, "main.log"),
+        console: consoleFixture(),
+        now: () => now
+    });
+    logger.setLogRetentionDays(2);
+    await logger.flush();
+    assert.equal(await fs.readFile(archive, "utf8"), "archived");
+    logger.setLogRetentionDays(14);
+    await logger.flush();
+    assert.equal(scans, 2, "unrelated settings changes must not scan the directory");
+    now = new Date(2026, 0, 16);
+    logger.cleanupLogs();
+    await logger.close();
+    assert.deepEqual(await fs.readdir(root), []);
+});
+
+test("log cleanup skips redirected directories, links, unrelated files and busy archives", async (t) => {
+    const root = await temporary(t);
+    const logs = path.join(root, "logs");
+    const outside = path.join(root, "elsewhere");
+    const archive = "main.2000-01-01.log";
+    const busy = "main.2000-01-02.log";
+    const link = "main.2000-01-03.log";
+    await fs.mkdir(outside);
+    await fs.writeFile(path.join(outside, archive), "outside");
+    await fs.symlink(outside, logs, "junction");
+    const attempts = [];
+    const logger = new AsyncApplicationLog({
+        fs: {
+            ...fs,
+            async unlink(file) {
+                attempts.push(path.basename(file));
+                if (path.basename(file) === busy) throw Error("busy");
+                await fs.unlink(file);
+            }
+        },
+        path,
+        file: path.join(logs, "main.log"),
+        console: consoleFixture()
+    });
+    logger.cleanupLogs();
+    await logger.flush();
+    assert.deepEqual(attempts, []);
+    await fs.unlink(logs);
+    await fs.mkdir(logs);
+    if (process.platform === "win32") await fs.symlink(outside, path.join(logs, link), "junction");
+    else await fs.symlink(path.join(outside, archive), path.join(logs, link));
+    for (const name of [archive, busy, "notes.log"]) await fs.writeFile(path.join(logs, name), "fixture");
+    logger.cleanupLogs();
+    await logger.close();
+    assert.deepEqual(attempts.sort(), [archive, busy]);
+    assert.deepEqual((await fs.readdir(logs)).sort(), [busy, link, "notes.log"]);
+    assert.equal(await fs.readFile(path.join(outside, archive), "utf8"), "outside");
+});
+
+test("a GUI directory replaced during enumeration cannot inherit deletion of the old listing", async (t) => {
+    const root = await temporary(t);
+    const logs = path.join(root, "logs");
+    const archive = path.join(logs, "main.2000-01-01.log");
+    await fs.mkdir(logs);
+    await fs.writeFile(archive, "old");
+    const logger = new AsyncApplicationLog({
+        fs: {
+            ...fs,
+            async readdir(...args) {
+                const entries = await fs.readdir(...args);
+                await fs.rename(logs, path.join(root, "previous"));
+                await fs.mkdir(logs);
+                await fs.writeFile(archive, "replacement");
+                return entries;
+            }
+        },
+        path,
+        file: path.join(logs, "main.log"),
+        console: consoleFixture()
+    });
+    logger.cleanupLogs();
+    await logger.close();
+    assert.equal(await fs.readFile(archive, "utf8"), "replacement");
+});
+
 test("a synchronous pipe failure leaves the other transport, file redaction and order intact", async (t) => {
     const root = await temporary(t);
     const file = path.join(root, "main.log");

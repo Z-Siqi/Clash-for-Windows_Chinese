@@ -18,6 +18,7 @@ const { verifyDisconnect } = require("../fixtures/core-disconnect");
 const { waitForInitialConfig } = require("../fixtures/core-startup-readiness");
 const { createLoopbackHttpAgent } = require("../fixtures/loopback-http-agent");
 const { createClashApi } = require("../../main/src/shared/core/network/clash-api");
+const { ProviderSession } = require("../../main/src/renderer/features/providers/provider-session");
 const { isMixedPortAvailable } = require("../../main/src/main/core/network/mixed-port-availability");
 const { setManualMixedPort } = require("../../main/src/shared/core/network/manual-mixed-port");
 const { buildStore } = require("../fixtures/renderer-store");
@@ -31,6 +32,7 @@ const { createProfilesRepository } = require("../../main/src/shared/features/pro
 const { createProfileDownloadClient } = require("../../main/src/renderer/core/native/profile-download-client");
 const { ProfilePreparation } = require("../../main/src/renderer/features/profiles/prepare-profile");
 const { createLatencyPolicy } = require("../../main/src/renderer/features/proxies/latency-policy");
+const { verifyProxyPageDelays } = require("../fixtures/proxy-page-delays");
 
 const root = path.resolve(__dirname, "../../..");
 const targets = {
@@ -414,7 +416,7 @@ async function verifyCore(t, coreName, relativeBinary) {
         assert.match(version.data, /version/i);
         const apiCalls = [];
         const client = Object.fromEntries(
-            ["get", "put", "patch", "delete"].map((method) => [
+            ["get", "put", "patch", "delete", "post"].map((method) => [
                 method,
                 async (url, payload) => {
                     apiCalls.push([method, url]);
@@ -475,6 +477,7 @@ async function verifyCore(t, coreName, relativeBinary) {
                 "proxy-groups:",
                 "  - name: app-test",
                 "    type: select",
+                "    icon: 🍀",
                 "    proxies: [DIRECT, REJECT]",
                 'rules: ["MATCH,DIRECT"]'
             ].join("\n")
@@ -498,6 +501,7 @@ async function verifyCore(t, coreName, relativeBinary) {
             })
         );
         const { store } = buildStore({ home, controllerApi: api });
+        store.commit("SET_SETTINGS_OBJECT", { obj: { ...store.state.app.settings, proxyCore: coreName } });
         await store.dispatch("LOAD_PROFILES");
         store.commit("SET_CONF_DATA", {
             data: { ipv6: false, "log-level": "warning", "external-controller": `127.0.0.1:${controllerPort}` }
@@ -584,6 +588,7 @@ async function verifyCore(t, coreName, relativeBinary) {
             true
         );
         assert.equal(proxiesUi.proxyInMode.find((group) => group.name === "app-test").data.now, "REJECT");
+        assert.equal(proxiesUi.groupIcons.get("app-test"), coreName === "mihomo" ? "🍀" : undefined);
         const persist = homePage({ saveProxyGroupSelection }).methods.persistSelectedProxy.bind(model);
         assert.equal((await api.selectProxy("app-test", "DIRECT")).status, 204);
         await persist("app-test", "DIRECT");
@@ -655,6 +660,7 @@ async function verifyCore(t, coreName, relativeBinary) {
             proxiesUi.proxyInMode.some((group) => group.name === "app-test"),
             false
         );
+        assert.equal(proxiesUi.groupIcons.has("app-test"), false);
         assert.equal(proxiesUi.$el, mountedElement);
         assert.ok(mountedElement.isConnected);
         assert.equal(store.state.app.profiles.index, 0);
@@ -727,16 +733,476 @@ async function verifyCore(t, coreName, relativeBinary) {
             proxiesUi.proxyInMode.some((group) => group.name === "app-test"),
             false
         );
+        assert.equal(
+            proxiesUi.proxyInMode.some((group) => group.name === "GLOBAL"),
+            false
+        );
+        // The implicit GLOBAL should stay out of Rule mode. A declared
+        // GLOBAL is an ordinary policy group only on Mihomo.
+        for (const hidden of [false, true]) {
+            const explicit = {
+                "proxy-groups": [{ name: "GLOBAL", type: "select", proxies: ["DIRECT", "REJECT"], hidden, icon: "🌎" }],
+                rules: ["MATCH,GLOBAL"]
+            };
+            assert.equal((await api.putConfig({ payload: yaml.stringify(explicit) })).status, 204);
+            store.commit("SET_CURRENT_PROFILE_PAYLOAD", { payload: explicit });
+            await proxiesUi.fetchData();
+            assert.equal(proxiesUi.currentMode, "rule");
+            assert.equal(
+                proxiesUi.proxyInMode.some((group) => group.name === "GLOBAL"),
+                coreName === "mihomo" && !hidden
+            );
+            assert.equal(proxiesUi.groupIcons.get("GLOBAL"), coreName === "mihomo" && !hidden ? "🌎" : undefined);
+            const members = proxiesUi.proxies.find((group) => group.name === "GLOBAL").data.all;
+            assert.ok(!members.some((proxy) => proxy.name === "GLOBAL"));
+        }
         closeProxyPage();
         await verifyTapRollback(api);
-        await verifyMeanDelay(coreName, api);
+        const sample = require("../fixtures/profile-form-samples").profileFromForms(coreName);
+        assert.equal((await api.putConfig({ payload: yaml.stringify(sample) })).status, 204);
+        const table = (await api.getProxies()).data.proxies;
+        assert.deepEqual(table["form-check"].all, sample["proxy-groups"][0].proxies);
+        for (const { name } of sample.proxies) assert.ok(table[name], name);
+        await verifyMeanDelay(coreName, api, store, home);
+        await verifyHttpTextDraft(api, home, coreName);
+        if (coreName === "mihomo") {
+            await verifyDnsSelector(api);
+            await verifyDynamicRules(api, home, binary);
+            await verifyMihomoRuntime(api, home);
+        }
     } finally {
         await stopChild(child);
         removeNativeFixture(home);
     }
 }
 
-async function verifyMeanDelay(core, api) {
+async function verifyMihomoRuntime(api, home) {
+    const { buildTunConfig } = require("../../main/src/renderer/features/tun/build-tun-config");
+    const { tun, dns } = buildTunConfig(
+        {
+            nameServers: ["127.0.0.1"],
+            mihomoTun: {
+                stackType: 2,
+                strictRoute: true,
+                routeAddress: ["10.0.0.0/8", "2001:db8::/32"],
+                routeExcludeAddress: ["10.1.0.0/16"],
+                filterMode: "rule",
+                filterRules: ["DOMAIN-SUFFIX, lan, real-ip", "DOMAIN-REGEX,a{1,2},fake-ip", "MATCH,fake-ip"],
+                proxyServerNameserver: ["127.0.0.1"],
+                proxyServerNameserverPolicy: { "unit.test": ["127.0.0.1", "127.0.0.2"] },
+                respectRules: true,
+                directNameserver: ["127.0.0.1"]
+            }
+        },
+        "win32",
+        "mihomo"
+    );
+    // Exercise the core parser and routes, without creating a network adapter.
+    const config = {
+        tun: { ...tun, enable: false },
+        dns,
+        rules: ["DOMAIN,one.example,REJECT", "MATCH,DIRECT"],
+        "proxy-groups": [{ name: "observed", type: "select", proxies: ["DIRECT"] }]
+    };
+    assert.equal((await api.putConfig({ payload: yaml.stringify(config) })).status, 204);
+    assert.equal(
+        (await api.getGroups()).data.proxies.some((group) => group.name === "observed"),
+        true
+    );
+    assert.equal((await api.flushDnsCache()).status, 204);
+    assert.equal((await api.flushFakeIpCache()).status, 204);
+    const row = (await api.getRules()).data.rules[0];
+    assert.equal(row.extra.disabled, false);
+    assert.equal((await api.setRuleDisabled(row, true)).status, 204);
+    assert.equal((await api.getRules()).data.rules[0].extra.disabled, true);
+    assert.equal((await api.setRuleDisabled(row, false)).status, 204);
+    assert.equal((await api.getRules()).data.rules[0].extra.disabled, false);
+    const { MihomoRuntime } = require("../../main/src/renderer/features/clash-core/mihomo-runtime");
+    const runtime = new MihomoRuntime(api);
+    assert.equal((await runtime.load(config)).snifferReady, false);
+    await assert.rejects(runtime.patch("sniffing", true), /sniffer/i);
+    config.sniffer = { enable: true, sniff: { TLS: { ports: [443] } } };
+    config.tun.stack = "mips";
+    config.rules[0] = "DOMAIN,changed.example,DIRECT";
+    assert.equal((await api.putConfig({ payload: yaml.stringify(config) })).status, 204);
+    assert.equal((await api.setRuleDisabled(row, true)).status, 409);
+    assert.equal((await runtime.load(config)).snifferReady, true);
+    for (const enabled of [false, true]) {
+        await runtime.patch("sniffing", enabled);
+        const state = await runtime.load(config);
+        assert.equal(state.snifferReady, true);
+        assert.equal(state.fields.find((field) => field.key === "sniffing").value, enabled);
+    }
+    runtime.retire();
+    assert.equal((await api.getRules()).data.rules[0].extra.disabled, false);
+    assert.equal((await api.patchConfig({ "tcp-concurrent": true, "find-process-mode": "off" })).status, 204);
+    const live = (await api.getConfig()).data;
+    assert.equal(live["tcp-concurrent"], true);
+    assert.equal(live["find-process-mode"], "off");
+    // Use the exact same local bytes so even a core with GeoIP enabled need
+    // never replace a database or contact an external release server.
+    const bytes = fs.readFileSync(path.join(home, "Country.mmdb"));
+    let downloads = 0;
+    const server = http.createServer((_request, response) => {
+        downloads++;
+        // The core forwards the request through its own inbound. Allow it to
+        // drain the complete response before closing the loopback transport.
+        response.writeHead(200, { "Content-Length": bytes.length, "Content-Type": "application/octet-stream" });
+        response.end(bytes);
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+        const url = "http://127.0.0.1:" + server.address().port + "/local.mmdb";
+        const geo = {
+            "geox-url": { geoip: url, geosite: url, mmdb: url, asn: url },
+            "geo-auto-update": false,
+            "geodata-mode": false,
+            rules: ["GEOIP,CN,DIRECT", "MATCH,DIRECT"]
+        };
+        assert.equal((await api.putConfig({ payload: yaml.stringify(geo) })).status, 204);
+        const sources = Object.values((await api.getConfig()).data["geox-url"]);
+        assert.ok(sources.length === 4 && sources.every((source) => source === url));
+        const result = await api.updateGeoDatabases();
+        const diagnostic = String(result.data?.message || "").match(
+            /invalid MMDB|no data|updating, skip|timeout|loopback|refused|reset by peer|unexpected EOF|closed|not allowed|operation was canceled|dial tcp|not found|MMDB database file/gi
+        );
+        assert.equal(
+            result.status,
+            204,
+            `MMDB refresh returned ${result.status} after ${downloads} loopback requests (${diagnostic || "unknown"})`
+        );
+        assert.ok(downloads > 0);
+        assert.ok(bytes.equals(fs.readFileSync(path.join(home, "Country.mmdb"))));
+    } finally {
+        server.closeAllConnections?.();
+        await new Promise((resolve) => server.close(resolve));
+    }
+}
+
+function providerFileFixture(home, config, cache) {
+    const { ProviderFileService } = require("../../main/src/main/features/providers/register-provider-file-ipc");
+    const { createProviderFileClient } = require("../../main/src/renderer/core/native/provider-file-client");
+    const { assertIpcMessage } = require("../../main/src/shared/core/ipc/contracts");
+    const { EventEmitter } = require("node:events");
+    const owner = Object.assign(new EventEmitter(), { mainFrame: {} });
+    const files = new ProviderFileService({
+        app: { getPath: (name) => (name === "home" ? home : path.join(home, "app.exe")) },
+        fs,
+        path,
+        getMainWindow: () => ({ webContents: owner }),
+        getProviders: () => config,
+        dialog: { showOpenDialog: async () => ({ canceled: false, filePaths: [cache] }) }
+    });
+    const event = { sender: owner, senderFrame: owner.mainFrame };
+    const client = createProviderFileClient({
+        ipcRenderer: {
+            invoke: (channel, operation, request) => {
+                assertIpcMessage(channel, "invoke", [operation, request]);
+                return files.execute(event, operation, request);
+            }
+        },
+        getHome: () => path.join(home, "data")
+    });
+    return { client, files, event };
+}
+
+async function verifyHttpTextDraft(api, home, coreName) {
+    const { md5 } = require("../../main/src/shared/core/crypto/md5");
+    const { createTranslator } = require("../../main/src/shared/core/i18n/language");
+    const initial = "one.example\ntwo.example\n",
+        refreshed = initial + "three.example\n";
+    let contents = initial;
+    const server = http.createServer((_request, response) => {
+        response.writeHead(200, { "Content-Type": "text/plain", "Content-Length": Buffer.byteLength(contents) });
+        response.end(contents);
+    });
+    await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
+    try {
+        const url = "http://127.0.0.1:" + server.address().port + "/rules.txt";
+        const cache = path.join(home, "data", "providers", "rule", md5(url) + ".yaml");
+        fs.mkdirSync(path.dirname(cache), { recursive: true });
+        const config = {
+            "rule-providers": {
+                plain: {
+                    type: "http",
+                    url,
+                    proxy: "DIRECT",
+                    path: cache,
+                    format: "text",
+                    behavior: "domain",
+                    interval: 86400
+                }
+            },
+            rules: ["RULE-SET,plain,DIRECT", "MATCH,DIRECT"]
+        };
+        assert.equal((await api.putConfig({ payload: yaml.stringify(config) })).status, 204);
+        const { client } = providerFileFixture(home, config, cache);
+        const editors = [],
+            dialogs = [];
+        const view = {
+            currentProfilePayload: config,
+            clashApi: api,
+            settings: { proxyCore: coreName, editProfileWithCFWEditor: true },
+            updateAbortCtl: new AbortController(),
+            async $code(options) {
+                editors.push(options);
+                if (!options.readOnly) {
+                    // An independent refresh publishes a new cache while the draft is open.
+                    contents = refreshed;
+                    await session.update("ruleProviders", 0);
+                }
+                return { code: "draft.example\n" };
+            },
+            async $select(options) {
+                dialogs.push(options);
+                return [0];
+            }
+        };
+        const session = new ProviderSession(view, {
+            path,
+            providerFiles: client,
+            getLanguage: () => createTranslator(1)
+        });
+        await session.fetch();
+        assert.equal(view.ruleProviders[0].ruleCount, 2);
+        await session.edit("rule", view.ruleProviders[0]);
+        assert.equal(view.ruleProviders[0].ruleCount, 3);
+        assert.equal(view.ruleProviders[0].message, "");
+        assert.equal(fs.readFileSync(cache, "utf8"), refreshed);
+        assert.equal(dialogs.length, 1);
+        assert.equal(editors.length, 2);
+        assert.equal(editors[0].code, initial);
+        assert.equal(editors[0].language, "plaintext");
+        assert.equal(editors[1].readOnly, true);
+        assert.equal(editors[1].code, "draft.example\n");
+    } finally {
+        server.closeAllConnections?.();
+        await new Promise((resolve) => server.close(resolve));
+    }
+}
+
+async function verifyDynamicRules(api, home, binary) {
+    const { removeReferences } = require("../../main/src/renderer/features/profiles/profile-references");
+    const local = path.join(home, "data");
+    fs.mkdirSync(local, { recursive: true });
+    const source = path.join(local, "domains.txt");
+    const cache = path.join(local, "rules.yaml");
+    fs.writeFileSync(source, "one.example\ntwo.example\n");
+    const conversion = require("node:child_process").spawnSync(
+        binary,
+        ["convert-ruleset", "domain", "text", source, cache],
+        { cwd: home, windowsHide: true, timeout: 10000 }
+    );
+    assert.equal(conversion.status, 0);
+    const before = fs.readFileSync(cache);
+    const config = {
+        "rule-providers": { sample: { type: "file", format: "mrs", behavior: "domain", path: cache } },
+        "proxy-providers": { local: { type: "inline", payload: [{ name: "on-demand", type: "direct" }] } },
+        hosts: { localhost: "127.0.0.1" },
+        proxies: [
+            { name: "alpha", type: "direct" },
+            { name: "beta", type: "reject" }
+        ],
+        "proxy-groups": [
+            { name: "pool", type: "select", "include-all-proxies": true },
+            { name: "route", type: "select", proxies: ["pool"], "include-all-proxies": true },
+            { name: "combined", type: "select", proxies: ["pool"], "include-all": true },
+            { name: "provided", type: "select", proxies: ["pool"], "include-all-providers": true },
+            { name: "listed", type: "select", proxies: ["pool"], use: ["local"] }
+        ],
+        "sub-rules": { alternate: ["DOMAIN,local.example,combined", "DOMAIN,other.example,provided", "MATCH,listed"] },
+        rules: ["RULE-SET,sample,route", "MATCH,route"]
+    };
+    assert.equal((await api.putConfig({ payload: yaml.stringify(config) })).status, 204);
+    const { files, event } = providerFileFixture(home, config, cache);
+    const request = { home: local, name: "sample", kind: "rule", source: "payload: []" };
+    assert.equal((await files.execute(event, "read", request)).ok, false);
+    assert.equal((await files.execute(event, "write", request)).ok, false);
+    assert.deepEqual(fs.readFileSync(cache), before);
+    assert.equal((await api.updateRuleProvider("sample")).status, 204);
+    assert.equal((await api.getRuleProviders()).data.providers.sample.ruleCount, 2);
+
+    config["proxy-groups"].shift();
+    assert.deepEqual(removeReferences(config, "pool"), []);
+    assert.deepEqual(config["sub-rules"].alternate, [
+        "DOMAIN,local.example,combined",
+        "DOMAIN,other.example,provided",
+        "MATCH,listed"
+    ]);
+    assert.equal((await api.putConfig({ payload: yaml.stringify(config) })).status, 204);
+    const live = (await api.getProxies()).data.proxies;
+    assert.deepEqual(live.route.all, ["alpha", "beta"]);
+    assert.deepEqual(live.combined.all.slice().sort(), ["alpha", "beta", "on-demand"]);
+    assert.deepEqual(live.provided.all, ["on-demand"]);
+    assert.deepEqual(live.listed.all, ["on-demand"]);
+    assert.deepEqual(
+        (await api.getRules()).data.rules.map((rule) => rule.proxy),
+        ["route", "route"]
+    );
+    const view = { clashApi: api, updateAbortCtl: new AbortController(), currentProfilePayload: config };
+    const session = new ProviderSession(view, { getLanguage: () => ({ couldNotUpdateProvider: () => "failed" }) });
+    await session.fetch();
+    assert.ok(view.providers.some((item) => item.name === "local" && item.vehicleType === "Inline"));
+    assert.equal(session.isBinaryRule(view.ruleProviders[0]), true);
+    assert.equal(view.ruleProviders[0].ruleCount, 2);
+    assert.equal((await api.patchConfig({ mode: "rule" })).status, 204);
+    assert.equal((await api.selectProxy("route", "alpha")).status, 204);
+    const port = (await api.getConfig()).data["mixed-port"];
+    assert.ok(port > 0);
+    await verifyRuleTraffic(api, port, [0, 1]);
+    fs.writeFileSync(source, "one.example\ntwo.example\nlocalhost\n");
+    const update = require("node:child_process").spawnSync(
+        binary,
+        ["convert-ruleset", "domain", "text", source, cache],
+        { cwd: home, windowsHide: true, timeout: 10000 }
+    );
+    assert.equal(update.status, 0);
+    await session.update("ruleProviders", 0);
+    assert.equal(view.ruleProviders[0].ruleCount, 3);
+    assert.equal(view.ruleProviders[0].message, "");
+    await verifyRuleTraffic(api, port, [1, 1]);
+    const { MihomoRuntime } = require("../../main/src/renderer/features/clash-core/mihomo-runtime");
+    const runtime = new MihomoRuntime(api);
+    const toggle = await runtime.toggle((await runtime.rules())[0]);
+    assert.equal(toggle.matched, true);
+    await verifyRuleTraffic(api, port, [1, 2]);
+    assert.equal((await runtime.toggle(toggle.rules[0])).matched, true);
+    await verifyRuleTraffic(api, port, [2, 2]);
+    runtime.retire();
+    await verifyHttpMrsCache(api, home, before, fs.readFileSync(cache));
+}
+
+async function verifyHttpMrsCache(api, home, initial, updated) {
+    const { prepareProfile } = require("../../main/src/renderer/features/profiles/prepare-profile");
+    const { md5 } = require("../../main/src/shared/core/crypto/md5");
+    let body = initial;
+    const server = http.createServer((_request, response) => {
+        response.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": body.length });
+        response.end(body);
+    });
+    await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
+    try {
+        const url = "http://127.0.0.1:" + server.address().port + "/domains.mrs";
+        const definition = { format: "mrs", behavior: "domain" };
+        // The catch-all rejects traffic. Give the loopback download its own explicit route.
+        const remote = { ...definition, type: "http", proxy: "DIRECT", url, path: "./source/all.mrs", interval: 86400 };
+        const alias = { ...definition, type: "file", path: "source/other/../all.mrs" };
+        const load = async (providers) => {
+            const source = yaml.stringify({
+                "rule-providers": providers,
+                rules: ["RULE-SET,remote,DIRECT", "MATCH,REJECT"]
+            });
+            const { config } = await prepareProfile(
+                { source, settings: { proxyCore: "mihomo" }, profile: {} },
+                { yaml, path, clashPath: home, hash: md5 }
+            );
+            assert.equal((await api.putConfig({ payload: yaml.stringify(config) })).status, 204);
+            return config;
+        };
+        // Download once before also opening the file as a second provider.
+        await load({ remote });
+        const cache = path.join(home, "providers", "rule", md5(url) + ".yaml");
+        assert.deepEqual(fs.readFileSync(cache), initial);
+        const config = await load({ remote, alias });
+        assert.equal(config["rule-providers"].alias.path, config["rule-providers"].remote.path);
+        const view = {
+            clashApi: api,
+            clashPath: home,
+            updateAbortCtl: new AbortController(),
+            currentProfilePayload: config
+        };
+        const session = new ProviderSession(view, {
+            path,
+            getLanguage: () => ({ couldNotUpdateProvider: () => "failed" })
+        });
+        await session.fetch();
+        assert.equal(view.ruleProviders.find((row) => row.name === "alias").ruleCount, 2);
+        body = updated;
+        await session.update(
+            "ruleProviders",
+            view.ruleProviders.findIndex((row) => row.name === "remote")
+        );
+        assert.deepEqual(fs.readFileSync(cache), updated);
+        for (const { ruleCount, message } of view.ruleProviders) {
+            assert.equal(ruleCount, 3);
+            assert.equal(message, "");
+        }
+        const result = (await api.getRuleProviders()).data.providers;
+        assert.equal(result.remote.ruleCount, 3);
+        assert.equal(result.alias.ruleCount, 3);
+        assert.equal(fs.existsSync(path.join(home, "source", "all.mrs")), false);
+    } finally {
+        server.closeAllConnections?.();
+        await new Promise((resolve) => server.close(resolve));
+    }
+}
+
+// Exercise real routing through the existing mixed listener. The origin,
+// client and DNS override all stay on loopback.
+async function verifyRuleTraffic(api, port, expectedHits) {
+    const { liveRules } = require("../../main/src/renderer/features/clash-core/mihomo-runtime");
+    // Keep this request alive until the full response arrives on Windows.
+    // Each check gets a new tunnel so the core makes a new routing decision.
+    const agent = createLoopbackHttpAgent();
+    const origin = http.createServer((_request, response) => response.writeHead(204).end());
+    await new Promise((resolve, reject) => origin.once("error", reject).listen(0, "127.0.0.1", resolve));
+    try {
+        const host = "localhost:" + origin.address().port;
+        const status = await new Promise((resolve, reject) => {
+            const client = http.get(
+                {
+                    hostname: "127.0.0.1",
+                    port,
+                    path: `http://${host}/rule-check`,
+                    headers: { Host: host, "Proxy-Connection": "keep-alive" },
+                    agent
+                },
+                (response) => {
+                    response.resume();
+                    response.once("end", () => resolve(response.statusCode));
+                    response.once("error", reject);
+                }
+            );
+            client.on("error", reject);
+            client.setTimeout(5000, () => client.destroy(Error("Local rule check timed out")));
+        });
+        assert.equal(status, 204);
+        assert.deepEqual(
+            liveRules((await api.getRules()).data.rules).map((rule) => rule.hits),
+            expectedHits
+        );
+    } finally {
+        agent.destroy();
+        origin.closeAllConnections?.();
+        await new Promise((resolve) => origin.close(resolve));
+    }
+}
+
+async function verifyDnsSelector(api) {
+    const { replaceReferences } = require("../../main/src/renderer/features/profiles/profile-references");
+    const { loopbackDnsProxy } = require("../fixtures/loopback-dns-proxy");
+    const proxy = await loopbackDnsProxy();
+    try {
+        const address = "127.0.0.1:" + (await freePort([proxy.port]));
+        const config = {
+            proxies: [{ name: "resolver", type: "http", server: "127.0.0.1", port: proxy.port }],
+            "proxy-groups": [{ name: "Old", type: "select", proxies: ["resolver"] }],
+            dns: { enable: true, "default-nameserver": ["127.0.0.1"], nameserver: ["tcp://" + address + "#Old"] },
+            rules: ["MATCH,REJECT"]
+        };
+        replaceReferences(config, "Old", "DNS Group");
+        config["proxy-groups"][0].name = "DNS Group";
+        assert.equal((await api.putConfig({ payload: yaml.stringify(config) })).status, 204);
+        const response = await api.queryDns("rename.test", "A");
+        assert.equal(response.status, 200);
+        assert.ok(proxy.targets.includes(address));
+        assert.match(JSON.stringify(response.data.Answer), /192\.0\.2\.1/);
+    } finally {
+        await proxy.close();
+    }
+}
+
+async function verifyMeanDelay(core, api, store, home) {
     let requests = 0;
     const server = http.createServer((_request, response) => {
         const delay = ++requests === 1 ? 20 : 80;
@@ -770,6 +1236,85 @@ async function verifyMeanDelay(core, api) {
         );
         const history = (await api.getProxies()).data.proxies.DIRECT.history;
         assert.equal(policy.read({ name: "DIRECT", kind: "meanDelay", history }), mean);
+        await verifyProxyPageDelays(core, api, url, home);
+        if (core === "mihomo") {
+            const payload = yaml.stringify({
+                "proxy-groups": ["url-test", "fallback"].map((type) => ({
+                    name: type,
+                    type,
+                    url,
+                    interval: 600,
+                    lazy: true,
+                    proxies: ["REJECT", "DIRECT"]
+                })),
+                rules: ["MATCH,DIRECT"]
+            });
+            assert.equal((await api.putConfig({ payload })).status, 204);
+            const { ProfileApplication } = require("../../main/src/renderer/features/profiles/profile-application");
+            const profiles = () => store.state.app.profiles;
+            const time = profiles().files[profiles().index].time;
+            const save = (name, now) =>
+                saveProxyGroupSelection({
+                    getProfiles: profiles,
+                    clashApi: api,
+                    choice: { name, now },
+                    saveSelected: (selected) => store.dispatch("PATCH_PROFILE", { time, patch: { selected } })
+                });
+            for (const group of ["url-test", "fallback"]) {
+                assert.equal((await api.selectProxy(group, "DIRECT")).status, 204);
+                assert.equal((await api.getProxies()).data.proxies[group].fixed, "DIRECT");
+                assert.equal(await save(group, "DIRECT"), true);
+                assert.equal((await api.unpinProxy(group)).status, 204);
+                assert.equal((await api.getProxies()).data.proxies[group].fixed, "");
+            }
+            const restart = buildStore({ home }).store;
+            await restart.dispatch("LOAD_PROFILES");
+            const saved = restart.state.app.profiles.files
+                .find((entry) => entry.time === time)
+                .selected.filter((item) => item.fixed);
+            assert.deepEqual(
+                saved.map((item) => ({ ...item })).sort((a, b) => a.name.localeCompare(b.name)),
+                ["fallback", "url-test"].map((name) => ({ name, now: "DIRECT", fixed: true }))
+            );
+            assert.equal(
+                await ProfileApplication.restoreGroups(
+                    api,
+                    saved,
+                    yaml.parse(payload),
+                    () => true,
+                    undefined,
+                    "mihomo"
+                ),
+                true
+            );
+            const restarted = (await api.getProxies()).data.proxies;
+            for (const { name } of saved) {
+                assert.equal(restarted[name].fixed, "DIRECT");
+                assert.equal((await api.unpinProxy(name)).status, 204);
+                assert.equal(await save(name, ""), true);
+            }
+            assert.ok(!profiles().files[profiles().index].selected.some((item) => item.fixed));
+            const inline = {
+                "proxy-providers": {
+                    local: {
+                        type: "inline",
+                        payload: [{ name: "probe", type: "direct" }],
+                        "health-check": { enable: false, url }
+                    }
+                },
+                "proxy-groups": [{ name: "inline", type: "select", use: ["local"] }],
+                rules: ["MATCH,DIRECT"]
+            };
+            assert.equal((await api.putConfig({ payload: yaml.stringify(inline) })).status, 204);
+            const view = { clashApi: api, healthCheckAbortCtl: new AbortController(), currentProfilePayload: inline };
+            const session = new ProviderSession(view, {});
+            await session.fetch();
+            const index = view.providers.findIndex((provider) => provider.name === "local");
+            assert.equal(view.providers[index]?.testUrl, url);
+            const before = requests;
+            await session.healthCheck(index);
+            assert.ok(requests > before, "a manual inline health check reaches the configured loopback endpoint");
+        }
     } finally {
         await new Promise((resolve) => server.close(resolve));
     }

@@ -14,10 +14,29 @@ const { render: renderRuleEditor } = require("./rule-editor-page.template.html")
 const { ProfileDocumentSession } = require("./profile-document-session");
 const { profileConfig } = require("./profile-config-reader");
 
-const { parseRule, serializeRule } = require("./rule-syntax");
+const {
+    parseRule,
+    serializeRule,
+    addCondition,
+    validLogic,
+    validRuleBranches,
+    referencedBranches,
+    mergeEditedRules,
+    ruleExample
+} = require("./rule-syntax");
+const { ruleTypes, isMihomo, builtinProxyTargets } = require("../../../shared/core/clash-core/core-capabilities");
+/** @typedef {ReturnType<typeof parseRule>} ParsedRule */
+
+/** @param {ParsedRule} rule */
+function ruleText(rule) {
+    const text = serializeRule(rule);
+    if (typeof text !== "string") throw Error("Invalid rule");
+    return text;
+}
 
 /** @param {import("./profile-view-contracts").RuleEditorDependencies} dependencies */
 function createRuleEditor({
+    platform,
     defineComponent,
     Vuex,
     getLanguage,
@@ -41,28 +60,54 @@ function createRuleEditor({
     const RuleAlterView = defineComponent(
         vueComponent({
             emits: ["done", "close"],
-            props: { profileName: { type: String, required: true } },
+            props: {
+                profileName: { type: String, required: true },
+                branchNames: { type: /** @type {import("vue").PropType<string[]>} */ (Array), default: () => [] },
+                selectedRule: { type: /** @type {import("vue").PropType<ParsedRule | null>} */ (Object), default: null }
+            },
             data() {
                 return {
-                    ruleTypes: [
-                        "DOMAIN-SUFFIX",
-                        "DOMAIN",
-                        "DOMAIN-KEYWORD",
-                        "IP-CIDR",
-                        "SRC-IP-CIDR",
-                        "GEOIP",
-                        "PROCESS-NAME",
-                        "DST-PORT",
-                        "SRC-PORT",
-                        "MATCH"
-                    ],
-                    selectedType: "",
-                    proxyGroups: /** @type {string[]} */ ([]),
-                    selectedGroup: "",
-                    content: ""
+                    selectedType: this.selectedRule?.type || "DOMAIN-SUFFIX",
+                    targets: /** @type {string[]} */ ([]),
+                    ruleSets: /** @type {string[]} */ ([]),
+                    selectedGroup: this.selectedRule?.proxy || "",
+                    content: this.selectedRule?.payload || "",
+                    params: this.selectedRule?.params?.slice(1) || "",
+                    conditionType: "NETWORK",
+                    conditionValue: "",
+                    invalid: false
                 };
             },
             computed: {
+                coreType() {
+                    return this.$store?.state.app.settings?.proxyCore;
+                },
+                ruleTypes() {
+                    return ruleTypes(this.coreType, platform);
+                },
+                logical() {
+                    return ["AND", "OR", "NOT", "SUB-RULE"].includes(this.selectedType);
+                },
+                conditionTypes() {
+                    return this.ruleTypes.filter((kind) => !["AND", "OR", "NOT", "SUB-RULE", "MATCH"].includes(kind));
+                },
+                proxyGroups() {
+                    if (this.selectedType === "SUB-RULE") return this.branchNames;
+                    return [...new Set([...builtinProxyTargets(this.coreType), ...this.targets])];
+                },
+                preview() {
+                    return [
+                        this.selectedType,
+                        ...(this.selectedType === "MATCH" ? [] : [this.content.trim()]),
+                        this.selectedGroup,
+                        ...(this.params.trim() ? [this.params.trim()] : [])
+                    ].join(",");
+                },
+                hasParams() {
+                    return ["RULE-SET", "GEOIP", "IP-CIDR", "IP-CIDR6", "IP-ASN", "IP-SUFFIX"].includes(
+                        this.selectedType
+                    );
+                },
                 labels() {
                     return getLanguage();
                 },
@@ -72,14 +117,46 @@ function createRuleEditor({
                 ...Vuex.mapGetters(["clashAxiosClient"])
             },
             methods: {
-                inputDone() {
-                    let value = null;
-                    if (this.selectedType === "MATCH" && this.selectedGroup) {
-                        value = { type: this.selectedType, payload: "", proxy: this.selectedGroup };
-                    } else if (this.content && this.selectedType && this.selectedGroup) {
-                        value = { type: this.selectedType, payload: this.content, proxy: this.selectedGroup };
+                ruleExample,
+                addCondition() {
+                    const value = addCondition(
+                        this.selectedType,
+                        this.content,
+                        this.conditionType,
+                        this.conditionValue
+                    );
+                    this.invalid = value === this.content;
+                    if (!this.invalid) {
+                        this.content = value;
+                        this.conditionValue = "";
                     }
-                    this.$emit("done", value);
+                },
+                /** @param {string} kind */
+                chooseType(kind) {
+                    if (kind === this.selectedType) return;
+                    if (kind === "SUB-RULE" || this.selectedType === "SUB-RULE") this.selectedGroup = "";
+                    this.selectedType = kind;
+                    this.content = this.params = "";
+                    this.invalid = false;
+                },
+                inputDone() {
+                    const type = this.selectedType;
+                    const payload = type === "MATCH" ? "" : this.content.trim();
+                    const proxy = this.selectedGroup.trim();
+                    const params = this.params.trim();
+                    const parsed = parseRule(this.preview);
+                    this.invalid =
+                        !this.ruleTypes.includes(type) ||
+                        !proxy ||
+                        (type !== "MATCH" && !payload) ||
+                        parsed.payload !== payload ||
+                        parsed.proxy !== proxy ||
+                        /[\r\n]/.test(this.preview) ||
+                        (type === "SUB-RULE" && !this.branchNames.includes(proxy)) ||
+                        (this.logical && !validLogic(type, payload, this.ruleTypes)) ||
+                        (params !== "" && params.split(",").some((value) => !value.trim()));
+                    if (!this.invalid)
+                        this.$emit("done", { type, payload, proxy, ...(params ? { params: "," + params } : {}) });
                 },
                 handleMaskClick() {
                     this.$emit("close");
@@ -96,12 +173,8 @@ function createRuleEditor({
                     const config = profileConfig(document);
                     const proxies = config.proxies || [];
                     const groups = config["proxy-groups"] || [];
-                    this.proxyGroups = [
-                        "DIRECT",
-                        "REJECT",
-                        ...groups.map((group) => group.name),
-                        ...proxies.map((proxy) => proxy.name)
-                    ];
+                    this.ruleSets = Object.keys(config["rule-providers"] || {});
+                    this.targets = [...groups.map((group) => group.name), ...proxies.map((proxy) => proxy.name)];
                 } catch (_error) {
                     /* An unavailable core leaves the rule target list at its defaults. */
                 }
@@ -120,6 +193,14 @@ function createRuleEditor({
                     listData: /** @type {ReturnType<typeof import("./rule-syntax").parseRule>[]} */ ([]),
                     memoryData: /** @type {ReturnType<typeof import("./rule-syntax").parseRule>[]} */ ([]),
                     showAlterModel: false,
+                    editingRule: /** @type {ParsedRule | null} */ (null),
+                    branch: "",
+                    newBranch: "",
+                    branchData: /** @type {Record<string, ParsedRule[]>} */ ({}),
+                    originalBranches: /** @type {Record<string, string[]>} */ ({}),
+                    originalRules: /** @type {string[]} */ ([]),
+                    referencedRules: /** @type {string[]} */ ([]),
+                    branchError: false,
                     saveBtnText: /** @type {string|null} */ (null),
                     axiosSource: /** @type {AbortController|null} */ (null),
                     filterKeywords: "",
@@ -132,6 +213,14 @@ function createRuleEditor({
             },
             components: { RuleAlterView },
             computed: {
+                modernRules() {
+                    return isMihomo(this.$store?.state.app.settings?.proxyCore);
+                },
+                currentRules() {
+                    return this.branch && Object.hasOwn(this.branchData, this.branch)
+                        ? this.branchData[this.branch]
+                        : this.memoryData;
+                },
                 labels() {
                     return getLanguage();
                 },
@@ -144,9 +233,36 @@ function createRuleEditor({
                 ...Vuex.mapGetters(["clashAxiosClient"])
             },
             methods: {
+                /** @param {ParsedRule|null} item */
+                editRule(item) {
+                    if (this.loading || this.loadFailed || this.saving) return;
+                    this.editingRule = item;
+                    this.showAlterModel = true;
+                },
+                addBranch() {
+                    const name = this.newBranch.trim();
+                    this.branchError = !name || /[,\r\n]/.test(name) || Object.hasOwn(this.branchData, name);
+                    if (this.branchError) return;
+                    this.branchData = { ...this.branchData, [name]: [] };
+                    this.branch = name;
+                    this.newBranch = "";
+                    this.refreshFilteredRules();
+                },
+                removeEmptyBranch() {
+                    if (!this.branch || this.currentRules.length) return;
+                    const copy = { ...this.branchData };
+                    delete copy[this.branch];
+                    this.branchError =
+                        this.referencedRules.includes(this.branch) || !validRuleBranches(this.memoryData, copy);
+                    if (this.branchError) return;
+                    this.branchData = copy;
+                    this.branch = "";
+                    this.refreshFilteredRules();
+                },
                 /** @param {ReturnType<typeof parseRule>} rule */
                 async handleRuleClick(rule) {
-                    if (rule.type !== "RULE-SET") return;
+                    if (rule.type !== "RULE-SET" || this.providerOfPayload(rule.payload)?.vehicleType === "Inline")
+                        return;
                     const operation = documents.capture(this);
                     try {
                         const response = await this.clashApi.updateRuleProvider(rule.payload);
@@ -172,8 +288,8 @@ function createRuleEditor({
                 /** @param {boolean} top @param {ReturnType<typeof parseRule>} item @param {number} index */
                 moveItem(top, item, index) {
                     if (!this.removeItem(item, index)) return;
-                    if (top) this.memoryData.unshift(item);
-                    else this.memoryData.push(item);
+                    if (top) this.currentRules.unshift(item);
+                    else this.currentRules.push(item);
                     this.refreshFilteredRules();
                 },
                 /** @param {string} type */
@@ -193,7 +309,12 @@ function createRuleEditor({
                 inputDone(value) {
                     this.showAlterModel = false;
                     if (value) {
-                        this.memoryData.unshift(value);
+                        const rule = parseRule(serializeRule(value));
+                        const index = this.editingRule ? this.currentRules.indexOf(this.editingRule) : -1;
+                        if (index >= 0) this.currentRules.splice(index, 1, rule);
+                        else this.currentRules.unshift(rule);
+                        this.editingRule = null;
+                        this.branchError = false;
                         this.refreshFilteredRules();
                     }
                 },
@@ -218,7 +339,7 @@ function createRuleEditor({
                     } catch (_invalidRegex) {
                         expression = new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
                     }
-                    this.listData = this.memoryData
+                    this.listData = this.currentRules
                         .filter(
                             (rule) =>
                                 expression.test(rule.proxy) ||
@@ -229,16 +350,26 @@ function createRuleEditor({
                 },
                 async applyRules() {
                     if (this.loading || this.loadFailed || this.saving || !documents.isLoaded(this)) return false;
+                    this.branchError = !validRuleBranches(this.memoryData, this.branchData);
+                    if (this.branchError) return false;
                     const operation = documents.capture(this);
                     this.saving = true;
                     try {
-                        const rules = cloneJson(this.memoryData).map(serializeRule);
+                        const rules = cloneJson(this.memoryData).map(ruleText);
+                        const edits = Object.entries(this.branchData).map(([name, entries]) => [
+                            name,
+                            entries.map(ruleText)
+                        ]);
+                        const branches = Object.fromEntries(edits);
+                        const original = { rules: this.originalRules, branches: this.originalBranches };
                         if (
                             !(await documents.update(this, (config) => {
-                                config.rules = rules;
+                                mergeEditedRules(profileConfig(config), original, { rules, branches });
                             }))
                         )
                             return false;
+                        this.originalRules = rules;
+                        this.originalBranches = branches;
                         this.$emit("done");
                         this.saveBtnText = "Done";
                     } catch (_error) {
@@ -260,9 +391,9 @@ function createRuleEditor({
                 },
                 /** @param {ReturnType<typeof parseRule>} item @param {number} index */
                 removeItem(item, index) {
-                    const memoryIndex = this.memoryData.indexOf(item);
+                    const memoryIndex = this.currentRules.indexOf(item);
                     if (memoryIndex > -1) {
-                        this.memoryData.splice(memoryIndex, 1);
+                        this.currentRules.splice(memoryIndex, 1);
                         this.refreshFilteredRules();
                         return true;
                     }
@@ -292,11 +423,23 @@ function createRuleEditor({
                     this.loading = true;
                     this.loadFailed = false;
                     this.saving = false;
+                    this.branchError = this.showAlterModel = false;
+                    this.branch = this.newBranch = "";
+                    this.editingRule = null;
                     try {
                         const document = await documents.read(this);
                         if (!document) return;
                         const config = profileConfig(document);
-                        this.memoryData = (config.rules || []).map(parseRule);
+                        this.originalRules = config.rules || [];
+                        this.memoryData = this.originalRules.map(parseRule);
+                        this.referencedRules = referencedBranches(config);
+                        this.originalBranches = config["sub-rules"] || {};
+                        this.branchData = Object.fromEntries(
+                            Object.entries(this.originalBranches).map(([name, entries]) => [
+                                name,
+                                entries.map(parseRule)
+                            ])
+                        );
                         this.refreshFilteredRules();
                         this.loading = false;
                     } catch (_error) {

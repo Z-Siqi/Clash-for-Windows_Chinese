@@ -11,6 +11,18 @@ const LABEL_HEIGHT = 32;
 const OVERSCAN = 5;
 const MAX_VISIBLE = 100;
 
+/** @param {Connection} connection @param {string} field */
+function filterValue(connection, field) {
+    if (field === "providerChains" || field === "chains" || field === "rule" || field === "rulePayload")
+        return connection[field];
+    return connection.metadata && Object.hasOwn(connection.metadata, field) ? connection.metadata[field] : undefined;
+}
+
+/** @param {unknown} value */
+function label(value) {
+    return typeof value === "string" || typeof value === "number" ? String(value) : "";
+}
+
 /** @param {number} total @param {number} [top] @param {number} [height] @param {number} [rowHeight] */
 function windowRange(total, top = 0, height = 600, rowHeight = ROW_HEIGHT) {
     const visible = Math.min(MAX_VISIBLE, Math.max(1, Math.ceil(height / rowHeight)) + OVERSCAN * 2);
@@ -111,12 +123,21 @@ class ConnectionModel {
         // (even "." excludes newlines). Avoid building that string for every row.
         const singleField = typeof search === "string" && /^[\w.: /-]+$/.test(search);
         this.#ordered = (this.#data.connections || []).filter((connection) => {
-            if (exact) return connection.metadata?.[exact[1]] === exact[2];
+            if (exact) {
+                const value = filterValue(connection, exact[1]);
+                return Array.isArray(value)
+                    ? value.some((item) => label(item) === exact[2])
+                    : label(value) === exact[2];
+            }
             if (!regex) return true;
             return singleField ? matchesField(connection, regex) : regex.test(flattenValues(connection));
         });
         /** @param {Connection} connection */
-        const destination = (connection) => connection.metadata?.host || connection.metadata?.destinationIP || "";
+        const destination = (connection) =>
+            connection.metadata?.host ||
+            label(connection.metadata?.sniffHost) ||
+            connection.metadata?.destinationIP ||
+            "";
         // Worker queries are messages, not trusted property names. Literal cases
         // prevent inherited array methods (for example "sort") being invoked.
         /** @type {(left:Connection,right:Connection)=>number} */
@@ -152,13 +173,14 @@ class ConnectionModel {
         let labelRange = windowRange(0, 0, 0, LABEL_HEIGHT);
         if (query.showLabels) {
             if (this.#labelKey !== query.field) {
-                this.#labels = [
-                    ...new Set(
-                        (this.#data.connections || []).map((connection) => connection.metadata?.[query.field || ""])
-                    )
-                ]
-                    .filter(Boolean)
-                    .sort();
+                const labels = new Set();
+                for (const connection of this.#data.connections || []) {
+                    const value = filterValue(connection, query.field || "");
+                    if (Array.isArray(value)) {
+                        for (const item of value) labels.add(label(item));
+                    } else labels.add(label(value));
+                }
+                this.#labels = [...labels].filter(Boolean).sort();
                 this.#labelKey = query.field;
             }
             labelRange = windowRange(this.#labels.length, query.labelTop, query.labelHeight, LABEL_HEIGHT);

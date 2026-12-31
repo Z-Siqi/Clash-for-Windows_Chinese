@@ -1,14 +1,65 @@
 // @ts-check
 "use strict";
 
+const { parseProfileYaml } = require("../../../shared/core/clash-core/profile-yaml");
 /** @typedef {import("./profile-policy-types").ProfileConfig} ProfileConfig */
 /** @typedef {{mixinType?:number,mixinText?:string,mixinCode?:string}} PreparationSettings */
 /** @typedef {{name?:string,url?:string}} PreparationProfile */
 /** @typedef {{source:string,profile:PreparationProfile,settings:PreparationSettings,tunConfig?:ProfileConfig|null,mixinEnabled?:boolean}} PreparationInput */
-/** @typedef {{yaml:typeof import("yaml"),hash:(value:string)=>string,mixinHelpers?:unknown,compileMixin?:(code:string)=>{parse:(payload:MixinPayload,helpers:unknown)=>unknown},runMixin?:(payload:MixinPayload)=>Promise<unknown>|unknown}} PreparationDependencies */
+/** @typedef {{path?:import("../../../shared/core/clash-core/profile-fields").ProviderPath,clashPath?:string}} ProviderPaths */
+/** @typedef {ProviderPaths & {yaml:typeof import("yaml"),hash:(value:string)=>string,mixinHelpers?:unknown,compileMixin?:(code:string)=>{parse:(payload:MixinPayload,helpers:unknown)=>unknown},runMixin?:(payload:MixinPayload)=>Promise<unknown>|unknown}} PreparationDependencies */
 /** @typedef {{content:ProfileConfig,url:string,name?:string}} MixinPayload */
 
 const { isTapDns } = require("../../../shared/core/network/legacy-tap-policy");
+const { profileField, providerPathKey } = require("../../../shared/core/clash-core/profile-fields");
+
+/** @param {ProfileConfig} profile @param {ProfileConfig} effective */
+function replacedNetworkFields(profile, effective) {
+    const changed = [];
+    for (const [section, keys] of /** @type {const} */ ([
+        [
+            "tun",
+            [
+                "stack",
+                "strict-route",
+                "auto-route",
+                "auto-redirect",
+                "route-address",
+                "route-exclude-address",
+                "route-address-set",
+                "route-exclude-address-set"
+            ]
+        ],
+        [
+            "dns",
+            [
+                "respect-rules",
+                "proxy-server-nameserver",
+                "proxy-server-nameserver-policy",
+                "direct-nameserver",
+                "direct-nameserver-follow-policy",
+                "fake-ip-filter-mode",
+                "enhanced-mode"
+            ]
+        ]
+    ])) {
+        if (!profile[section] || profile[section] === effective[section]) continue;
+        for (const key of keys) {
+            const prior = profile[section]?.[key],
+                final = effective[section]?.[key];
+            if (prior === undefined || prior === final) continue;
+            if (
+                Array.isArray(prior) &&
+                Array.isArray(final) &&
+                prior.length === final.length &&
+                prior.every((entry, index) => entry === final[index])
+            )
+                continue;
+            changed.push(section + "." + key);
+        }
+    }
+    return changed;
+}
 
 /** Owns profile parsing, local Mixin authorization and provider-path preparation. */
 class ProfilePreparation {
@@ -34,42 +85,57 @@ class ProfilePreparation {
         };
     }
 
-    /** @param {ProfileConfig} config @param {(value:string)=>string} hash */
-    static secureProviderPaths(config, hash) {
-        /** @type {import("./profile-policy-types").Provider[]} */
-        const providers = [];
-        /** @type {{path:unknown,securePath:string}[]} */
-        const redirects = [];
-        for (const [key, kind] of [
+    /** @param {ProfileConfig} config @param {(value:string)=>string} hash @param {ProviderPaths} [paths] */
+    static secureProviderPaths(config, hash, { path, clashPath } = {}) {
+        const collections = /** @type {const} */ ([
             ["proxy-providers", "proxy"],
             ["rule-providers", "rule"]
-        ]) {
-            for (const provider of Object.values(config[key] || {})) {
-                providers.push(provider);
-                const inherited = provider["<<"];
-                const effective = { ...(inherited && typeof inherited === "object" ? inherited : {}), ...provider };
-                if (effective.type === "http") {
-                    if (typeof effective.url !== "string") throw new TypeError("HTTP provider URL must be a string");
-                    const securePath = `./providers/${kind}/${hash(effective.url)}.yaml`;
-                    redirects.push({ path: provider.path, securePath });
-                    provider.path = securePath;
+        ]);
+        /** @type {Map<string,Map<string,string>>} */
+        const redirects = new Map();
+        let hasProviders = false;
+        // Copy provider definitions before rewriting. YAML aliases may refer
+        // to the same mapping from templates or a different provider kind.
+        for (const [key, kind] of collections) {
+            const entries = config[key];
+            if (!entries || !Object.keys(entries).length) continue;
+            hasProviders = true;
+            const prepared = (config[key] = { ...entries });
+            for (const [name, provider] of Object.entries(entries)) {
+                if (profileField(provider, "type") !== "http") continue;
+                const url = profileField(provider, "url");
+                if (typeof url !== "string") throw new TypeError("HTTP provider URL must be a string");
+                const securePath = `./providers/${kind}/${hash(url)}.yaml`;
+                const file = profileField(provider, "path");
+                if (typeof file === "string" && file) {
+                    const id = providerPathKey(path, clashPath, file);
+                    const caches = redirects.get(id) || new Map();
+                    if (!caches.has(kind)) caches.set(kind, securePath);
+                    redirects.set(id, caches);
                 }
+                prepared[name] = { ...provider, path: securePath };
             }
         }
-        for (const provider of providers) {
-            const inherited = provider["<<"];
-            if ({ ...(inherited && typeof inherited === "object" ? inherited : {}), ...provider }.type === "file") {
-                const redirect = redirects.find((item) => item.path === provider.path);
-                if (redirect) provider.path = redirect.securePath;
+        for (const [key, kind] of collections) {
+            const entries = config[key];
+            if (!entries) continue;
+            for (const [name, provider] of Object.entries(entries)) {
+                if (profileField(provider, "type") !== "file") continue;
+                const file = profileField(provider, "path");
+                if (typeof file !== "string" || !file) continue;
+                const caches = redirects.get(providerPathKey(path, clashPath, file));
+                // Prefer the matching kind when proxy and rule sources reuse a path.
+                const target = caches?.get(kind) ?? caches?.values().next().value;
+                if (target) entries[name] = { ...provider, path: target };
             }
         }
-        return providers.length > 0;
+        return hasProviders;
     }
 
     /** @param {PreparationInput} input */
     async prepare({ source, profile, settings, tunConfig, mixinEnabled }) {
         const { yaml, compileMixin, mixinHelpers, hash, runMixin } = this.#dependencies;
-        const parsed = /** @type {unknown} */ (yaml.parse(source, { prettyErrors: true, strict: false }));
+        const parsed = /** @type {unknown} */ (parseProfileYaml(yaml, source, { prettyErrors: true, strict: false }));
         if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
             throw Object.assign(new Error("this profile could not be parsed!"), { code: "CFW_PROFILE_NOT_MAPPING" });
         }
@@ -86,7 +152,7 @@ class ProfilePreparation {
                 // Preserve the legacy policy: an invalid optional YAML mixin is ignored.
                 try {
                     const mixin = /** @type {{dns?:ProfileConfig["dns"]} & ProfileConfig} */ (
-                        yaml.parse(settings.mixinText).mixin
+                        parseProfileYaml(yaml, settings.mixinText).mixin
                     );
                     tapAuthorized =
                         !!mixin?.dns &&
@@ -123,8 +189,9 @@ class ProfilePreparation {
             delete config["cfw-tap"];
         }
         config = ProfilePreparation.normalizeLegacyDnsFilters(config);
-        const hasProviders = ProfilePreparation.secureProviderPaths(config, hash);
-        return { config, hasProviders, tapAuthorized };
+        const hasProviders = ProfilePreparation.secureProviderPaths(config, hash, this.#dependencies);
+        const replaced = replacedNetworkFields(/** @type {ProfileConfig} */ (parsed), config);
+        return { config, hasProviders, tapAuthorized, ...(replaced.length ? { replaced } : {}) };
     }
 }
 

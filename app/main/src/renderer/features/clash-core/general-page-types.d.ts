@@ -223,6 +223,7 @@ export interface GeneralView {
     isSystemProxyOn: boolean;
     isSilentUpgraded: boolean;
     isTapManagementVisible: boolean;
+    isMihomoRuntimeVisible: boolean;
     systemProxyBusy: boolean;
     proxyBusy: boolean;
     bindAddress: string;
@@ -322,21 +323,7 @@ export interface Adapter {
     name: string;
     addrs: import("node:os").NetworkInterfaceInfo[];
 }
-export type TunFields = {
-    ipv6?: boolean;
-    stackType?: number;
-    nameServers?: string[];
-    fallbackServers?: string[];
-    defaultNameservers?: string[];
-    fakeIPFilters?: string[];
-    nameserverPolicy?: Record<string, unknown>;
-    isAutoDetectInterface?: boolean;
-    interfaceName?: string;
-    dnsHijacks?: string[];
-    isAutoRedir?: boolean;
-    isAutoRedirAutoRoute?: boolean;
-    mihomoAutoRedirect?: boolean | null;
-};
+export type TunFields = import("../../core/storage/application-settings").TunSettings;
 
 export interface PageState {
     clashPath: string;

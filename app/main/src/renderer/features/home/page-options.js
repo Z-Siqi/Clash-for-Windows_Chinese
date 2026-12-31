@@ -219,7 +219,7 @@ function createHomePageOptions(dependencies) {
                 const saved = await saveProxyGroupSelection({
                     getProfiles: () => this.pfs,
                     clashApi,
-                    choice: group && node ? { name: group, now: node } : undefined,
+                    choice: group && node !== undefined ? { name: group, now: node } : undefined,
                     activation: () => this.profileActivation,
                     current,
                     saveSelected: async (selected) =>

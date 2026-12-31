@@ -2,7 +2,7 @@
 "use strict";
 const { registerQuitCleanup } = require("../../core/native/quit-cleanup");
 const { DashboardDocumentLifetime } = require("../../core/native/dashboard-document-lifetime");
-const { CLASH_API_OPERATIONS } = require("../../../shared/core/network/clash-api-contract");
+const { CLASH_API_OPERATIONS, isRuleIdentity } = require("../../../shared/core/network/clash-api-contract");
 /** @typedef {keyof typeof CLASH_API_OPERATIONS} ControllerOperation */
 /** @typedef {{status:number,data?:unknown}} ControllerResponse */
 /** @typedef {{mainFrame:unknown,isDestroyed?:()=>boolean,on?:(name:string,listener:(...args:unknown[])=>void)=>unknown,once?:(name:'destroyed',listener:()=>void)=>unknown}} ControllerOwner */
@@ -33,6 +33,13 @@ class ControllerApiRequestPolicy {
             throw Error("Invalid controller operation arguments");
         if (name === "getProvider" && !["rules", "proxies"].includes(request.args[0]))
             throw Error("Unsupported provider type");
+        if (
+            name === "unpinProxy" &&
+            (typeof request.args[0] !== "string" || !request.args[0] || [".", ".."].includes(request.args[0]))
+        )
+            throw Error("Invalid proxy group");
+        if (name === "setRuleDisabled" && (!isRuleIdentity(request.args[0]) || typeof request.args[1] !== "boolean"))
+            throw Error("Invalid live rule");
         const abort = new AbortController();
         /** @type {{signal:AbortSignal,timeout?:number,validateStatus?:()=>boolean,params?:unknown}} */
         const options = { signal: abort.signal };
@@ -48,6 +55,7 @@ class ControllerApiRequestPolicy {
         // An accepted PUT can outlive its page. Bound that barrier even if its
         // caller requested an unlimited transport timeout.
         if (name === "putConfig" && !(options.timeout && options.timeout > 0)) options.timeout = 300000;
+        if (name === "setRuleDisabled") options.timeout = Math.min(options.timeout || 10000, 10000);
         const args = request.args.slice();
         if (optionIndex >= 0) args[optionIndex] = options;
         if (name === "testProxyDelay" && request.provider)
@@ -196,7 +204,8 @@ class ControllerApiGateway {
             if (request.operation === "putConfig") {
                 release = this.#dependencies.activity?.begin();
                 response = await this.#configuration.enqueue(invoke);
-            } else response = await invoke();
+            } else if (request.operation === "setRuleDisabled") response = await this.#configuration.enqueue(invoke);
+            else response = await invoke();
             if (!current()) throw Object.assign(Error("Obsolete controller request"), { code: "ERR_CANCELED" });
             if (request.operation === "putConfig" && response.status === 204)
                 this.#dependencies.onConfigApplied?.(request.args[0]);

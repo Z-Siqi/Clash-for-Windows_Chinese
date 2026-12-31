@@ -82,6 +82,132 @@ test("Linux core-aware TUN config never migrates old ignored Auto Redir choices 
         assert.equal(Object.hasOwn(buildTunConfig({ mihomoAutoRedirect: true }, platform).tun, "auto-redirect"), false);
 });
 
+test("Mihomo TUN settings validate route and DNS choices without contaminating the legacy core", async () => {
+    const h = view({ stackType: 1, fakeIPFilters: ["*.lan"] });
+    const vm = h.vm;
+    assert.equal(vm.stackIndex, 1);
+    assert.deepEqual(vm.stackChoices, ["gvisor", "system", "mixed", "mips"]);
+    vm.setStack(2);
+    vm.setModernField("routeAddress", ["192.168.2.0/33"]);
+    assert.equal(await vm.handleSave(), false);
+    assert.match(vm.tunError, /CIDR/);
+    vm.setModernField("routeAddress", ["10.0.0.0/8", "2001:db8::/32"]);
+    vm.setModernField("routeExcludeAddress", ["10.0.0.0/24"]);
+    vm.setModernField("strictRoute", true);
+    vm.setModernField("respectRules", true);
+    assert.equal(await vm.handleSave(), false);
+    assert.match(vm.tunError, /proxy-server-nameserver/);
+    vm.setModernField("proxyServerNameserver", ["127.0.0.1"]);
+    vm.setModernField("directNameserver", ["127.0.0.2"]);
+    vm.setModernField("followPolicy", true);
+    vm.setModernField("filterMode", "rule");
+    assert.equal(await vm.handleSave(), false);
+    vm.setModernField("filterRules", ["DOMAIN-SUFFIX,lan,real-ip", "MATCH,fake-ip"]);
+    vm.setModernField("autoRoute", false);
+    vm.autoRedirEnabled = true;
+    assert.equal(await vm.handleSave(), false);
+    assert.equal(h.confirmations.length, 0);
+    vm.autoRedirEnabled = false;
+    assert.equal(await vm.handleSave(), true);
+    const saved = JSON.parse(JSON.stringify(h.writes[0]));
+    const { tun, dns } = buildTunConfig(saved, "linux", "mihomo");
+    assert.equal(tun.stack, "mixed");
+    assert.equal(tun["auto-route"], false);
+    assert.equal(tun["strict-route"], true);
+    assert.deepEqual(tun["route-address"], ["10.0.0.0/8", "2001:db8::/32"]);
+    assert.deepEqual(tun["route-exclude-address"], ["10.0.0.0/24"]);
+    assert.equal(dns["respect-rules"], true);
+    assert.deepEqual(dns["proxy-server-nameserver"], ["127.0.0.1"]);
+    assert.deepEqual(dns["direct-nameserver"], ["127.0.0.2"]);
+    assert.equal(dns["direct-nameserver-follow-policy"], true);
+    assert.equal(dns["fake-ip-filter-mode"], "rule");
+    assert.deepEqual(dns["fake-ip-filter"], ["DOMAIN-SUFFIX,lan,real-ip", "MATCH,fake-ip"]);
+    const old = buildTunConfig(saved, "linux", "clash");
+    assert.equal(old.tun.stack, "system");
+    assert.equal(old.tun["auto-route"], true);
+    assert.equal(old.tun["route-address"], undefined);
+    assert.equal(old.dns["proxy-server-nameserver"], undefined);
+    assert.deepEqual(old.dns["fake-ip-filter"], ["*.lan"]);
+    h.store.state.app.settings.proxyCore = "clash";
+    assert.deepEqual(vm.stackChoices, ["gvisor", "system"]);
+    vm.handleReset();
+    h.store.state.app.settings.proxyCore = "mihomo";
+    assert.equal(vm.stackIndex, 2);
+    vm.setStack(3);
+    vm.setModernField("redirHost", true);
+    assert.equal(vm.obj.tun.stack, "mips");
+    assert.equal(vm.obj.dns["enhanced-mode"], "redir-host");
+    assert.equal(vm.obj.dns["fake-ip-filter"], undefined);
+    h.unmount();
+});
+
+test("Fake-IP filters follow Mihomo domain grammar and preserve spaces, regex commas and flags", async () => {
+    const h = view({});
+    h.vm.setModernField("filterMode", "rule");
+    for (const filter of [
+        "IP-CIDR,10.0.0.0/8,real-ip",
+        "DOMAIN,fake-ip",
+        "MATCH,DIRECT,real-ip",
+        "unknown,x,fake-ip",
+        "DOMAIN,x,DIRECT",
+        "MATCH,"
+    ]) {
+        h.vm.setModernField("filterRules", [filter]);
+        assert.match(h.vm.tunError, /Fake-IP/, filter);
+        assert.equal(await h.vm.handleSave(), false);
+    }
+    const filters = [
+        "DOMAIN-SUFFIX, lan, real-ip",
+        "DOMAIN-REGEX,a{1,2},fake-ip",
+        "RULE-SET,local,real-ip,no-resolve",
+        "MATCH, FAKE-IP"
+    ];
+    h.vm.setModernField("filterRules", filters);
+    assert.equal(h.vm.tunError, "");
+    assert.deepEqual([...h.vm.obj.dns["fake-ip-filter"]], filters);
+    h.vm.setTunField("nameServers", []);
+    assert.match(h.vm.tunError, /nameserver/);
+    assert.equal(await h.vm.handleSave(), false);
+    h.unmount();
+});
+
+test("proxy resolver policies and address sets stay with Mihomo and require active Linux redirection for routing", async () => {
+    const h = view({}),
+        vm = h.vm;
+    const policy = { "test.example": ["127.0.0.1", "127.0.0.2"] };
+    vm.setModernField("proxyServerNameserverPolicy", policy);
+    assert.match(vm.tunError, /proxy-server-nameserver/);
+    vm.setModernField("proxyServerNameserver", ["127.0.0.1"]);
+    vm.setModernField("proxyServerNameserverPolicy", { "test.example": [""] });
+    assert.equal(await vm.handleSave(), false);
+    vm.setModernField("proxyServerNameserverPolicy", policy);
+    vm.setModernField("routeAddressSet", ["office"]);
+    vm.setModernField("routeExcludeAddressSet", ["lan"]);
+    assert.equal(vm.obj.tun["route-address-set"], undefined);
+    vm.autoRedirEnabled = true;
+    vm.setModernField("routeAddressSet", [""]);
+    assert.match(vm.tunError, /route-address-set/);
+    vm.setModernField("routeAddressSet", ["office"]);
+    assert.equal(await vm.handleSave(), true);
+    assert.equal(h.confirmations.length, 1);
+    const saved = structuredClone(JSON.parse(JSON.stringify(h.writes[0])));
+    const linux = buildTunConfig(saved, "linux", "mihomo");
+    assert.deepEqual(linux.dns["proxy-server-nameserver-policy"], policy);
+    assert.deepEqual(linux.tun["route-address-set"], ["office"]);
+    assert.deepEqual(linux.tun["route-exclude-address-set"], ["lan"]);
+    assert.equal(buildTunConfig(saved, "linux", "clash").dns["proxy-server-nameserver-policy"], undefined);
+    for (const [platform, core] of [
+        ["win32", "mihomo"],
+        ["linux", "clash"],
+        ["darwin", "mihomo"]
+    ]) {
+        const { tun } = buildTunConfig(saved, platform, core);
+        assert.equal(tun["route-address-set"], undefined);
+        assert.equal(tun["route-exclude-address-set"], undefined);
+    }
+    h.unmount();
+});
+
 test("historical Linux Auto Redir is shown disabled for Mihomo and unrelated saves retain Clash choices", async () => {
     const h = view({ isAutoRedir: true, isAutoRedirAutoRoute: true });
     assert.equal(h.vm.autoRedirEnabled, false);

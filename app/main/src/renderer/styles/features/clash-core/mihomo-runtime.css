@@ -1,0 +1,107 @@
+/* clash-core/mihomo-runtime-view: Mihomo runtime configuration, rule controls, and database sources */
+
+.runtime-mask[data-v-91e5a802] {
+  position: fixed;
+  inset: 25px 0 0 170px;
+  background: var(--mask-c);
+  z-index: 10;
+  display: grid;
+  place-items: center;
+}
+
+.runtime-pane[data-v-91e5a802] {
+  width: min(700px, calc(100vw - 210px));
+  max-height: calc(100vh - 65px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px;
+  color: var(--fgc);
+  background: var(--bgc);
+  border: 1px solid var(--bc);
+  border-radius: 9px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.theme-dark .runtime-pane[data-v-91e5a802] {
+  color-scheme: dark;
+}
+
+.runtime-pane header[data-v-91e5a802],
+.runtime-actions[data-v-91e5a802],
+.runtime-rule[data-v-91e5a802] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: space-between;
+}
+
+.runtime-pane header strong[data-v-91e5a802] {
+  margin-right: auto;
+  font-size: 16px;
+}
+
+.runtime-pane button[data-v-91e5a802],
+.runtime-pane select[data-v-91e5a802],
+.runtime-pane input[data-v-91e5a802] {
+  cursor: pointer;
+  background: var(--general-item-bgc);
+  color: inherit;
+  border: 1px solid var(--bc);
+  border-radius: 5px;
+  min-width: 30px;
+  min-height: 26px;
+  padding: 3px 8px;
+  flex-shrink: 0;
+}
+
+.runtime-pane input[data-v-91e5a802] {
+  cursor: text;
+  flex: 1;
+}
+
+.runtime-pane button[data-v-91e5a802]:hover,
+.runtime-pane button[aria-pressed="true"][data-v-91e5a802] {
+  border-color: #41b883;
+}
+
+.runtime-pane button[data-v-91e5a802]:disabled {
+  opacity: .5;
+  cursor: default;
+}
+
+.runtime-scroll[data-v-91e5a802] {
+  max-height: 65vh;
+  min-height: 0;
+  overflow: auto;
+  padding-right: 5px;
+}
+
+.runtime-values[data-v-91e5a802] {
+  display: grid;
+  grid-template-columns: minmax(140px, 1.6fr) 1fr 1fr;
+  gap: 8px;
+  align-items: center;
+}
+
+.runtime-values[data-v-91e5a802],
+.runtime-rule[data-v-91e5a802] {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--bc);
+  user-select: text;
+}
+
+.runtime-geo[data-v-91e5a802] {
+  margin: 12px 0;
+  background: var(--general-item-bgc);
+  padding: 10px;
+  border-radius: 6px;
+  line-height: 1.6;
+}
+
+.runtime-note[data-v-91e5a802] {
+  font-size: 12px;
+  opacity: .8;
+  margin: 3px 0 6px;
+}

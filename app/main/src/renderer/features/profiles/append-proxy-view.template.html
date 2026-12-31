@@ -1,120 +1,133 @@
-<div id="main-append-proxy-view" class="main">
-    <div v-if="type === 0" class="input-view">
-        <div class="title">{{ data ? labels.editProxyGroupTitle() : labels.newProxyGroupTitle() }}</div>
-        <input v-model="groupName" type="text" :placeholder="labels.proxyGroupName()" />
-        <div class="group-type-list">
-            <div v-for="(item, index) in gType" :key="index">
-                <input :id="item" v-model="groupType" type="radio" :value="item" /><label :for="item">{{ item }}</label>
-            </div>
+<div id="main-append-proxy-view" class="main" role="dialog" aria-labelledby="proxy-input-title">
+    <div class="form-header">
+        <h2 id="proxy-input-title" v-if="type === 0">
+            {{ data ? labels.editProxyGroupTitle() : labels.newProxyGroupTitle() }}
+        </h2>
+        <h2 id="proxy-input-title" v-else>{{ data ? labels.editProxyTitle() : labels.newProxyTitle() }}</h2>
+        <span class="form-help"><b class="required-mark">*</b> {{ labels.profileRequiredHint() }}</span>
+        <div class="btns">
+            <button type="button" class="btn cancel" @click="$emit('inputCancel')">{{ labels.cancel() }}</button>
+            <button type="button" class="btn confirm" @click="confirmInput">{{ labels.ok() }}</button>
         </div>
-        <input v-if="groupType !== 'select'" v-model="groupUrl" type="text" placeholder="URL" />
-        <input
-            v-if="groupType !== 'select'"
-            v-model="groupInterval"
-            type="text"
-            :placeholder="labels.intervalSeconds()"
-        />
     </div>
-    <div v-else-if="type === 1" class="input-view">
-        <div class="title">{{ data ? labels.editProxyTitle() : labels.newProxyTitle() }}</div>
-        <input v-model="proxyName" type="text" :placeholder="labels.proxyName()" />
-        <div class="proxy-type-list">
-            <div v-for="(item, index) in proxyTypes" :key="index">
-                <input :id="item" v-model="proxyType" type="radio" :value="item" /><label :for="item">{{ item }}</label>
-            </div>
-        </div>
-        <input v-model="proxyServer" type="text" :placeholder="labels.server()" />
-        <input v-model="proxyPort" type="text" :placeholder="labels.port()" />
-        <input
-            v-if="['ss', 'anytls'].includes(proxyType)"
-            v-model="proxyPassword"
-            type="text"
-            :placeholder="labels.password()"
-        />
-        <div v-if="proxyType === 'anytls'" class="input-view">
-            <input v-model="proxyClientFingerprint" type="text" :placeholder="labels.clientFingerprintPlaceholder()" />
-            <input v-model="proxySni" type="text" placeholder="SNI" />
-            <input v-model="proxyAlpn" type="text" :placeholder="labels.alpnPlaceholder()" />
-            <input
-                v-model="proxyIdleSessionCheckInterval"
-                type="number"
-                :placeholder="labels.idleSessionCheckInterval()"
-            />
-            <input v-model="proxyIdleSessionTimeout" type="number" :placeholder="labels.idleSessionTimeout()" />
-            <input v-model="proxyMinIdleSession" type="number" :placeholder="labels.minimumIdleSessions()" />
-            <label><input v-model="proxyUdp" type="checkbox" /> UDP</label>
-            <label><input v-model="proxySkipCertVerify" type="checkbox" /> {{ labels.skipCertVerify() }}</label>
-        </div>
-        <div v-if="['vmess', 'ss'].includes(proxyType)" class="cipher-list">
-            <div v-for="(item, index) in proxyType === 'vmess' ? vmessCipher : ssCipher" :key="index">
-                <input :id="item" v-model="proxyChipher" type="radio" :value="item" /><label :for="item"
-                    >{{ item }}</label
+    <div id="proxy-input-error" v-if="validationError" role="alert">{{ validationError }}</div>
+    <div ref="form" class="form-scroll">
+        <p class="form-help" v-if="type === 0">{{ labels.profileGroupHint() }}</p>
+        <p class="form-help" v-if="type === 1 && proxyType === 'wireguard' && modernOptions">
+            {{ labels.profilePeerHint() }}
+        </p>
+        <p class="form-help" v-if="type === 1 && proxyType === 'openvpn'">{{ labels.profileOpenVpnAuthHint() }}</p>
+        <p class="form-help" v-else-if="requirements.either.length">
+            {{ requirements.exclusive ? labels.profileExactlyOneHint() : labels.profileOneOfHint() }} ·
+            <strong>{{ requirements.either.join(' / ') }}</strong>
+        </p>
+        <div class="option-grid">
+            <label
+                v-for="field in basicFields"
+                :key="field.model"
+                class="option-control"
+                :class="{ 'proxy-type-list': field.name === 'type', 'checkbox-control': field.kind === 'checkbox' }"
+            >
+                <span
+                    >{{ field.label }}
+                    <b v-if="requirements.required.has(field.name)" class="required-mark" aria-hidden="true">*</b>
+                    <small v-if="requirements.either.includes(field.name)" class="choice-mark">{{ choiceLabel }}</small>
+                </span>
+                <select
+                    v-if="field.choices"
+                    v-model="inputValues[field.model]"
+                    v-bind="inputAttributes(field.name)"
+                    @change="field.name === 'type' && changeType()"
                 >
-            </div>
-        </div>
-        <div v-if="proxyType === 'ss'" class="ss-list">
-            <input
-                v-model="proxyObfs"
-                type="text"
-                :placeholder="labels.obfsPlaceholder()"
-                :readonly="!!(data?.plugin && data.plugin !== 'obfs')"
-            />
-            <input
-                v-model="proxyObfshost"
-                type="text"
-                :placeholder="labels.obfsHostPlaceholder()"
-                :readonly="!!(data?.plugin && data.plugin !== 'obfs')"
-            />
-        </div>
-        <div v-if="proxyType === 'vmess'" class="vmess-list">
-            <input v-model="proxyUuid" type="text" placeholder="UUID" />
-            <input v-model="proxyAlterid" type="text" placeholder="AlterId" />
-            <div class="cipher-list">
-                <div v-for="(item, index) in vmessType" :key="index">
-                    <input :id="item" v-model="proxyNetwork" type="radio" :value="item" /><label :for="item"
-                        >{{ item }}</label
+                    <option
+                        v-if="!field.choices.includes(inputValues[field.model])"
+                        disabled
+                        :value="inputValues[field.model]"
                     >
-                </div>
-            </div>
-        </div>
-        <div v-if="['http', 'socks5'].includes(proxyType)" class="input-view">
-            <input v-model="proxyUsername" type="text" :placeholder="labels.optionalUsername()" />
-            <input v-model="proxyPassword" type="text" :placeholder="labels.optionalPassword()" />
-        </div>
-        <input
-            v-if="proxyType === 'vmess' && proxyNetwork === 'ws'"
-            v-model="proxyWsPath"
-            type="text"
-            :placeholder="labels.webSocketPath()"
-        />
-        <input
-            v-if="proxyType === 'vmess' && proxyNetwork === 'ws'"
-            v-model="proxyWsHeaders"
-            type="text"
-            :placeholder="labels.webSocketHeaders()"
-        />
-        <div v-if="['vmess', 'socks5', 'http'].includes(proxyType)">
-            <div>
+                        {{ inputValues[field.model] || field.placeholder }}
+                    </option>
+                    <option v-for="item in field.choices" :key="item" :value="item">{{ item }}</option>
+                </select>
                 <input
-                    id="vmess-tls"
+                    v-else-if="field.kind==='checkbox'"
                     type="checkbox"
-                    :checked="checkboxChecked('proxyTls')"
-                    @change="changeCheckbox('proxyTls', $event)"
-                /><label for="vmess-tls">TLS</label>
-            </div>
-            <div>
+                    v-bind="inputAttributes(field.name)"
+                    :checked="checkboxChecked(field.model)"
+                    @change="changeCheckbox(field.model,$event)"
+                />
                 <input
-                    id="vmess-skip-cert-verify"
-                    type="checkbox"
-                    :checked="checkboxChecked('proxySkipCertVerify')"
-                    @change="changeCheckbox('proxySkipCertVerify', $event)"
-                /><label for="vmess-skip-cert-verify">{{ labels.skipCertVerify() }}</label>
-            </div>
+                    v-else
+                    v-model="inputValues[field.model]"
+                    v-bind="inputAttributes(field.name)"
+                    :type="field.kind || 'text'"
+                    :placeholder="field.placeholder || field.label"
+                    :readonly="field.readonly"
+                    autocomplete="off"
+                    spellcheck="false"
+                />
+            </label>
         </div>
-    </div>
-    <div v-if="validationError" class="text-red-500" role="alert">{{ validationError }}</div>
-    <div class="btns">
-        <div class="btn cancel" @click="$emit('inputCancel')">{{ labels.cancel() }}</div>
-        <div class="btn confirm" @click="confirmInput">{{ labels.ok() }}</div>
+        <template v-for="(options, section) in [fields, advancedFields]" :key="section">
+            <button
+                v-if="section && options.length"
+                class="more-options"
+                type="button"
+                :aria-expanded="expandedOptions"
+                @click="expandedOptions = !expandedOptions"
+            >
+                {{ expandedOptions ? '▾' : '▸' }} {{ labels.optionalNodeFields() }}
+            </button>
+            <div v-if="options.length && (!section || expandedOptions)" class="option-grid option-keys">
+                <label
+                    v-for="field in options"
+                    :key="field.name"
+                    class="option-control"
+                    :class="{'icon-option':field.name === 'icon'}"
+                >
+                    <span
+                        >{{ field.name }}
+                        <b v-if="requirements.required.has(field.name)" class="required-mark" aria-hidden="true">*</b>
+                        <small v-if="requirements.either.includes(field.name)" class="choice-mark"
+                            >{{ choiceLabel }}</small
+                        >
+                    </span>
+                    <select
+                        v-if="field.kind === 'boolean'"
+                        v-bind="inputAttributes(field.name)"
+                        :value="optionValue(field)"
+                        @change="setOption(field.name, $event)"
+                    >
+                        <option value="">{{ labels.default() }}</option>
+                        <option value="true">{{ labels.yes() }}</option>
+                        <option value="false">{{ labels.no() }}</option>
+                    </select>
+                    <textarea
+                        v-else-if="['mapping','sequence','multiline'].includes(field.kind)"
+                        v-bind="inputAttributes(field.name)"
+                        :value="optionValue(field)"
+                        :placeholder="field.kind === 'mapping' ? labels.nodeMappingHint() : field.kind === 'sequence' ? labels.nodeSequenceHint() : field.name"
+                        rows="3"
+                        autocomplete="off"
+                        spellcheck="false"
+                        @input="setOption(field.name, $event)"
+                    ></textarea>
+                    <input
+                        v-else
+                        :type="['port','integer'].includes(field.kind) ? 'number' : 'text'"
+                        v-bind="inputAttributes(field.name)"
+                        :value="optionValue(field)"
+                        :placeholder="field.kind === 'list' ? labels.nodeListHint() : field.name"
+                        autocomplete="off"
+                        spellcheck="false"
+                        @input="setOption(field.name, $event)"
+                    />
+                    <span v-if="field.name === 'icon'" class="form-help icon-hint">
+                        <img v-if="iconPreview?.src" :src="iconPreview.src" alt="" width="20" height="20" />
+                        <span v-if="iconPreview?.emoji" class="preview-emoji">{{ iconPreview.emoji }}</span>
+                        {{ iconHint }}
+                    </span>
+                </label>
+            </div>
+        </template>
     </div>
 </div>

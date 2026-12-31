@@ -2,8 +2,9 @@
 "use strict";
 
 const { ensureMixinDefaults, validateMixinSettings } = require("./mixin-runtime");
+const { parseProfileYaml } = require("../../../shared/core/clash-core/profile-yaml");
 /** @typedef {{mixinType?:unknown,mixinText?:unknown,mixinCode?:unknown}} MixinPreferences */
-/** @typedef {{parseYaml:(source:string)=>unknown,validateCode:(source:string)=>Promise<unknown>,persist:(patch:Record<string,unknown>)=>Promise<unknown>}} MixinPreparationDependencies */
+/** @typedef {{yaml:typeof import("yaml"),validateCode:(source:string)=>Promise<unknown>,persist:(patch:Record<string,unknown>)=>Promise<unknown>}} MixinPreparationDependencies */
 
 /** Validates a private draft and durably prepares missing defaults before enable. */
 class MixinPreparation {
@@ -18,7 +19,8 @@ class MixinPreparation {
         if (Number(draft.mixinType || 0) === 1) {
             if (typeof draft.mixinCode !== "string") throw Error("Invalid JavaScript Mixin configuration");
             await this.dependencies.validateCode(draft.mixinCode);
-        } else validateMixinSettings(draft, { parseYaml: this.dependencies.parseYaml, compileCode: undefined });
+        } else
+            validateMixinSettings(draft, { parseYaml: (source) => parseProfileYaml(this.dependencies.yaml, source) });
         /** @type {Record<string,unknown>} */
         const patch = {};
         if (draft.mixinText !== settings.mixinText) patch.mixinText = draft.mixinText;

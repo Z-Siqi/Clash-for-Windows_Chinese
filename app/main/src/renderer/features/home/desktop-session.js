@@ -56,6 +56,8 @@ class HomeDesktopSession {
         );
         events.on(IPC_CHANNELS.PERSIST_SELECTED_PROXY, (_event, group, node) => {
             if (group === undefined && node === undefined) return actions.persistProxy();
+            // Null represents the tray's explicit "resume automatic selection".
+            if (typeof group === "string" && group && node === null) return actions.persistProxy(group, "");
             if (typeof group === "string" && group && typeof node === "string" && node)
                 return actions.persistProxy(group, node);
         });

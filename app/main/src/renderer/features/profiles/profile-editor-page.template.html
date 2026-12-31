@@ -1,5 +1,5 @@
 <div class="main-config-view">
-    <div class="floating">
+    <div v-show="addType === -1" class="floating">
         <div class="hint">{{ labels.sortDescribe() }}</div>
         <div class="floating-right">
             <div
@@ -16,7 +16,7 @@
     <div v-if="conf" class="drag">
         <div class="proxy">
             <div class="section-title"><h2>{{ labels.specialProxies() }}</h2></div>
-            <draggable v-model="specialProxies" v-bind="sourceDragProps" item-key="name"
+            <draggable :model-value="specialProxies" :sort="false" v-bind="sourceDragProps" item-key="name"
                 ><template #item="{ element: proxy, index }"
                     ><div :key="index" class="proxy-item left-item">{{ proxy.name }}</div></template
                 ></draggable
@@ -53,8 +53,12 @@
                     <div class="type-icon">( {{ group.type }} )</div>
                 </div>
                 <draggable
-                    v-model="group.proxies"
+                    :model-value="group.proxies || []"
+                    @update:model-value="group.proxies = $event"
+                    :disabled="saving || referenceBusy"
                     class="dragArea"
+                    :data-drop-label="labels.profileDropHere()"
+                    :aria-label="group.name"
                     :group="{ name: 'people' }"
                     :scroll="true"
                     :scroll-sensitivity="100"
@@ -79,6 +83,7 @@
         :data="addData"
         :type="addType"
         :core-type="proxyCore"
+        :remote-icons="remoteIcons"
         @input-done="handleInputDone"
         @input-cancel="addType = -1"
     />

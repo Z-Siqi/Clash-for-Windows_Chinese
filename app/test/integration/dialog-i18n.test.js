@@ -108,12 +108,14 @@ test("proxy and DHCP editor dialogs translate complete forms while retaining pro
         proxy.groupType = "url-test";
         await Vue.nextTick();
         assert.ok(proxyView.text().includes(labels.newProxyGroupTitle()));
+        assert.ok(proxyView.get(".form-header").text().includes(labels.profileRequiredHint()));
         assert.ok(placeholders(proxyView).includes(labels.proxyGroupName()));
         assert.ok(placeholders(proxyView).includes(labels.intervalSeconds()));
         await proxyView.setProps({ type: 1 });
         proxy.proxyType = "anytls";
         await Vue.nextTick();
         assert.ok(proxyView.text().includes(labels.newProxyTitle()));
+        assert.ok(proxyView.get('label:has([name="name"])').text().includes(labels.profileNodeName()));
         for (const key of [
             "password",
             "clientFingerprintPlaceholder",
@@ -145,7 +147,8 @@ test("proxy and DHCP editor dialogs translate complete forms while retaining pro
         }
         assert.equal(proxy.proxyName, "draft");
         assert.equal(router.rangeFrom, "192.168.1.100");
-        assert.ok(proxy.pType.includes("anytls"));
+        assert.ok(proxy.proxyTypes.includes("anytls"));
+        assert.ok(proxy.proxyTypes.includes("vless"));
     }
 });
 

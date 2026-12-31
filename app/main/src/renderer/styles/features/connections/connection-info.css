@@ -33,6 +33,8 @@
 }
 
 .card-content[data-v-947c6bac] {
+  min-height: 0;
+  max-height: 85vh;
   width: 100%;
   height: 100%;
   display: flex;

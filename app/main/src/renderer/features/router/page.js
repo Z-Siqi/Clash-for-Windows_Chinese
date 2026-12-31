@@ -4,6 +4,7 @@
 const { h, toDisplayString, renderList, resolveComponent, withDirectives, vModelText } = require("vue");
 
 const { RouterSession } = require("./router-session");
+const { dnsHijackAddresses } = require("../../core/network/dns-hijack");
 const {
     clientPolicyIdentity,
     savedIdentities,
@@ -309,12 +310,10 @@ function createRouterPage({ defineComponent, Vuex, getLanguage, cache, keys, dhc
                     return session(this).toggle();
                 },
                 dhcpPolicy() {
-                    const hijackDns = (this.currentProfilePayload?.tun?.["dns-hijack"] || [])
-                        .flatMap((/** @type {string} */ value) => {
-                            const [host, port] = String(value).split(":");
-                            return port === undefined || port === "53" ? [host === "any" ? "8.8.8.8" : host] : [];
-                        })
-                        .slice(0, 2);
+                    const hijackDns = dnsHijackAddresses(this.currentProfilePayload?.tun?.["dns-hijack"], true).slice(
+                        0,
+                        2
+                    );
                     return {
                         hijackAddresses: savedIdentities(this.routerHijackMacAddresses),
                         hijackIdentityTokens: savedIdentityTokens(this.routerHijackIdentityTokens),

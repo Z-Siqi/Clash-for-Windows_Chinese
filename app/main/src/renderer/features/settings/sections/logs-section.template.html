@@ -11,3 +11,10 @@
             })"
     />
 </div>
+<div class="item log-retention">
+    <div class="flex items-center">
+        <div>{{ labels.logRetention() }}</div>
+        <Info>{{ labels.logRetentionDescribe({ days: defaultDays }) }}</Info>
+    </div>
+    <SimpleInput v-bind="inputControl('logRetentionDays', retentionOptions)" />
+</div>

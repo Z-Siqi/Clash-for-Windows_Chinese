@@ -3,7 +3,7 @@
 
 /** @typedef {{time:string,directory:string,url?:unknown,saveOnly?:boolean,refreshOnly?:boolean,matchesDownload?:(digest:string)=>boolean}} ProfileCandidate */
 /** @typedef {{matchesFailure:()=>boolean, check:(current:()=>boolean)=>Promise<boolean>|undefined}} ProfileFileReview */
-/** @typedef {{phase:"applying"|"applied"|"failed"|"partial"|"unknown"|"unsaved"|"unconfirmed",directory:string,coreRevision?:number,runningTime?:string,pendingTime?:string,pendingRefresh?:"running"|"unconfirmed",message?:string|null,startupTunUnconfirmed?:boolean,wifiTunPending?:boolean,selectionError?:string|null,warnings?:string[],unsavedProxyGroups?:string[],unrestored?:{name:string,now:string}[]}} ProfileActivation */
+/** @typedef {{phase:"applying"|"applied"|"failed"|"partial"|"unknown"|"unsaved"|"unconfirmed",directory:string,coreRevision?:number,runningTime?:string,pendingTime?:string,pendingRefresh?:"running"|"unconfirmed",message?:string|null,startupTunUnconfirmed?:boolean,wifiTunPending?:boolean,selectionError?:string|null,warnings?:string[],unsavedProxyGroups?:string[],unrestored?:{name:string,now:string,fixed?:boolean}[]}} ProfileActivation */
 
 // A background event may continue an explicit pending selection. Refreshing
 // an already running file must not make it the next startup selection.

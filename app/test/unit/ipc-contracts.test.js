@@ -9,6 +9,7 @@ test("tray selection accepts only the legacy signal or a complete group and node
     const channel = C.PERSIST_SELECTED_PROXY;
     assertIpcMessage(channel, "event", []);
     assertIpcMessage(channel, "event", ["group", "node"]);
+    assertIpcMessage(channel, "event", ["group", null]);
     for (const args of [["group"], ["group", ""], ["", "node"], ["group", 1], ["group", "node", 1], [{}]])
         assert.throws(() => assertIpcMessage(channel, "event", args), { code: "CFW_INVALID_IPC_MESSAGE" });
     for (const method of ["send", "invoke"])
@@ -17,6 +18,27 @@ test("tray selection accepts only the legacy signal or a complete group and node
 const { createAuthorizedIpcMain } = require("../../main/src/main/core/native/authorized-ipc");
 const { createIpcTransport } = require("../../main/src/renderer/core/native/ipc-transport");
 const { sendToRenderer } = require("../../main/src/main/core/native/ipc-sender");
+
+test("provider source comparisons are valid only on writes with a well-formed digest", () => {
+    const request = { home: "/temporary", kind: "rule", name: "cache", source: "text" };
+    const check = (operation, expectedDigest) =>
+        assertIpcMessage(C.PROVIDER_FILE, "invoke", [operation, { ...request, expectedDigest }]);
+    const valid = "b".repeat(64);
+    check("write", valid);
+    for (const invalid of [null, true, "body", "a".repeat(63), "s".repeat(64)])
+        assert.throws(() => check("write", invalid), { code: "CFW_INVALID_IPC_MESSAGE" });
+    for (const other of ["read", "reveal", "open"])
+        assert.throws(() => check(other, valid), { code: "CFW_INVALID_IPC_MESSAGE" });
+});
+
+test("provider reveal takes only an active provider identity", () => {
+    const reveal = (request) => assertIpcMessage(C.PROVIDER_FILE, "invoke", ["reveal", request]);
+    const request = { home: "/temporary", kind: "rule", name: "binary" };
+    reveal(request);
+    assert.throws(() => reveal({ home: request.home, kind: "rule", path: "unrelated" }), {
+        code: "CFW_INVALID_IPC_MESSAGE"
+    });
+});
 
 test("strict settings readback is optional and cannot be requested with arbitrary data", () => {
     const check = (request) => assertIpcMessage(C.CFW_REPOSITORY, "invoke", ["settings-load", request]);
@@ -50,6 +72,11 @@ test("a conditional profile review only narrows an existing read", () => {
         assertIpcMessage(C.PROFILE_FILES, "invoke", [operation, { ...request, ...extra }]);
     const invalid = { code: "CFW_INVALID_IPC_MESSAGE" };
     invoke("read-profile", {});
+    invoke("write-profile", { source: "{}", expectedDigest: "a".repeat(64) });
+    for (const expectedDigest of [false, 42, null, "invalid", "a".repeat(63), "g".repeat(64)]) {
+        assert.throws(() => invoke("write-profile", { source: "{}", expectedDigest }), invalid);
+    }
+    assert.throws(() => invoke("read-profile", { expectedDigest: "a".repeat(64) }), invalid);
     for (const review of [true, "a".repeat(64)]) {
         invoke("read-profile", { review });
         assert.throws(() => invoke("read-profile", { review, source: "{}" }), invalid);

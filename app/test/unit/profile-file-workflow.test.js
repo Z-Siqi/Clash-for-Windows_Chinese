@@ -1,5 +1,7 @@
 "use strict";
 
+if (!globalThis.crypto) globalThis.crypto = require("node:crypto").webcrypto;
+
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { createProfilesPageOptions } = require("../../main/src/renderer/features/profiles/profiles-page-options");
@@ -81,7 +83,7 @@ test("text editor reports failed reads and unconfirmed saves once, without expos
                 assert.deepEqual(dialogs[0], {
                     type: "warning",
                     message: mode === "read" ? labels.profileReadFailed() : labels.profileSaveUnconfirmed(),
-                    buttons: [labels.ok()]
+                    buttons: mode === "read" ? [labels.ok()] : [labels.profileViewDraft(), labels.close()]
                 });
                 assert.doesNotMatch(JSON.stringify(dialogs), /private/);
             });

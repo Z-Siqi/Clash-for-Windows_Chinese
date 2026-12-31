@@ -7,14 +7,16 @@
  *     proxyCore: string;
  *     isLinux: boolean;
  *     mihomoAutoRedirect: boolean | null;
- *     tunSettings?: Record<string, unknown>;
+ *     mihomoTun: import("../../core/network/mihomo-tun").MihomoTunOptions;
+ *     tunError: string;
+ *     tunSettings?: import("./general-page-types").TunFields;
  *     isAutoRedir: boolean;
  *     isAutoRedirAutoRoute: boolean;
  *     $data: Record<string, unknown>;
  *     $select: (options: { title: string; message: string; items: string[] }) => Promise<number[]>;
  *     setTunSettings: (request: { settings: Record<string, unknown> }) => void;
  *     $emit: (event: string) => void;
- *     setupComponent: (settings?: Record<string, unknown>) => void;
+ *     setupComponent: (settings?: import("./general-page-types").TunFields) => void;
  * }} TunView
  */
 /** @typedef {{getLanguage:()=>{autoRedirectConfirm:()=>string,enable:()=>string,cancel:()=>string}}} TunDependencies */
@@ -33,7 +35,7 @@ class TunSettingsWorkflow {
     }
     async save() {
         const view = this.view;
-        if (view.proxyBusy || this.#pending || this.#retired) return false;
+        if (view.proxyBusy || view.tunError || this.#pending || this.#retired) return false;
         this.#pending = true;
         try {
             const core = view.proxyCore;
@@ -54,7 +56,8 @@ class TunSettingsWorkflow {
                 } catch {
                     return false;
                 }
-                if (selection !== 0 || view.proxyBusy || view.proxyCore !== core || this.#retired) return false;
+                if (selection !== 0 || view.proxyBusy || view.tunError || view.proxyCore !== core || this.#retired)
+                    return false;
             }
             view.setTunSettings({ settings: { ...view.$data } });
             view.$emit("close");
@@ -67,7 +70,7 @@ class TunSettingsWorkflow {
         const view = this.view;
         const otherCore =
             view.proxyCore === "clash"
-                ? { mihomoAutoRedirect: view.mihomoAutoRedirect }
+                ? { mihomoAutoRedirect: view.mihomoAutoRedirect, mihomoTun: view.mihomoTun }
                 : { isAutoRedir: view.isAutoRedir, isAutoRedirAutoRoute: view.isAutoRedirAutoRoute };
         view.setupComponent(otherCore);
     }

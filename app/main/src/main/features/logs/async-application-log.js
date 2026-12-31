@@ -3,10 +3,12 @@
 
 const { format } = require("node:util");
 const { applicationConsole, createApplicationConsole } = require("../../core/native/application-console");
+const { pruneLogArchives } = require("../../core/storage/log-archives");
+const { DEFAULT_LOG_RETENTION_DAYS } = require("../../../shared/core/storage/log-retention");
 
 /** @typedef {"info"|"warn"|"error"|"debug"|"verbose"|"silly"} LogLevel */
 /** @typedef {{data:unknown[],date:Date,level:LogLevel}} LogMessage */
-/** @typedef {{fs:Pick<typeof import("node:fs/promises"),"mkdir"|"stat"|"appendFile"|"rename"|"readdir"|"unlink">,path:typeof import("node:path"),file:string,console?:Pick<Console,"info"|"warn"|"error"|"debug">,streams?:Pick<NodeJS.Process,"stdout"|"stderr">,getSensitiveValues?:()=>unknown[],now?:()=>Date,maxBytes?:number,capacity?:number}} LogDependencies */
+/** @typedef {{fs:Pick<typeof import("node:fs/promises"),"mkdir"|"stat"|"lstat"|"appendFile"|"rename"|"readdir"|"unlink">,path:typeof import("node:path"),file:string,console?:Pick<Console,"info"|"warn"|"error"|"debug">,streams?:Pick<NodeJS.Process,"stdout"|"stderr">,getSensitiveValues?:()=>unknown[],now?:()=>Date,maxBytes?:number,capacity?:number,deferRetention?:boolean}} LogDependencies */
 
 /** @param {Date} date */
 function localDay(date) {
@@ -43,10 +45,16 @@ class AsyncApplicationLog {
     #size;
     #dropped = 0;
     #closed = false;
+    #cleanupRequested = false;
+    /** @type {number|undefined} */
+    #retentionDays;
     #output;
     /** @param {LogDependencies} dependencies */
     constructor(dependencies) {
         this.#deps = dependencies;
+        // Early startup messages can rotate main.log before the user's
+        // (possibly longer) retention period has been read.
+        if (!dependencies.deferRetention) this.#retentionDays = DEFAULT_LOG_RETENTION_DAYS;
         this.#output = dependencies.console
             ? createApplicationConsole(dependencies.console, dependencies.streams)
             : applicationConsole;
@@ -99,6 +107,17 @@ class AsyncApplicationLog {
         this.#queue.push({ text: output + "\n", day: localDay(date) });
         this.#start();
     }
+    /** @param {number} days */
+    setLogRetentionDays(days) {
+        if (this.#retentionDays === days) return;
+        this.#retentionDays = days;
+        this.cleanupLogs();
+    }
+    cleanupLogs() {
+        if (this.#closed || this.#retentionDays === undefined) return;
+        this.#cleanupRequested = true;
+        this.#start();
+    }
     #start() {
         if (this.#worker) return;
         // Defer until the worker is installed, including for synchronous test adapters.
@@ -106,7 +125,7 @@ class AsyncApplicationLog {
             .then(() => this.#drain())
             .finally(() => {
                 this.#worker = undefined;
-                if (this.#queue.length) this.#start();
+                if (this.#queue.length || this.#cleanupRequested) this.#start();
             });
     }
     async #drain() {
@@ -119,6 +138,22 @@ class AsyncApplicationLog {
                 this.#size = undefined;
                 this.#output.warn("Could not write application log");
             }
+        }
+        // Use the writer queue so cleanup cannot race a new main.old.log.
+        if (this.#cleanupRequested) {
+            this.#cleanupRequested = false;
+            const days = this.#retentionDays;
+            const { fs, path, file, now } = this.#deps;
+            if (days !== undefined)
+                await pruneLogArchives({
+                    fs,
+                    path,
+                    folder: path.dirname(file),
+                    kind: "gui",
+                    days,
+                    now: now?.() || new Date(),
+                    canRemove: () => this.#retentionDays === days
+                });
         }
         if (this.#dropped) {
             this.#output.warn("Application log queue overflow", this.#dropped);
@@ -143,10 +178,7 @@ class AsyncApplicationLog {
             const folder = path.dirname(file);
             await fs.rename(file, path.join(folder, `main.${this.#day}.log`));
             this.#size = 0;
-            // Keep a bounded week of daily archives alongside the size backup.
-            const names = await fs.readdir(folder).catch(() => []);
-            const archives = names.filter((name) => /^main\.\d{4}-\d{2}-\d{2}\.log$/.test(name)).sort();
-            for (const name of archives.slice(0, -7)) await fs.unlink(path.join(folder, name)).catch(() => undefined);
+            this.#cleanupRequested = true;
         }
         this.#day = day;
         const bytes = Buffer.byteLength(line);

@@ -2,6 +2,7 @@
 export type ConnectionInfo = {
     id: string;
     chains: string[];
+    providerChains?: string[];
     metadata: {
         host?: string;
         destinationIP: string;
@@ -11,6 +12,21 @@ export type ConnectionInfo = {
         type: string;
         network: string;
         processPath?: string;
+        process?: string;
+        sniffHost?: string;
+        inboundName?: string;
+        inboundIP?: string;
+        inboundPort?: string;
+        remoteDestination?: string;
+        uid?: number;
+        dscp?: number;
+        sourceGeoIP?: string[];
+        destinationGeoIP?: string[];
+        sourceIPASN?: string;
+        destinationIPASN?: string;
+        rematchName?: string;
+        specialProxy?: string;
+        specialRules?: string;
         dnsMode?: string;
     };
     upload: number;

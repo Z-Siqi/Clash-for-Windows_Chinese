@@ -33,11 +33,12 @@
 }
 
 .reload[data-v-9e0b3cf4] {
-  background-color: rgb(199, 202, 16);
+  color: var(--fgc);
+  background-color: var(--mbgc);
 }
 
 .save[data-v-9e0b3cf4] {
-  background-color: rgba(49, 167, 227, 1);
+  background-color: #375df3;
 }
 
 .drag[data-v-9e0b3cf4] {

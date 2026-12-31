@@ -57,7 +57,7 @@ export type ApplyDependencies = PreparationDependencies & {
     onTiming?: (stage: string, duration: number) => void;
     onUnconfirmedPut?: (code: unknown, requestedTun: boolean) => void;
     retry?: { sleep: (ms: number) => Promise<unknown>; current: () => boolean; verify: () => Promise<boolean> };
-    onUnrestored?: (choices: { name: string; now: string }[]) => void;
+    onUnrestored?: (choices: { name: string; now: string; fixed?: boolean }[]) => void;
 };
 
 export type DownloadView = {
@@ -85,6 +85,8 @@ export type DownloadView = {
 export type EditorLabels = {
     profileReadFailed: () => string;
     profileSaveUnconfirmed: () => string;
+    profileViewDraft: () => string;
+    close: () => string;
     ok: () => string;
     diffTitle: () => string;
     diffDescribe: () => string;
@@ -102,7 +104,7 @@ export type EditorLabels = {
 export type ProfileEditorView = {
     profilesPath: string;
     settings: { editorFontSize?: number };
-    $code: (options: { code: string; fontSize?: number }) => Promise<{ code?: string }>;
+    $code: (options: { code: string; fontSize?: number; readOnly?: boolean }) => Promise<{ code?: string }>;
     $select: (options: {
         title: string;
         html: string;
@@ -242,6 +244,7 @@ export type ProfilesOptionsDependencies = {
     schedule?: typeof setTimeout;
 };
 export type RuleEditorDependencies = import("../../core/ui/component-contract").PageBase & {
+    platform?: string;
     Vuex: typeof import("vuex");
     moment: typeof import("../../core/i18n/moment");
     yaml: typeof import("yaml");

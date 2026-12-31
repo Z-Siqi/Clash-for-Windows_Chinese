@@ -83,6 +83,11 @@
   transition: all .3s;
 }
 
+.main-setting-view .item.log-retention[data-v-fc0cd1de] {
+  min-height: 35px;
+  height: auto;
+}
+
 .main-setting-view .item .short-input[data-v-fc0cd1de] {
   width: 190px;
 }

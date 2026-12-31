@@ -84,6 +84,107 @@ test("Connections page: extracted owner sorts, filters and formats connection da
     assert.equal(page.components.ConnectionInfoView.__scopeId, "data-v-947c6bac");
 });
 
+test("Mihomo connection details and exact worker filters retain multi-valued fields, IPv6 and numeric zeros", () => {
+    const page = createPage();
+    const info = {
+        id: "ipv6",
+        chains: ["alpha", "Auto"],
+        providerChains: ["provider A", "provider B"],
+        rule: "DomainSuffix",
+        rulePayload: "site.example",
+        metadata: {
+            network: "tcp",
+            sniffHost: "site.example",
+            sourceIP: "::1",
+            sourcePort: "12345",
+            destinationIP: "2001:db8::1",
+            destinationPort: "443",
+            providerChains: "wrong",
+            uid: 0,
+            dscp: 0,
+            process: "browser",
+            inboundName: "local",
+            inboundUser: "no-display",
+            destinationGeoIP: ["gb", "fr"],
+            destinationIPASN: "AS64500",
+            remoteDestination: "[::1]:443"
+        }
+    };
+    const details = page.components.ConnectionInfoView.computed.infoData.call({ connection: info });
+    assert.equal(details.Source, "[::1]:12345");
+    assert.equal(details.Destination, "site.example:443");
+    assert.equal(details.sniffHost, "site.example");
+    assert.equal(details.providerChain, "provider B → provider A");
+    assert.equal(details.UID, "0");
+    assert.equal(details.DSCP, "0");
+    assert.equal(details.destinationASN, "AS64500");
+    assert.equal(details.destinationGeoIP, "gb, fr");
+    assert.doesNotMatch(JSON.stringify(details), /no-display/);
+    assert.equal(page.methods.connectionProcess(info), "browser");
+    assert.equal(
+        page.methods.connectionAddress({ metadata: { destinationIP: "::1", destinationPort: "443" } }),
+        "[::1]:443"
+    );
+    const model = createConnectionModel();
+    model.ingest({ connections: [info] });
+    for (const [field, value] of [
+        ["providerChains", "provider B"],
+        ["uid", "0"],
+        ["dscp", "0"],
+        ["destinationGeoIP", "fr"],
+        ["chains", "alpha"],
+        ["inboundName", "local"],
+        ["sniffHost", "site.example"],
+        ["rule", "DomainSuffix"],
+        ["rulePayload", "site.example"]
+    ]) {
+        const view = model.view({ search: field + "=" + value, field, showLabels: true });
+        assert.equal(view.count, 1, field);
+        assert.ok(view.labels.includes(value), field);
+    }
+    assert.equal(model.view({ search: "providerChains=wrong" }).count, 0);
+    assert.deepEqual(info.providerChains, ["provider A", "provider B"]);
+    for (const core of ["mihomo", "clash"]) {
+        const types = page.computed.filterTypes.call({ settings: { proxyCore: core } });
+        assert.equal(types.length, core === "clash" ? 12 : 28);
+        assert.equal(
+            types.some((type) => type.key === "rulePayload"),
+            true
+        );
+        assert.equal(
+            types.some((type) => type.key === "sniffHost"),
+            core === "mihomo"
+        );
+    }
+});
+
+test("a retained connection filter stays usable when only Mihomo's active field disappears", async () => {
+    const settings = Vue.reactive({ proxyCore: "mihomo" });
+    const store = Vuex.createStore({ state: { app: { clashStatus: "offline", settings } } });
+    const view = mountView(createPage(), { store, globals: { settings } });
+    try {
+        const vm = view.vm;
+        vm.isShowTypeFilter = true;
+        vm.filterTypeIndex = vm.filterTypes.findIndex((field) => field.key === "sniffHost");
+        await Vue.nextTick();
+        assert.equal(vm.viewQuery().field, "sniffHost");
+        settings.proxyCore = "clash";
+        await Vue.nextTick();
+        assert.equal(vm.filterTypeIndex, 0);
+        assert.equal(vm.filterTypes[0].key, "sourceIP");
+        assert.equal(vm.viewQuery().field, "sourceIP");
+        vm.selectMetadataLabel("127.0.0.1");
+        assert.equal(vm.searchText, "sourceIP=127.0.0.1");
+        vm.filterTypeIndex = vm.filterTypes.findIndex((field) => field.key === "chains");
+        settings.proxyCore = "mihomo";
+        await Vue.nextTick();
+        assert.equal(vm.viewQuery().field, "chains");
+        assert.equal(vm.searchText, "sourceIP=127.0.0.1");
+    } finally {
+        view.unmount();
+    }
+});
+
 test("the smoke must wait for copyable details of the selected connection", async () => {
     const {
         waitForConnectionCopy,

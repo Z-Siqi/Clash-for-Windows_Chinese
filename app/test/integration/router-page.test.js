@@ -73,7 +73,9 @@ test("Router page: named DHCP client preserves events and sends current hijack p
         clients: [],
         boundState: {},
         routerHijackMacAddresses: ["client-hijacked"],
-        currentProfilePayload: { tun: { "dns-hijack": ["10.0.0.53", "10.0.0.54"] } }
+        currentProfilePayload: {
+            tun: { "dns-hijack": ["udp://[::1]:53", "invalid", "tcp://10.0.0.53:53", "10.0.0.54"] }
+        }
     };
     context.dhcpPolicy = page.methods.dhcpPolicy.bind(context);
 

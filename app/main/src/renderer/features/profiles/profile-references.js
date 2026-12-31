@@ -6,18 +6,58 @@
 /** @typedef {import("./profile-policy-types").Reference} Reference */
 
 const { parseRule, renameRuleTarget } = require("./rule-syntax");
-const { builtinProxyTargets } = require("../../../shared/core/clash-core/core-capabilities");
+const { hasDynamicMembers } = require("./profile-config-reader");
+const { dnsReferences, validResolverName } = require("./dns-references");
+const {
+    builtinProxyTargets,
+    builtinGroupMembers,
+    isMihomo
+} = require("../../../shared/core/clash-core/core-capabilities");
+
+/** @param {Reference} reference */
+function isEmptyFallback(reference) {
+    return reference.path.startsWith("proxy-groups[") && reference.path.endsWith(".empty-fallback");
+}
+
+/** @param {Reference[]} affected */
+function referenceNameFilter(affected) {
+    const comma = affected.some((item) => item.syntax === "comma");
+    const dns = affected.some((item) => item.syntax === "dns");
+    const overlay = affected.some((item) => item.resolver);
+    return (/** @type {string} */ name) =>
+        (!comma || (name === name.trim() && !/[,\r\n]/.test(name))) &&
+        (!dns || (name !== "RULES" && !/[&=\r\n]/.test(name))) &&
+        (!overlay || validResolverName(name));
+}
 
 class ProfileReferences {
-    /** @param {ProfileConfig} config @param {string} [coreType] */
-    proxyNames(config, coreType) {
+    /** @param {ProfileConfig} config @param {string} [coreType] @param {boolean} [groupMember] */
+    proxyNames(config, coreType, groupMember = false) {
         return [
             ...new Set([
-                ...builtinProxyTargets(coreType),
+                ...(groupMember ? builtinGroupMembers(coreType) : builtinProxyTargets(coreType)),
                 ...(config.proxies || []).map((item) => item.name),
                 ...(config["proxy-groups"] || []).map((item) => item.name)
             ])
         ].filter((name) => typeof name === "string" && name);
+    }
+
+    /** @param {ProfileConfig} config @param {Reference[]} affected @param {string} [coreType] */
+    replacementTargets(config, affected, coreType) {
+        const resolvers = affected.filter((item) => item.resolver);
+        if (resolvers.length) {
+            return (config.proxies || [])
+                .filter((node) => resolvers.every((item) => item.resolver === node.type))
+                .map((node) => node.name)
+                .filter(referenceNameFilter(affected));
+        }
+        const staticOnly = isMihomo(coreType) && affected.some(isEmptyFallback);
+        const names = this.proxyNames(
+            staticOnly ? { proxies: config.proxies } : config,
+            coreType,
+            affected.some((item) => item.path.startsWith("proxy-groups["))
+        );
+        return names.filter(referenceNameFilter(affected));
     }
 
     /** @param {ProfileConfig} config @returns {Reference[]} */
@@ -42,12 +82,14 @@ class ProfileReferences {
         /** @param {string[] | undefined} items @param {string} prefix */
         const rules = (items, prefix) =>
             (items || []).forEach((rule, index) => {
-                if (typeof rule !== "string" || /^\s*SUB-RULE\s*,/.test(rule)) return;
-                const target = parseRule(rule).proxy;
+                if (typeof rule !== "string") return;
+                const { type, proxy: target } = parseRule(rule);
+                if (type === "SUB-RULE") return;
                 if (target)
                     found.push({
                         target,
                         path: `${prefix}[${index + 1}]`,
+                        syntax: "comma",
                         set: (value) => {
                             const renamed = renameRuleTarget(rule, target, value);
                             if (items && typeof renamed === "string") items[index] = renamed;
@@ -60,6 +102,7 @@ class ProfileReferences {
         rules(config.rules, "rules");
         for (const [name, items] of Object.entries(config["sub-rules"] || {})) rules(items, `sub-rules.${name}`);
         for (const [index, group] of (config["proxy-groups"] || []).entries()) {
+            field(group, "empty-fallback", `proxy-groups[${index + 1}].empty-fallback`);
             const members = group.proxies || [];
             members.forEach((target, member) => {
                 if (typeof target === "string" && target)
@@ -81,15 +124,42 @@ class ProfileReferences {
         for (const kind of ["proxy-providers", "rule-providers"]) {
             for (const [name, provider] of Object.entries(config[kind] || {})) {
                 field(provider, "proxy", `${kind}.${name}.proxy`);
-                if (kind === "proxy-providers")
+                if (kind === "proxy-providers") {
+                    field(provider, "dialer-proxy", `${kind}.${name}.dialer-proxy`);
                     field(provider.override, "dialer-proxy", `${kind}.${name}.override.dialer-proxy`);
+                    if (Array.isArray(provider.payload))
+                        for (const [index, node] of provider.payload.entries())
+                            if (node && typeof node === "object" && !Array.isArray(node))
+                                field(node, "dialer-proxy", `${kind}.${name}.payload[${index + 1}].dialer-proxy`);
+                }
             }
         }
         for (const kind of /** @type {const} */ (["listeners", "tunnels"])) {
-            for (const [index, item] of (config[kind] || []).entries())
-                field(item, "proxy", `${kind}[${index + 1}].proxy`);
+            for (const [index, item] of (config[kind] || []).entries()) {
+                const path = `${kind}[${index + 1}].proxy`;
+                if (typeof item !== "string") {
+                    field(item, "proxy", path);
+                    continue;
+                }
+                // Shorthand is network,address,target[,proxy]. Keep the original spacing.
+                const parts = item.split(",");
+                const target = parts[3]?.trim();
+                const tunnels = config.tunnels;
+                if (target && tunnels)
+                    found.push({
+                        target,
+                        path,
+                        syntax: "comma",
+                        set: (value) => {
+                            tunnels[index] = parts.slice(0, 3).join(",") + "," + parts[3].replace(target, () => value);
+                        },
+                        remove: () => {
+                            tunnels[index] = parts.slice(0, 3).join(",");
+                        }
+                    });
+            }
         }
-        return found;
+        return found.concat(dnsReferences(config.dns));
     }
 
     /** @param {ProfileConfig} config @param {string} from @param {string} to */
@@ -116,7 +186,7 @@ class ProfileReferences {
                 .reverse())
                 reference.remove();
             for (const group of affected) {
-                if (group.proxies?.length || group.use?.length) continue;
+                if (group.proxies?.length || hasDynamicMembers(group)) continue;
                 config["proxy-groups"]?.splice(config["proxy-groups"].indexOf(group), 1);
                 removedGroups.push(group.name);
                 pending.push(group.name);
@@ -128,13 +198,32 @@ class ProfileReferences {
     /** @param {ProfileConfig} config @param {string[]} [removedNames] @param {string} [coreType] */
     invalidReferences(config, removedNames = [], coreType) {
         const known = new Set(this.proxyNames(config, coreType));
+        const members = new Set(this.proxyNames(config, coreType, true));
+        // Empty fallback is resolved against static outbound adapters before
+        // the group has any provider nodes. A group cannot be its fallback.
+        const fallbacks = isMihomo(coreType)
+            ? new Set(this.proxyNames({ proxies: config.proxies }, coreType, true))
+            : null;
         const removed = new Set(removedNames);
+        const adapters = new Map((config.proxies || []).map((node) => [node.name, node.type]));
         // Provider node names are resolved by the core at load time. Do not reject
         // their names simply because they are absent from this local document.
         const dynamic = Object.keys(config["proxy-providers"] || {}).length > 0;
-        return this.references(config).filter(
-            (item) => !known.has(item.target) && (!dynamic || removed.has(item.target))
-        );
+        return this.references(config).filter((item) => {
+            // Unknown DNS selectors can be network interfaces. Only flag a
+            // dangling reference to a node this editor actually removed.
+            if (item.syntax === "dns") return removed.has(item.target) && !known.has(item.target);
+            if (item.resolver)
+                return known.has(item.target)
+                    ? adapters.get(item.target) !== item.resolver
+                    : !dynamic || removed.has(item.target);
+            if (isEmptyFallback(item)) return fallbacks !== null && !fallbacks.has(item.target);
+            const group = item.path.startsWith("proxy-groups[");
+            return (
+                !(group ? members : known).has(item.target) &&
+                (!dynamic || removed.has(item.target) || (group && item.target === "GLOBAL"))
+            );
+        });
     }
 
     /** @param {ProfileConfig} config */
@@ -169,7 +258,9 @@ const policy = new ProfileReferences();
 
 module.exports = {
     ProfileReferences,
+    referenceNameFilter,
     proxyNames: policy.proxyNames.bind(policy),
+    replacementTargets: policy.replacementTargets.bind(policy),
     references: policy.references.bind(policy),
     replaceReferences: policy.replaceReferences.bind(policy),
     removeReferences: policy.removeReferences.bind(policy),

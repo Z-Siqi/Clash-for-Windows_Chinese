@@ -11,8 +11,15 @@ export type ProfileConfig = ProfileObject & {
     "proxy-providers"?: Record<string, Provider>;
     "rule-providers"?: Record<string, Provider>;
     listeners?: ProfileObject[];
-    tunnels?: ProfileObject[];
+    tunnels?: (ProfileObject | string)[];
     tun?: ProfileObject & { enable?: boolean };
     dns?: ProfileObject & { enable?: boolean; listen?: string };
 };
-export type Reference = { target: string; path: string; set: (value: string) => void; remove: () => void };
+export type Reference = {
+    target: string;
+    path: string;
+    syntax?: "comma" | "dns";
+    resolver?: "tailscale" | "easytier";
+    set: (value: string) => void;
+    remove: () => void;
+};

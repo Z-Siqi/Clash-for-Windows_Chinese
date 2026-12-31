@@ -493,7 +493,7 @@ async function subscription(
             const view = { profilesPath: folder, profileName: time };
             await documents.read(view);
             const config = { rules: ["MATCH,REJECT"] };
-            const saving =
+            const save = () =>
                 type === "raw"
                     ? profiles.writeProfile(folder, time, yaml.stringify(config))
                     : type === "rules"
@@ -501,6 +501,7 @@ async function subscription(
                             doc.rules = config.rules;
                         })
                       : documents.write(view, config);
+            let saving = save();
             let unmarkedRefresh;
             if (fault === "beforeSave") {
                 await staged.promise;
@@ -513,6 +514,13 @@ async function subscription(
                 assert.deepEqual(reloads, ["MATCH,EXTERNAL"]);
                 assert.deepEqual(model.currentProfilePayload.rules, ["MATCH,EXTERNAL"]);
                 forward.resolve();
+                // A draft based on the old file must fail. After reopening
+                // the current file, an intentional later save still wins.
+                await assert.rejects(saving, /Profile file operation failed/);
+                assert.deepEqual(yaml.parse(fs.readFileSync(target, "utf8")).rules, ["MATCH,EXTERNAL"]);
+                const latest = await documents.read(view);
+                assert.deepEqual(latest.rules, ["MATCH,EXTERNAL"]);
+                saving = save();
             } else if (unmarked || externalPair) {
                 await staged.promise;
                 // The host has committed the edit; its renderer reply is still held.
@@ -932,7 +940,7 @@ test("separate external replacements after a saved edit each apply their own fil
     assert.deepEqual(counts(), [3, 3]);
 });
 test(
-    "an external change applied before the editor reaches the host does not replace that later save",
+    "an external change blocks a stale editor draft and a later save after reopening still applies once",
     { timeout: 15000 },
     async (t) => {
         for (const type of ["profile", "rules"])

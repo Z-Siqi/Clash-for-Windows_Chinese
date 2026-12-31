@@ -148,6 +148,7 @@
 }
 
 .proxy-section .proxy-section-right[data-v-0729f95b] {
+  flex-shrink: 0;
   display: flex;
   align-items: flex-end;
   height: 100%;
@@ -163,6 +164,7 @@
 }
 
 .proxy-section .proxy-hint-type[data-v-0729f95b] {
+  flex-shrink: 0;
   font-size: 10px;
   margin-left: 10px;
   color: var(--proxy-item-type-fgc);
@@ -178,6 +180,11 @@
 .proxy-section .proxy-hint-line[data-v-0729f95b] {
   width: 10px;
   height: 1px;
+}
+
+.proxy-hint + .proxy-hint[data-v-0729f95b] {
+  flex-shrink: 0;
+  margin-left: 8px;
 }
 
 .empty-hint[data-v-0729f95b] {
@@ -209,6 +216,14 @@
 
 .proxy-list[data-v-0729f95b] {
   margin: 0px 20px 0 30px;
+}
+
+/* Align the collapsed index with the scrollport so the scrollbar takes
+   space only when present. The expanded navigator sets its own offsets. */
+.scroll-view[data-v-0729f95b] > .main-proxy-navigator {
+  right: auto;
+  justify-self: end;
+  transform: translateX(-4px);
 }
 
 .proxy-items[data-v-0729f95b] {
@@ -248,12 +263,31 @@ span[data-v-0729f95b] {
   display: flex;
   align-items: center;
   max-width: 500px;
+  min-width: 0;
+}
+
+.group-icon[data-v-0729f95b] {
+  display: inline-block;
+  flex-shrink: 0;
+  height: 20px;
+  width: 20px;
+  font-size: 18px;
+  line-height: 20px;
+  text-align: center;
+  vertical-align: middle;
+  object-fit: contain;
+  margin-right: 7px;
+}
+
+.icon-status[data-v-0729f95b] {
+  opacity: .65;
 }
 
 .proxy-section-name-left[data-v-0729f95b] {
-  display: flex;
-  align-items: flex-end;
-  flex-shrink: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 17px;
 }
 

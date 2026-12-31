@@ -70,15 +70,25 @@ class ProfileFileEditor {
         } catch {
             return; // The editor rejects when dismissed.
         }
-        if (!edit || !operation.current()) return;
+        if (!edit || typeof edit.code !== "string" || !operation.current()) return;
         try {
-            const { code = "" } = edit;
-            await this.#repository.writeProfile(folder, profile.time, code);
+            await this.#repository.writeProfile(folder, profile.time, edit.code, undefined, source);
         } catch {
             if (!operation.current()) return;
             // The file may already have been replaced when the reply was lost.
             const labels = this.#feedback.labels();
-            await this.#feedback.dialog({ message: labels.profileSaveUnconfirmed(), buttons: [labels.ok()] });
+            const { response } = await this.#feedback.dialog({
+                message: labels.profileSaveUnconfirmed(),
+                buttons: [labels.profileViewDraft(), labels.close()]
+            });
+            if (response !== 0 || !operation.current()) return;
+            // Keep a failed draft available for copying without opening a
+            // second write against an unreviewed replacement file.
+            try {
+                await view.$code({ code: edit.code, readOnly: true, fontSize: view.settings.editorFontSize });
+            } catch {
+                // Closing the read-only draft dismisses its dialog.
+            }
         }
     }
     /** @param {ProfileEditorView} view @param {ProfileEntry} profile */

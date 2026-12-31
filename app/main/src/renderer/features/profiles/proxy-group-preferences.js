@@ -1,12 +1,15 @@
 // @ts-check
 "use strict";
 
+const { hasDynamicMembers } = require("./profile-config-reader");
+const { hasPinState, selectableMember } = require("../../../shared/core/clash-core/core-capabilities");
+
 /** @typedef {import("../../../shared/features/profiles/profiles-repository").ProfileList} ProfileList */
-/** @typedef {{getProxies: () => Promise<{status?:number,data: {proxies?: Record<string, {type?: string, name?: string, now?: string,all?:string[]}>}}>}} SelectionApi */
-/** @typedef {{name:string,now:string}} Choice */
+/** @typedef {{getProxies: () => Promise<{status?:number,data: {proxies?: ProxyTable}}>}} SelectionApi */
+/** @typedef {{name:string,now:string,fixed?:boolean}} Choice */
 /** @typedef {import("../../../shared/core/network/profile-refresh-state").ProfileActivation} ProfileActivation */
 /** @typedef {import("./profile-policy-types").ProfileConfig} ProfileConfig */
-/** @typedef {Record<string,{name?:string,type?:string,all?:string[],now?:string}>} ProxyTable */
+/** @typedef {Record<string,{name?:string,type?:string,all?:string[],now?:string,fixed?:string}>} ProxyTable */
 
 // Match an explicitly configured node to its core API type. Keep unknown
 // adapters out of this list rather than guessing from capitalization.
@@ -50,6 +53,16 @@ const automaticGroups = new Map([
     ["relay", "Relay"]
 ]);
 
+/** @param {import("./profile-policy-types").ProxyGroup | undefined} group
+ * @param {unknown} table */
+function matchingPinMembers(group, table) {
+    if (!group) return;
+    const live = /** @type {ProxyTable | undefined} */ (table)?.[group.name];
+    if (!live || live.name !== group.name || live.type !== automaticGroups.get(group.type || "") || !hasPinState(live))
+        return;
+    if (Array.isArray(live.all) && live.all.every((item) => typeof item === "string" && item)) return live.all;
+}
+
 /**
  * Only ask Core for evidence when the applied configuration itself rules out a saved choice.
  * A provider can add nodes later, so its current list cannot prove removal.
@@ -67,7 +80,10 @@ function obsoleteChoiceCheck(config, group, name, now) {
         const plain = nodes.length === 1 ? ordinaryNodes.get(nodes[0].type || "") : undefined;
         return (table) =>
             !Object.hasOwn(table, name) ||
-            (!!plain && table[name].type === plain && table[name].all === undefined && table[name].now === undefined);
+            (!!plain &&
+                (table[name].type === plain || (plain === "WireGuard" && table[name].type === "Wireguard")) &&
+                table[name].all === undefined &&
+                table[name].now === undefined);
     }
     if (group && group.type !== "select") {
         const type = automaticGroups.get(group.type || "");
@@ -76,10 +92,7 @@ function obsoleteChoiceCheck(config, group, name, now) {
     const members = group?.proxies;
     if (group) {
         if (
-            (group.use !== undefined && (!Array.isArray(group.use) || group.use.length)) ||
-            group["include-all"] ||
-            group["include-all-proxies"] ||
-            group["include-all-providers"] ||
+            hasDynamicMembers(group) ||
             !Array.isArray(members) ||
             !members.length ||
             !members.every((item) => typeof item === "string" && item) ||
@@ -121,13 +134,30 @@ function buildChoiceReview(config, choices) {
     if (!Array.isArray(groups) || !groups.every((group) => typeof group?.name === "string" && group.name)) return;
     const declared = new Map(groups.map((group) => [group.name, group]));
     if (declared.size !== groups.length) return;
-    const checks = choices.map(({ name, now }) => obsoleteChoiceCheck(config, declared.get(name), name, now));
+    const checks = choices.map(({ name, now, fixed }) => {
+        const group = declared.get(name);
+        if (!fixed) return obsoleteChoiceCheck(config, group, name, now);
+        return (/** @type {ProxyTable} */ table) => {
+            const live = table[name];
+            const members = matchingPinMembers(group, table);
+            if (!group || !members || !live.now || !members.includes(live.now)) return false;
+            return (
+                !hasDynamicMembers(group) &&
+                Array.isArray(group.proxies) &&
+                group.proxies.length > 0 &&
+                !group.proxies.includes(now) &&
+                group.proxies.every((item) => members.includes(item)) &&
+                !members.includes(now)
+            );
+        };
+    });
     if (!checks.some(Boolean)) return;
     return ({ status, data }) => {
         const table = /** @type {ProxyTable} */ (data?.proxies);
         if (
             status !== 200 ||
-            table?.GLOBAL?.type !== "Selector" ||
+            (!declared.has("GLOBAL") && table?.GLOBAL?.type !== "Selector") ||
+            !table ||
             Array.isArray(table) ||
             ![...declared.keys()].every((name) => Object.hasOwn(table, name)) ||
             !Object.entries(table).every(([name, proxy]) => proxy?.name === name && typeof proxy.type === "string")
@@ -140,29 +170,34 @@ function buildChoiceReview(config, choices) {
 /** @param {Awaited<ReturnType<SelectionApi["getProxies"]>>} response @param {string} name @param {string} now */
 function confirmsChoice(response, name, now) {
     const live = response.data?.proxies?.[name];
-    return (
-        response.status === 200 &&
-        live?.type === "Selector" &&
-        live.name === name &&
-        live.now === now &&
-        Array.isArray(live.all) &&
-        live.all.includes(now)
-    );
+    if (response.status !== 200 || live?.name !== name || !Array.isArray(live.all)) return false;
+    // The currently fastest node is not evidence of a manual pin. An empty
+    // fixed field confirms a release even if the same node is still fastest.
+    if (hasPinState(live)) return live.fixed === now && (now === "" || live.all.includes(now));
+    return live.type === "Selector" && !!now && live.now === now && live.all.includes(now);
 }
 
 /** @param {unknown} selected @returns {Choice[]} */
 function savedProxyChoices(selected) {
     if (!Array.isArray(selected)) return [];
     return selected
-        .filter((item) => item && typeof item.name === "string" && typeof item.now === "string")
-        .map(({ name, now }) => ({ name, now }));
+        .filter(
+            (item) =>
+                item &&
+                typeof item.name === "string" &&
+                typeof item.now === "string" &&
+                selectableMember(item.name, item.now)
+        )
+        .map(({ name, now, fixed }) => ({ name, now, ...(fixed === true ? { fixed: true } : {}) }));
 }
 
 /** @param {unknown} selected @param {ReadonlyMap<string,string>|undefined} changes */
 function unsavedProxyGroups(selected, changes) {
     if (!changes?.size) return [];
     const saved = new Map(savedProxyChoices(selected).map(({ name, now }) => [name, now]));
-    return [...changes].filter(([name, now]) => saved.get(name) !== now).map(([name]) => name);
+    return [...changes]
+        .filter(([name, now]) => (now === "" ? saved.has(name) : saved.get(name) !== now))
+        .map(([name]) => name);
 }
 
 /** Only settle outstanding groups on their owner's verified read, never based on translated text.
@@ -171,9 +206,21 @@ function unsavedProxyGroups(selected, changes) {
 function confirmProxyChoices(status, response, changes, config) {
     if (!status?.unrestored?.length) return;
     const review = config && buildChoiceReview(config, status.unrestored);
-    const pending = (review ? review(response) : status.unrestored).filter(
-        ({ name, now }) => !confirmsChoice(response, name, changes?.get(name) ?? now)
-    );
+    const pending = (review ? review(response) : status.unrestored).filter(({ name, now, fixed }) => {
+        if (changes?.has(name)) return !confirmsChoice(response, name, changes.get(name) ?? now);
+        const live = response.data?.proxies?.[name];
+        if (!live || !!fixed !== hasPinState(live)) return true;
+        if (
+            fixed &&
+            config &&
+            !matchingPinMembers(
+                config["proxy-groups"]?.find((group) => group.name === name),
+                response.data.proxies
+            )
+        )
+            return true;
+        return !confirmsChoice(response, name, now);
+    });
     if (pending.length !== status.unrestored.length) status.unrestored = pending;
 }
 
@@ -209,21 +256,33 @@ class ProxyGroupPreferences {
             if (!target || target.time !== request.time) return;
             if (current ? !current() : latest.index !== profiles.index) return;
             const table = response.data.proxies || {};
-            const selected = new Map(
-                Object.entries(table)
-                    .filter(([, proxy]) => proxy.type === "Selector")
-                    .map(([key, { name, now }]) => [key, { name, now }])
-            );
+            const existing = changes.size ? savedProxyChoices(target.selected) : [];
+            const retained = new Map(existing.map((item) => [item.name, item]));
+            /** @type {Map<string, Choice>} */
+            const selected = new Map();
+            for (const [name, group] of Object.entries(table)) {
+                if (changes.size && !changes.has(name)) {
+                    // Keep table order without importing defaults or another client's pins.
+                    const saved = retained.get(name);
+                    if (saved) selected.set(name, saved);
+                    continue;
+                }
+                if (group.type === "Selector" && group.now && selectableMember(name, group.now))
+                    selected.set(name, { name, now: group.now });
+                if (
+                    hasPinState(group) &&
+                    group.fixed &&
+                    selectableMember(name, group.fixed) &&
+                    group.all?.includes(group.fixed)
+                )
+                    selected.set(name, { name, now: group.fixed, fixed: true });
+            }
             if (changes.size) {
                 for (const [name, now] of changes) if (!confirmsChoice(response, name, now)) return false;
                 // Disk confirmation is separate. Home reports a failed save even when the live selection is correct.
                 confirmProxyChoices(activation?.(), response, changes);
                 // An unselected group's current value may just be Core's fallback after an update.
-                if (Array.isArray(target.selected))
-                    for (const item of target.selected) {
-                        if (typeof item?.name === "string" && typeof item.now === "string" && !changes.has(item.name))
-                            selected.set(item.name, { name: item.name, now: item.now });
-                    }
+                for (const item of existing) if (!changes.has(item.name)) selected.set(item.name, item);
             }
             const saved = await saveSelected([...selected.values()]);
             if (this.#latestRequests.get(clashApi) !== request) return;
@@ -253,6 +312,7 @@ const persistence = new ProxyGroupPreferences();
 module.exports = {
     ProxyGroupPreferences,
     buildChoiceReview,
+    matchingPinMembers,
     confirmProxyChoices,
     savedProxyChoices,
     unsavedProxyGroups,

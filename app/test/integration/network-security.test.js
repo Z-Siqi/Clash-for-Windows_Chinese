@@ -107,6 +107,36 @@ test("controller redirects cannot send authenticated requests to another listene
     assert.equal(redirectedRequests, 0);
 });
 
+test("subscription downloads advertise the selected core unless a profile or global header overrides it", async (t) => {
+    const received = [];
+    const port = await serve(t, (request, response) => {
+        received.push(request.headers["user-agent"]);
+        response.end("proxies: []");
+    });
+    const settings = {};
+    const requests = new ProfileRequests({
+        axios: axios.create({ proxy: false }),
+        yaml,
+        store: { state: { app: { settings } } }
+    });
+    const url = "http://127.0.0.1:" + port + "/subscription";
+    await requests.directRequest(url);
+    settings.proxyCore = "clash";
+    await requests.directRequest(url);
+    await requests.directRequest(url, {}, { "User-Agent": "profile-choice" });
+    settings.headersText = "headers: {USER-AGENT: global-choice}";
+    await requests.directRequest(url, {}, { "User-Agent": "profile-choice" });
+    assert.deepEqual(received, [
+        releaseConfig.subscriptionUserAgent,
+        releaseConfig.legacySubscriptionUserAgent,
+        "profile-choice",
+        "global-choice"
+    ]);
+    assert.match(received[0], /mihomo/i);
+    assert.doesNotMatch(received[1], /mihomo/i);
+    assert.match(received[1], /clash/i);
+});
+
 test("subscription headers stay on the original host across a subdomain redirect chain", async (t) => {
     const visits = [];
     const privateHeaders = ["authorization", "cookie", "x-account", "x-global"];

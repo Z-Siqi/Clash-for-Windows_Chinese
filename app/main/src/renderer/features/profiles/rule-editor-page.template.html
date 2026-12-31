@@ -1,8 +1,8 @@
 <div id="main-log-view">
     <div class="header">
-        <div class="title">{{ labels.topMatchRule() }}({{ memoryData.length }}).</div>
+        <div class="title">{{ labels.topMatchRule() }} ({{ currentRules.length }})</div>
         <div class="header-btns">
-            <div class="btn btn-add md-button" @click="showAlterModel = true">{{ labels.add() }}</div>
+            <div class="btn btn-add md-button" @click="editRule(null)">{{ labels.add() }}</div>
             <div
                 class="btn btn-save md-button"
                 :aria-disabled="String(loading || loadFailed || saving)"
@@ -13,6 +13,16 @@
             <div class="btn btn-back md-button" @click="$emit('cancel')">{{ labels.cancel() }}</div>
         </div>
     </div>
+    <div v-if="modernRules || Object.keys(branchData).length" class="rule-branches">
+        <select v-model="branch" aria-label="rules / sub-rules" @change="refreshFilteredRules">
+            <option value="">rules</option>
+            <option v-for="name in Object.keys(branchData)" :key="name" :value="name">sub-rules / {{ name }}</option>
+        </select>
+        <input v-if="modernRules" v-model="newBranch" :placeholder="labels.newSubRule()" @keydown.enter="addBranch" />
+        <button v-if="modernRules" :disabled="!newBranch.trim()" @click="addBranch">+ {{ labels.subRule() }}</button>
+        <button v-if="branch && !currentRules.length" @click="removeEmptyBranch">{{ labels.delete() }}</button>
+    </div>
+    <div v-if="branchError" class="rule-branches" role="alert">{{ labels.invalidSubRule() }}</div>
     <div class="filter-view">
         <input
             v-model="filterKeywords"
@@ -32,10 +42,13 @@
             <div class="left">
                 <div class="url" :class="{ 'rule-set': providerOfPayload(rule.payload) }">{{ rule.payload }}</div>
                 <div class="rule">
-                    {{ rule.type }}
+                    {{ rule.type }}{{ rule.params }}
                     <template v-if="providerOfPayload(rule.payload)">
                         <div>Rules: {{ providerOfPayload(rule.payload).ruleCount }}</div>
-                        <div>Last Updated: {{ fromNow(providerOfPayload(rule.payload).updatedAt) }}</div>
+                        <div v-if="providerOfPayload(rule.payload).vehicleType === 'Inline'">
+                            {{ labels.inlineProviderHint() }}
+                        </div>
+                        <div v-else>Last Updated: {{ fromNow(providerOfPayload(rule.payload).updatedAt) }}</div>
                         <div>
                             {{ providerOfPayload(rule.payload).vehicleType }} {{
                             providerOfPayload(rule.payload).behavior }}
@@ -45,6 +58,7 @@
             </div>
             <div class="right-main">
                 <div class="right" :style="randomBGC(rule.proxy)">{{ rule.proxy }}</div>
+                <span class="icon ctl-icon" :title="labels.edit()" @click.stop="editRule(rule)">edit</span>
                 <span class="icon ctl-icon" @click.stop="moveItem(true, rule, index)">north</span
                 ><span class="icon ctl-icon" @click.stop="moveItem(false, rule, index)">south</span
                 ><span class="icon ctl-icon" @click.stop="removeItem(rule, index)">delete</span>
@@ -54,6 +68,8 @@
     <rule-alter-view
         v-if="showAlterModel"
         :profile-name="profileName"
+        :branch-names="Object.keys(branchData)"
+        :selected-rule="editingRule"
         @close="showAlterModel = false"
         @done="inputDone"
     />

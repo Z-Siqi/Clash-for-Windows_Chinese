@@ -11,7 +11,10 @@
 
 .main-tun-settings-view .content[data-v-b6dface2] {
   border-radius: 3px;
-  width: 600px;
+  width: min(600px, calc(100% - 24px));
+  max-height: calc(100% - 24px);
+  display: flex;
+  flex-direction: column;
   position: absolute;
   top: 50%;
   left: 50%;
@@ -28,7 +31,18 @@
 
 .main-tun-settings-view .content .pannel[data-v-b6dface2] {
   display: flex;
-  height: 100%;
+  min-height: 0;
+  max-height: min(430px, calc(100vh - 175px));
+}
+
+.main-tun-settings-view .content .tun-error[data-v-b6dface2] {
+  flex-shrink: 0;
+  max-height: 6em;
+  overflow-y: auto;
+  color: var(--error-c, #db554a);
+  margin-top: 6px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
 }
 
 .main-tun-settings-view .content .pannel .left[data-v-b6dface2] {
@@ -59,7 +73,9 @@
 }
 
 .main-tun-settings-view .content .pannel .left .flex[data-v-b6dface2] {
-  height: 30px;
+  min-height: 30px;
+  flex-wrap: wrap;
+  gap: 4px 8px;
   align-items: center;
   justify-content: space-between;
   display: flex;
@@ -71,6 +87,16 @@
   outline: none;
   border-radius: 3px;
   height: 25px;
+}
+
+.main-tun-settings-view[data-v-b6dface2] .main-select-view .item {
+  color: var(--fgc);
+  background-color: var(--mbgc);
+}
+
+.main-tun-settings-view[data-v-b6dface2] .main-select-view .item-selected {
+  color: #fff;
+  background-color: #126580;
 }
 
 .main-tun-settings-view .content .pannel .right[data-v-b6dface2] {
@@ -114,6 +140,7 @@
 
 .main-tun-settings-view .content .btns[data-v-b6dface2] {
   display: flex;
+  flex-shrink: 0;
   gap: 4px;
 }
 
@@ -134,7 +161,7 @@
 
 .main-tun-settings-view .content .btns .btn[data-v-b6dface2] {
   flex-grow: 3;
-  background-color: #41b883;
+  background-color: #197651;
   color: #fff;
   height: 30px;
   margin-top: 10px;

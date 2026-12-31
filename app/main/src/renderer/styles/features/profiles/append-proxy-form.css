@@ -1,92 +1,153 @@
 /* profiles/append-proxy-view: Append-proxy form inputs, cipher/type grids, and dialog buttons */
 
-input[data-v-f638b328] {
-  margin: 5px 0;
-  font-size: 1.1em;
-  padding: 0 5px;
-}
-
-input[type='radio'][data-v-f638b328] {
-  height: 20px;
-  width: 20px;
-  vertical-align: middle;
-  margin-right: 5px;
-}
-
-input[type='checkbox'][data-v-f638b328] {
-  width: 20px;
-  height: 20px;
-  vertical-align: middle;
-  margin-right: 5px;
-}
-
-label[data-v-f638b328] {
-  font-size: 1.1em;
-  vertical-align: middle;
-}
-
-input[data-v-f638b328]:focus {
-  outline: none;
-}
-
-.input-view[data-v-f638b328] {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-}
-
-.cipher-list[data-v-f638b328] {
+.option-grid[data-v-f638b328] {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 18px;
+  align-items: end;
 }
 
-.ss-list[data-v-f638b328] {
+@media (max-width: 680px) {
+  .option-grid[data-v-f638b328] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.option-keys[data-v-f638b328] {
+  align-items: start;
+  margin-top: 18px;
+}
+
+.option-control[data-v-f638b328] {
   display: flex;
   flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
 }
 
-.vmess-list[data-v-f638b328] {
+.option-keys .option-control > span:first-child[data-v-f638b328] {
+  font: 13px/1.5 monospace;
+}
+
+.required-mark[data-v-f638b328] {
+  color: var(--field-error);
+  font: bold 16px/1 sans-serif;
+}
+
+.form-help[data-v-f638b328], .choice-mark[data-v-f638b328] {
+  line-height: 1.5;
+  font-size: 13px;
+}
+
+.form-help[data-v-f638b328] {
+  opacity: .78;
+}
+
+p.form-help[data-v-f638b328] {
+  margin-bottom: 14px;
+}
+
+.choice-mark[data-v-f638b328] {
+  font-family: sans-serif;
+  color: var(--field-focus);
+  margin-left: 5px;
+}
+
+.icon-option[data-v-f638b328] {
+  grid-column: 1 / -1;
+}
+
+.icon-hint[data-v-f638b328] {
   display: flex;
-  flex-direction: column;
+  gap: 6px;
+  align-items: center;
 }
 
-.proxy-type-list[data-v-f638b328] {
-  display: flex;
-  justify-content: flex-start;
+.preview-emoji[data-v-f638b328] {
+  font-size: 18px;
 }
 
-.group-type-list[data-v-f638b328] {
-  display: flex;
-  justify-content: flex-start;
+.option-control input[data-v-f638b328], select[data-v-f638b328], textarea[data-v-f638b328] {
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+  font-size: 14px;
+  padding: 5px 8px;
+  margin: 0;
+  border: 1px solid var(--bc);
+  border-radius: 5px;
+  background: var(--bgc);
+  color: var(--fgc);
+  scroll-margin: 32px 0 12px;
 }
 
-.group-type-list > div[data-v-f638b328] {
-  margin-right: 30px;
+textarea[data-v-f638b328] {
+  min-height: 76px;
+  font-family: monospace;
+  resize: vertical;
 }
 
-.proxy-type-list > div[data-v-f638b328] {
-  margin-right: 30px;
+.checkbox-control[data-v-f638b328] {
+  min-height: 34px;
+  flex-direction: row-reverse;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
 }
 
-.btns[data-v-f638b328] {
-  margin-top: 20px;
-  display: flex;
-  justify-content: space-around;
+.option-control input[type='checkbox'][data-v-f638b328] {
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
+
+.option-control :is(input, textarea)[data-v-f638b328]::placeholder {
+  color: color-mix(in srgb, var(--fgc) 62%, var(--bgc));
+}
+
+.option-control :focus[data-v-f638b328], button[data-v-f638b328]:focus-visible {
+  outline: 2px solid var(--field-focus);
+  outline-offset: 1px;
+}
+
+.option-control :is(input,select,textarea)[aria-invalid='true'][data-v-f638b328] {
+  border-color: var(--field-error);
+  outline: 1px solid var(--field-error);
+  outline-offset: 0;
+}
+
+.option-control [aria-invalid='true'][data-v-f638b328]:focus {
+  outline-width: 2px;
+  outline-offset: 1px;
+}
+
+.more-options[data-v-f638b328] {
+  margin-top: 16px;
+  color: var(--field-focus);
+  font-size: 14px;
+  font-weight: 600;
 }
 
 .btn[data-v-f638b328] {
-  padding: 5px 10px;
-  font-size: 1.1em;
-  text-align: center;
-  width: 100px;
-  border-radius: 4px;
+  padding: 6px 14px;
+  min-width: 90px;
+  font-size: 14px;
+  border-radius: 5px;
 }
 
 .cancel[data-v-f638b328] {
-  background-color: #c0c0c0c0;
+  color: var(--fgc);
+  border: 1px solid var(--bc);
+  background-color: var(--bgc);
 }
 
 .confirm[data-v-f638b328] {
   background-color: #375df3;
   color: #fff;
+}
+
+.btn[data-v-f638b328]:hover {
+  filter: brightness(.92);
 }

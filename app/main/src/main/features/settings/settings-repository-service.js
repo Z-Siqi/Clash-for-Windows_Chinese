@@ -1,8 +1,10 @@
 // @ts-check
 "use strict";
 
+const { logRetentionDays } = require("../../../shared/core/storage/log-retention");
+
 /** @typedef {import("../../../shared/features/settings/settings-repository").SettingsRepository} SettingsRepository */
-/** @typedef {{fs:typeof import("node:fs"),path:typeof import("node:path"),platform:NodeJS.Platform,allowedHomes:string[],repository:SettingsRepository}} SettingsServiceDependencies */
+/** @typedef {{fs:typeof import("node:fs"),path:typeof import("node:path"),platform:NodeJS.Platform,allowedHomes:string[],repository:SettingsRepository,onLogRetention?:(home:string,days:number)=>void}} SettingsServiceDependencies */
 
 /** Owns the settings data-directory boundary and asynchronous repository operations. */
 class SettingsRepositoryService {
@@ -68,15 +70,23 @@ class SettingsRepositoryService {
                 throw Error("Invalid settings read condition");
             /** @type {unknown} */
             let language;
+            let fallback = false;
             const settings = await this.dependencies.repository.loadAsync(
                 home,
                 (value) => {
                     language = value;
                 },
                 requireReadable,
-                observe
+                observe,
+                () => {
+                    fallback = true;
+                }
             );
             this.#rememberDnsReset(home, settings);
+            // Never shorten retention on a recovery read or on defaults
+            // returned for a damaged or temporarily unreadable preferences file.
+            if (!requireReadable && !fallback)
+                this.dependencies.onLogRetention?.(home, logRetentionDays(settings.logRetentionDays));
             return { settings, language };
         }
         if (!request.settings || typeof request.settings !== "object" || Array.isArray(request.settings))
@@ -84,8 +94,11 @@ class SettingsRepositoryService {
         const { createOnly } = request;
         if (createOnly !== undefined && typeof createOnly !== "boolean")
             throw Error("Invalid settings write condition");
-        await this.dependencies.repository.saveAsync(home, request.settings, createOnly);
-        this.#rememberDnsReset(home, /** @type {Record<string,unknown>} */ (request.settings));
+        const settings = /** @type {Record<string,unknown>} */ (request.settings);
+        const days = logRetentionDays(settings.logRetentionDays);
+        await this.dependencies.repository.saveAsync(home, settings, createOnly);
+        this.#rememberDnsReset(home, settings);
+        this.dependencies.onLogRetention?.(home, days);
         return undefined;
     }
 }

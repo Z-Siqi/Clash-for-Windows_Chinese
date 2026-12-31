@@ -1,10 +1,13 @@
 // @ts-check
 "use strict";
 
+const { parseProfileYaml } = require("../../../shared/core/clash-core/profile-yaml");
+const { editProfileSource } = require("./profile-source");
+
 /** @typedef {Record<string, unknown>} ProfileDocument */
 /** @typedef {{profilesPath: string, profileName: string}} DocumentView */
-/** @typedef {{readProfile: (folder: string, name: string) => Promise<string> | string, writeProfile: (folder: string, name: string, source: string,editor?:"editor") => Promise<unknown> | unknown}} DocumentRepository */
-/** @typedef {{repository: DocumentRepository, codec: {parse: (source: string) => unknown, stringify: (document: ProfileDocument) => string}}} DocumentDependencies */
+/** @typedef {{readProfile: (folder: string, name: string) => Promise<string> | string, writeProfile: (folder: string, name: string, source: string,editor?:"editor",expectedSource?:string) => Promise<unknown> | unknown}} DocumentRepository */
+/** @typedef {{repository: DocumentRepository, codec: typeof import("yaml")}} DocumentDependencies */
 /** @typedef {{active: boolean, read: number}} DocumentLifetime */
 /** @typedef {{folder: string, name: string, current: () => boolean}} DocumentOperation */
 
@@ -17,7 +20,7 @@ class ProfileDocumentSession {
     #codec;
     /** @type {WeakMap<DocumentView, DocumentLifetime>} */
     #lifetimes = new WeakMap();
-    /** @type {WeakMap<DocumentView, DocumentOperation>} */
+    /** @type {WeakMap<DocumentView, DocumentOperation & {source:string}>} */
     #loaded = new WeakMap();
     /** @type {Map<string, Promise<boolean>>} */
     #writes;
@@ -64,7 +67,7 @@ class ProfileDocumentSession {
     }
     /** @param {string} source @returns {ProfileDocument} */
     #parse(source) {
-        const document = this.#codec.parse(source);
+        const document = parseProfileYaml(this.#codec, source);
         if (!document || typeof document !== "object" || Array.isArray(document))
             throw Error("Profile must contain a YAML mapping");
         return /** @type {ProfileDocument} */ (document);
@@ -95,7 +98,7 @@ class ProfileDocumentSession {
             const source = await this.#repository.readProfile(operation.folder, operation.name);
             if (!current()) return null;
             const document = this.#parse(source);
-            this.#loaded.set(view, operation);
+            this.#loaded.set(view, { ...operation, source });
             return document;
         } catch (error) {
             if (!current()) return null;
@@ -118,11 +121,13 @@ class ProfileDocumentSession {
     /** @param {DocumentView} view @param {ProfileDocument} document */
     async write(view, document) {
         const operation = this.capture(view);
-        if (!this.isLoaded(view)) return Promise.resolve(false);
+        const loaded = this.#loaded.get(view);
+        if (!loaded?.current()) return false;
         // Capture text at the Save click, before later edits mutate the form.
-        const source = this.#codec.stringify(document);
+        const source = editProfileSource(this.#codec, loaded.source, document);
         return this.#enqueue(operation, async () => {
-            await this.#repository.writeProfile(operation.folder, operation.name, source, "editor");
+            await this.#repository.writeProfile(operation.folder, operation.name, source, "editor", loaded.source);
+            loaded.source = source;
             return operation.current();
         });
     }
@@ -134,8 +139,8 @@ class ProfileDocumentSession {
             if (!operation.current()) return false;
             const document = this.#parse(source);
             change(document);
-            const output = this.#codec.stringify(document);
-            await this.#repository.writeProfile(operation.folder, operation.name, output, "editor");
+            const output = editProfileSource(this.#codec, source, document);
+            await this.#repository.writeProfile(operation.folder, operation.name, output, "editor", source);
             return operation.current();
         });
     }

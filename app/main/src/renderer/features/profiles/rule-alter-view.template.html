@@ -4,13 +4,25 @@
             <div class="modal-wrapper">
                 <div class="modal-container" @mousedown.stop>
                     <div class="model-title">
-                        <div>{{ labels.createNewRule() }}</div>
+                        <div>{{ selectedRule ? labels.edit() : labels.createNewRule() }}</div>
                         <div class="rule-floating-btns">
-                            <div class="rule-floating-ok" @click="inputDone">{{ labels.add() }}</div>
+                            <div class="rule-floating-ok" @click="inputDone">
+                                {{ selectedRule ? labels.save() : labels.add() }}
+                            </div>
                             <div class="rule-floating-cancel" @click="$emit('close')">{{ labels.cancel() }}</div>
                         </div>
                     </div>
+                    <code class="rule-preview">{{ preview }}</code>
+                    <div v-if="invalid" role="alert">{{ labels.invalidRule() }}</div>
                     <div class="scroll-view">
+                        <div class="rule-section-title">{{ labels.type() }}</div>
+                        <select
+                            :value="selectedType"
+                            :aria-label="labels.type()"
+                            @change="chooseType($event.target.value)"
+                        >
+                            <option v-for="kind in ruleTypes" :key="kind" :value="kind">{{ kind }}</option>
+                        </select>
                         <div v-if="selectedType !== 'MATCH'" class="rule-section-title">{{ labels.content() }}</div>
                         <div>
                             <input
@@ -18,22 +30,41 @@
                                 id="rule-content"
                                 v-model="content"
                                 type="text"
-                                :placeholder="labels.eg() + 'google.com'"
+                                :placeholder="labels.eg() + ruleExample(selectedType)"
+                                :list="selectedType === 'RULE-SET' ? 'local-rule-sets' : undefined"
                             />
+                            <datalist id="local-rule-sets">
+                                <option v-for="name in ruleSets" :key="name" :value="name"></option>
+                            </datalist>
                         </div>
-                        <div class="rule-section-title">{{ labels.type() }}</div>
-                        <div class="rule-type-group">
-                            <div
-                                v-for="(ruleType, index) in ruleTypes"
-                                :key="index"
-                                class="rule-type-item"
-                                :class="{ 'rule-type-selected': ruleType === selectedType }"
-                                @click="selectedType = ruleType"
-                            >
-                                {{ ruleType }}
-                            </div>
+                        <div v-if="logical" class="rule-condition">
+                            <select v-model="conditionType" :aria-label="labels.condition()">
+                                <option v-for="kind in conditionTypes" :key="kind">{{ kind }}</option>
+                            </select>
+                            <input
+                                v-model="conditionValue"
+                                :placeholder="ruleExample(conditionType)"
+                                @keydown.enter="addCondition"
+                            />
+                            <button @click="addCondition">+ {{ labels.condition() }}</button>
                         </div>
-                        <div class="rule-section-title">{{ labels.proxyPolicy() }}</div>
+                        <label v-if="hasParams || params">
+                            <div class="rule-section-title">{{ labels.ruleOptions() }}</div>
+                            <input v-model="params" placeholder="no-resolve" list="rule-options" />
+                            <datalist id="rule-options">
+                                <option value="no-resolve"></option>
+                                <option value="src"></option>
+                            </datalist>
+                        </label>
+                        <div class="rule-section-title">
+                            {{ selectedType === 'SUB-RULE' ? labels.subRule() : labels.proxyPolicy() }}
+                        </div>
+                        <input
+                            v-if="selectedType !== 'SUB-RULE'"
+                            v-model="selectedGroup"
+                            :placeholder="labels.proxyPolicy()"
+                        />
+                        <div v-else-if="!branchNames.length">{{ labels.newSubRule() }}</div>
                         <div class="rule-proxy-group">
                             <div
                                 v-for="(proxyGroup, index) in proxyGroups"

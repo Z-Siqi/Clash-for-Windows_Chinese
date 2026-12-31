@@ -35,6 +35,7 @@
 @import "./features/connections/connections-page.css";
 @import "./features/connections/connection-info.css";
 @import "./features/clash-core/general-page.css";
+@import "./features/clash-core/mihomo-runtime.css";
 @import "./features/clash-core/error-view.css";
 @import "./features/clash-core/interfaces-view.css";
 @import "./features/clash-core/reset-dns-settings.css";

@@ -56,6 +56,76 @@ test("node selection cannot bypass the active core/profile operation guard", asy
     assert.deepEqual(effects, []);
 });
 
+test("the proxy page respects hidden groups, automatic selection support and the release operation", async () => {
+    const { vm, page, effects, owner } = fixture();
+    const groups = {
+        visible: { type: "Selector", now: "a", all: ["a", "b"] },
+        hidden: { type: "Selector", hidden: true, now: "a", all: ["a"] },
+        automatic: { type: "URLTest", fixed: "", now: "a", all: ["a", "b"] },
+        balance: { type: "LoadBalance", all: ["a", "b"] },
+        a: { type: "Direct" },
+        b: { type: "Reject" }
+    };
+    vm.currentMode = "rule";
+    vm.settings = { proxyCore: "mihomo", hideUnselectableGroup: true };
+    owner.persistSelectedProxy = (...args) => effects.push(args);
+    vm.clashApi.getProxies = async () => ({ data: { proxies: groups } });
+    vm.clashApi.selectProxy = async (group, name) => {
+        groups[group].fixed = name;
+        return { status: 204 };
+    };
+    vm.clashApi.unpinProxy = async (group) => {
+        groups[group].fixed = "";
+        effects.push(["release", group]);
+        return { status: 204 };
+    };
+    await vm.fetchData();
+    const shown = () => page.computed.proxyInMode.call(vm).map((group) => group.name);
+    assert.deepEqual(shown(), ["visible", "automatic"]);
+    await vm.switchProxy("automatic", "b");
+    assert.equal(vm.proxies.find((group) => group.name === "automatic").data.fixed, "b");
+    assert.equal(vm.proxies.find((group) => group.name === "automatic").data.now, "a");
+    await vm.switchProxy("automatic", null);
+    assert.equal(vm.proxies.find((group) => group.name === "automatic").data.fixed, "");
+    for (const group of ["hidden", "balance"]) assert.equal(await vm.switchProxy(group, "a"), false);
+    assert.equal(await vm.switchProxy("visible", null), false);
+    vm.settings.proxyCore = "clash";
+    assert.deepEqual(shown(), ["visible"]);
+    assert.equal(await vm.switchProxy("automatic", "a"), false);
+    assert.deepEqual(effects, [
+        ["automatic", "b"],
+        "disconnect",
+        ["release", "automatic"],
+        ["automatic", ""],
+        "disconnect"
+    ]);
+});
+
+test("group icon sources only accept bounded image data or explicitly allowed HTTPS", () => {
+    const { groupIcon, describeGroupIcon } = require("../../main/src/renderer/core/ui/group-icon");
+    const url = "https://icons.example/group.png";
+    assert.equal(groupIcon(url), undefined);
+    assert.equal(groupIcon(url, true), url);
+    assert.equal(groupIcon("data:image/png;base64,YQ=="), "data:image/png;base64,YQ==");
+    assert.deepEqual(describeGroupIcon(url, "true"), { issue: "disabled" });
+    for (const emoji of ["🌍", "🇯🇵", "👩🏿‍💻", "🛡️"]) assert.deepEqual(describeGroupIcon(emoji), { emoji });
+    for (const value of [
+        "file:///missing",
+        "http://example.org/x",
+        "data:text/html,hi",
+        "https://user@localhost/icon",
+        "data:image/svg+xml;base64,YQ==",
+        "data:image/png;base64," + "A".repeat(262144),
+        url + "?q=" + "a".repeat(4096),
+        "icons/local.png",
+        "🌍<b>test</b>",
+        "⚡⚡"
+    ]) {
+        assert.equal(groupIcon(value, true), undefined);
+        assert.deepEqual(describeGroupIcon(value, true), { issue: "unsupported" });
+    }
+});
+
 test("an obsolete node selection cannot persist into a newly fetched profile", async () => {
     const { vm, effects } = fixture();
     let finish;
@@ -193,9 +263,60 @@ test("failed selections release their group queue and queued choices cannot cros
     assert.equal(vm.proxies[0].data.now, "current");
 });
 
+test("an old automatic group snapshot cannot cross a payload replacement with an unchanged refresh counter", async () => {
+    const { vm } = fixture();
+    await vm.fetchData();
+    let finish;
+    vm.clashApi.getProxies = () =>
+        new Promise((resolve) => {
+            finish = resolve;
+        });
+    const work = vm.fetchData();
+    vm.currentProfilePayload = {};
+    finish({ data: { proxies: { Auto: { type: "URLTest", now: "stale", fixed: "stale", all: ["stale"] } } } });
+    await work;
+    assert.equal(vm.proxies[0].data.now, "old");
+    assert.equal(vm.proxies[0].data.fixed, undefined);
+});
+
+test("unconfirmed proxy snapshots retire a pin even without a current node or an available controller", async () => {
+    for (const reason of ["offline", "not-ready", "legacy"]) {
+        const { vm, effects } = fixture();
+        vm.settings.proxyCore = "mihomo";
+        const online = async () => ({
+            data: {
+                proxies: {
+                    Auto: { type: "Fallback", all: ["a", "b"], fixed: "b", now: reason === "not-ready" ? "a" : "" }
+                }
+            }
+        });
+        vm.clashApi.getProxies = online;
+        await vm.fetchData();
+        assert.equal(vm.proxies[0].data.fixed, "b");
+        assert.equal(vm.canPin(vm.proxies[0]), true);
+        if (reason === "legacy") vm.settings.proxyCore = "clash";
+        vm.clashApi.getProxies = async () => {
+            throw Error("offline");
+        };
+        if (reason === "not-ready") vm.clashApi.isReady = () => false;
+        await vm.fetchData();
+        assert.equal(vm.proxies[0].data.fixed, undefined, reason);
+        assert.equal(vm.proxies[0].data.now, undefined, reason);
+        assert.equal(vm.proxies[0].data.all.length, 2);
+        assert.equal(vm.canPin(vm.proxies[0]), false);
+        assert.equal(await vm.switchProxy("Auto", null), false);
+        assert.deepEqual(effects, []);
+        vm.clashApi.isReady = () => true;
+        vm.clashApi.getProxies = online;
+        await vm.fetchData();
+        assert.equal(vm.canPin(vm.proxies[0]), reason !== "legacy");
+        assert.equal(vm.proxyReadFailed, false);
+    }
+});
+
 test("a late proxy read failure cannot clear a newer selection, controller or page", async () => {
-    for (const reason of ["newer", "selected", "controller", "profile", "left"]) {
-        const { vm, page } = fixture();
+    for (const reason of ["newer", "selected", "controller", "profile", "left", "restarted", "applied"]) {
+        const { vm, page, owner } = fixture();
         await vm.fetchData();
         let fail;
         const read = vm.clashApi.getProxies;
@@ -208,6 +329,8 @@ test("a late proxy read failure cannot clear a newer selection, controller or pa
         if (reason === "newer") await vm.fetchData();
         if (reason === "selected") await vm.switchProxy("Auto", "new");
         if (reason === "controller") vm.clashApi = { ...vm.clashApi };
+        if (reason === "restarted") owner.coreRunRevision = 1;
+        if (reason === "applied") owner.profileApplyRevision = 1;
         if (reason === "profile") vm.currentProfilePayload = {};
         if (reason === "left") page.beforeRouteLeave.call(vm, {}, {}, () => {});
         fail(Error("synthetic rejection"));

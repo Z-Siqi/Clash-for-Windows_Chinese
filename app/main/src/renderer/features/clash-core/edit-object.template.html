@@ -3,13 +3,22 @@
         <div class="max-w-[120px] text-ellipsis overflow-hidden whitespace-normal flex-shrink-0" :title="key">
             {{ key }}
         </div>
-        <span>:</span
-        ><input
+        <span>:</span>
+        <EditList
+            v-if="multiple || Array.isArray(value)"
+            class="flex-1 min-w-0"
+            :list="Array.isArray(value) ? value : [value]"
+            :disabled="disabled"
+            :place-holder="valuePlaceHolder"
+            @changed="handleChangeValue($event, key)"
+        />
+        <input
+            v-else
             type="text"
             :disabled="disabled"
             :placeholder="valuePlaceHolder"
             :value="value"
-            @input="handleChangeValue($event, key)"
+            @input="handleChangeValue($event.target.value, key)"
         />
         <div v-if="!disabled" class="btn btn-remove clickable flex-shrink-0" @click="handleRemoveItem(key)">
             <span class="icon text-white">remove</span>

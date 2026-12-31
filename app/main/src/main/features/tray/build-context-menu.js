@@ -2,19 +2,24 @@
 "use strict";
 
 const { IPC_CHANNELS } = require("../../../shared/core/ipc/contracts");
-const { supportsScriptMode } = require("../../../shared/core/clash-core/core-capabilities");
+const {
+    supportsScriptMode,
+    selectableGroup,
+    selectableMember,
+    canPinGroup
+} = require("../../../shared/core/clash-core/core-capabilities");
 const { proxyMenuEntries } = require("./proxy-operation-progress");
 const { TrayMenuLabels, buildMoreItems } = require("./tray-menu-items");
 
 /** @typedef {import('./tray-menu-items').TrayMenuState} TrayMenuState */
 /** @typedef {import('./tray-menu-items').TrayTemplateItem} TrayTemplateItem */
 /** @typedef {import('./tray-menu-items').TrayMenuActions} TrayMenuActions */
-/** @typedef {{type?:string,all?:string[],now?:string,alive?:boolean}} ProxyDescription */
+/** @typedef {{type?:string,all?:string[],now?:string,alive?:boolean,fixed?:string,hidden?:boolean}} ProxyDescription */
 /**
  * @typedef {{getProxies:()=>Promise<{data?:{proxies?:Record<string,ProxyDescription>}}>,
  * getProxyProviders:(options:{timeout:number})=>Promise<{data?:{providers?:Record<string,{proxies?:{name:string,
  * alive?:boolean}[]}>}}>,selectProxy:(group:string,node:string)=>Promise<{status:number}>,
- * closeConnections:()=>unknown}} TrayClashApi
+ * unpinProxy:(group:string)=>Promise<{status:number}>,closeConnections:()=>unknown}} TrayClashApi
  */
 /**
  * @typedef {{state:TrayMenuState,isLinux:()=>boolean,clashApi:TrayClashApi,
@@ -149,25 +154,38 @@ class TrayContextMenuBuilder {
         const proxies = (decoration.proxies = response.data?.proxies || {});
         const ranks = new Map((proxies.GLOBAL?.all || []).map((name, index) => [name, index]));
         return Object.entries(proxies)
-            .filter(([, proxy]) => proxy.type === "Selector")
+            .filter(([, proxy]) => selectableGroup(state.coreType, proxy))
             .sort(([left], [right]) => (ranks.get(left) ?? -1) - (ranks.get(right) ?? -1))
-            .map(([name, proxy], groupIndex) => ({
-                label: name,
-                submenu: (proxy.all || []).map((proxyName, proxyIndex) => {
-                    /** @type {TrayTemplateItem} */
-                    const item = {
-                        id: `tray-proxy-${menuId}-${groupIndex}-${proxyIndex}`,
-                        label: proxyName,
+            .map(([name, proxy], groupIndex) => {
+                const automatic = canPinGroup(state.coreType, proxy);
+                const submenu = (proxy.all || [])
+                    .filter((member) => selectableMember(name, member))
+                    .map((proxyName, proxyIndex) => {
+                        /** @type {TrayTemplateItem} */
+                        const item = {
+                            id: `tray-proxy-${menuId}-${groupIndex}-${proxyIndex}`,
+                            label: proxyName,
+                            type: "radio",
+                            checked: proxyName === (automatic ? proxy.fixed : proxy.now),
+                            enabled: state.isReady && !state.proxyBusy,
+                            icon: this.healthIcon(decoration, proxyName),
+                            click: () =>
+                                selectionRevision === state.selectionRevision && this.selectProxy(name, proxyName)
+                        };
+                        decoration.items.push(item);
+                        return item;
+                    });
+                if (automatic)
+                    submenu.unshift({
+                        id: `tray-proxy-${menuId}-${groupIndex}-auto`,
+                        label: this.labels.text("proxyAutomatic"),
                         type: "radio",
-                        checked: proxyName === proxy.now,
+                        checked: !proxy.fixed,
                         enabled: state.isReady && !state.proxyBusy,
-                        icon: this.healthIcon(decoration, proxyName),
-                        click: () => selectionRevision === state.selectionRevision && this.selectProxy(name, proxyName)
-                    };
-                    decoration.items.push(item);
-                    return item;
-                })
-            }));
+                        click: () => selectionRevision === state.selectionRevision && this.selectProxy(name, null)
+                    });
+                return { label: name, submenu };
+            });
     }
     /** @param {MenuHealth} decoration */
     async updateHealth(decoration) {
@@ -184,16 +202,19 @@ class TrayContextMenuBuilder {
         const alive = decoration.health.has(name) ? decoration.health.get(name) : decoration.proxies[name]?.alive;
         return alive === true ? this.onlineIcon : alive === false ? this.offlineIcon : null;
     }
-    /** @param {string} groupName @param {string} proxyName */
+    /** @param {string} groupName @param {string|null} proxyName */
     async selectProxy(groupName, proxyName) {
         const { state, clashApi, actions } = this.dependencies;
         const revision = state.selectionRevision;
         const current = () => state.isReady && !state.proxyBusy && revision === state.selectionRevision;
-        if (!current()) return;
+        if (!current() || !selectableMember(groupName, proxyName)) return;
         // A second menu can open before the previous choice has reached Core.
         const select = async () => {
             if (!current()) return;
-            const response = await clashApi.selectProxy(groupName, proxyName);
+            const response =
+                proxyName === null
+                    ? await clashApi.unpinProxy(groupName)
+                    : await clashApi.selectProxy(groupName, proxyName);
             if (response.status !== 204 || !current()) return;
             actions.sendRenderer(IPC_CHANNELS.PERSIST_SELECTED_PROXY, groupName, proxyName);
             actions.sendRenderer(IPC_CHANNELS.BREAK_CONNECTIONS, groupName);

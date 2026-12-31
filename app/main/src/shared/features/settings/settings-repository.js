@@ -45,8 +45,8 @@ class SettingsRepository {
             }
         }
     }
-    /** @param {string} clashPath @param {import("./load-settings").ProfileLanguageObserver} [onProfileLanguage] @param {boolean} [requireReadable] @param {()=>CreationScope} [observe] */
-    async loadAsync(clashPath, onProfileLanguage, requireReadable, observe) {
+    /** @param {string} clashPath @param {import("./load-settings").ProfileLanguageObserver} [onProfileLanguage] @param {boolean} [requireReadable] @param {()=>CreationScope} [observe] @param {()=>void} [onFallback] */
+    async loadAsync(clashPath, onProfileLanguage, requireReadable, observe, onFallback) {
         const directory = this.#dependencies.path.resolve(clashPath);
         await this.#pending.get(directory);
         const observed = this.#creationState.get(directory);
@@ -95,7 +95,8 @@ class SettingsRepository {
                     // A normal reload may still use defaults for a verified empty
                     // directory, never for an unreadable file that appeared there.
                     return !requireReadable;
-                }
+                },
+                onFallback
             );
             confirmed = reload;
             return value;

@@ -73,7 +73,7 @@ function createRendererPages({ Vuex, modifyState, runtime, components, version }
     } = runtime;
 
     const mixinPreparation = new MixinPreparation({
-        parseYaml: yaml.parse,
+        yaml,
         validateCode: runtime.validateMixinCode,
         persist: (obj) => store.dispatch("PATCH_SETTINGS", { obj })
     });
@@ -145,6 +145,8 @@ function createRendererPages({ Vuex, modifyState, runtime, components, version }
         ) =>
             refreshProfile(vm, {
                 ...dependencies,
+                path,
+                clashPath: store.state.app.clashPath,
                 onProfileApplied: () => store.commit("ADD_PROFILE_REFRESH_TIMES", { times: 1 })
             }),
         profileNetworkEffects: runtime.profileNetworkEffects,
@@ -257,6 +259,7 @@ function createRendererPages({ Vuex, modifyState, runtime, components, version }
         moment,
         connectedStatus: connectionStatus.CONNECTED,
         providerFiles: runtime.providerFiles,
+        path,
         onProxyProviderUpdated: () => store.commit("ADD_PROXY_REFRESH_TIMES", { times: 1 }),
         Hint: components.Hint
     });
@@ -295,6 +298,7 @@ function createRendererPages({ Vuex, modifyState, runtime, components, version }
         profileFiles: runtime.profilesRepository
     });
     const RuleEditor = createRuleEditor({
+        platform: runtime.processObject.platform,
         defineComponent,
         Vuex,
         getLanguage: language,

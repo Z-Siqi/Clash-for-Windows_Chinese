@@ -44,7 +44,7 @@ test("default YAML and JavaScript preparation validates a draft and awaits durab
             patchSettings: (obj) => controller.run(context, "patch", { obj })
         });
         const preparer = new MixinPreparation({
-            parseYaml: yaml.parse,
+            yaml,
             validateCode: async (source) => {
                 validated.push(source);
             },
@@ -72,11 +72,32 @@ test("default YAML and JavaScript preparation validates a draft and awaits durab
     }
 });
 
+test("enabling a large YAML Mixin uses the same bounded alias policy as profile application", async () => {
+    const prepare = new MixinPreparation({ yaml, persist: async () => assert.fail("must not rewrite user text") });
+    const mixinText = [
+        "defaults: &group {type: select, include-all: true}",
+        "mixin:",
+        "  proxy-groups:",
+        ...Array.from({ length: 150 }, (_, i) => "    - {<<: *group, name: g" + i + "}")
+    ].join("\n");
+    assert.equal((await prepare.prepare({ mixinType: 0, mixinText })).mixinText, mixinText);
+    await assert.rejects(
+        prepare.prepare({
+            mixinType: 0,
+            mixinText: mixinText.replace(
+                "defaults: &group {type:",
+                "base: &base {hidden: true}\ndefaults: &group {<<: *base, type:"
+            )
+        }),
+        /alias count/i
+    );
+});
+
 test("explicit Mixin text is preserved and invalid or rejected preparation cannot publish defaults", async () => {
     const writes = [];
     const preferences = { mixinType: 0, mixinText: "mixin: {}\n" };
     const preparer = new MixinPreparation({
-        parseYaml: yaml.parse,
+        yaml,
         validateCode: async () => {},
         persist: async (patch) => writes.push(patch)
     });
@@ -87,7 +108,7 @@ test("explicit Mixin text is preserved and invalid or rejected preparation canno
     assert.deepEqual(writes, []);
     const missing = { mixinType: 0, mixinText: "" };
     const failing = new MixinPreparation({
-        parseYaml: yaml.parse,
+        yaml,
         validateCode: async () => {},
         persist: async () => {
             throw Error("synthetic denied settings write");

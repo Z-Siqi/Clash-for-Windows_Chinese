@@ -8,7 +8,7 @@ const { readBoundedTextAsync } = require("../../core/storage/read-bounded-text")
 
 /** @typedef {import('../../../shared/features/profiles/profiles-repository').ProfileList} ProfileList */
 /** @typedef {import('../../core/native/authorized-ipc').MainIpcEvent & {sender:import('./profile-file-watchers').WatchSender & import('../../core/native/dashboard-document-lifetime').DocumentOwner & {mainFrame:unknown}}} ProfileEvent */
-/** @typedef {{home:string,profilesPath:string,time:string,source?:string,sourceTime?:string,editId?:number,review?:true|string}} ProfileFileRequest */
+/** @typedef {{home:string,profilesPath:string,time:string,source?:string,sourceTime?:string,editId?:number,review?:true|string,expectedDigest?:string}} ProfileFileRequest */
 /** @typedef {{stat:import("node:fs").BigIntStats,digest:string}} PublishedDownload */
 /**
  * @typedef {{fs:typeof import('node:fs'),path:typeof import('node:path'),
@@ -304,7 +304,7 @@ class ProfileFilesService {
     #profileContent(operation, request, assertCurrent, sender) {
         const { fs, path, directories, profiles } = this.dependencies;
         const source = operation === "write-profile" ? this.#source(request.source) : undefined;
-        const { editId } = request;
+        const { editId, expectedDigest } = request;
         if (editId !== undefined && (source === undefined || !Number.isSafeInteger(editId) || editId < 1))
             throw Error("Invalid profile edit");
         return this.#content.run(async () => {
@@ -355,6 +355,25 @@ class ProfileFilesService {
                         path,
                         file,
                         content: source,
+                        // Compare after flushing the temporary file and before publishing
+                        // it. A subscription or a second editor may have saved meanwhile.
+                        verifyTarget:
+                            expectedDigest === undefined
+                                ? undefined
+                                : async () => {
+                                      assertCurrent();
+                                      const target = await this.#contentTarget(folder, request.time);
+                                      if (target.key !== key) throw Error("Profile target changed");
+                                      const current = await this.#reviewFile(file, true, assertCurrent);
+                                      if (
+                                          !current ||
+                                          !("source" in current) ||
+                                          typeof current.source !== "string" ||
+                                          (await profileSourceDigest(current.source)) !== expectedDigest
+                                      )
+                                          throw Error("Profile changed during editing");
+                                      assertCurrent();
+                                  },
                         onPublishing:
                             editId !== undefined && digest
                                 ? (stat) => {
@@ -378,6 +397,13 @@ class ProfileFilesService {
     async execute(event, operation, request) {
         const assertCurrent = this.#request(event);
         const { review } = request;
+        if (
+            request.expectedDigest !== undefined &&
+            (operation !== "write-profile" ||
+                typeof request.expectedDigest !== "string" ||
+                !/^[0-9a-f]{64}$/.test(request.expectedDigest))
+        )
+            throw Error("Invalid profile comparison");
         if (
             review !== undefined &&
             (operation !== "read-profile" ||

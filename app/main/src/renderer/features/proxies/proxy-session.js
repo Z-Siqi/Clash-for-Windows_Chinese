@@ -3,13 +3,18 @@
 
 const { readStableProfileState } = require("../../../shared/core/network/profile-refresh-state");
 const { createLatencyPolicy } = require("./latency-policy");
+const {
+    canPinGroup,
+    selectableGroup,
+    selectableMember,
+    builtinGroupMembers
+} = require("../../../shared/core/clash-core/core-capabilities");
 
 /** @typedef {import("./latency-policy").DelaySample} DelayHistory */
-/** @typedef {{name?:string,type?:string,now?:string,all?:string[],history?:DelayHistory[],udp?:boolean,alive?:boolean}} CoreProxy */
+/** @typedef {{name?:string,type?:string,now?:string,fixed?:string,hidden?:boolean,icon?:string,all?:string[],history?:DelayHistory[],udp?:boolean,alive?:boolean}} CoreProxy */
 /** @typedef {{name:string,proxies?:CoreProxy[]}} ProxyProvider */
-/** @typedef {{name:string,provider?:ProxyProvider|null,latency:string|number|null,delay:number,udp?:boolean,alive?:boolean}} ProxyNode */
-/** @typedef {{name:string,data:{type?:string,now?:string,all:ProxyNode[]}}} ProxyGroup */
-/** @typedef {{payload:unknown,revision:number,core:string|undefined}} LatencyRequest */
+/** @typedef {{name:string,type?:string,provider?:ProxyProvider|null,latency:string|number|null,previousLatency?:string|number|null,delay:number,udp?:boolean,alive?:boolean}} ProxyNode */
+/** @typedef {{name:string,data:{type?:string,now?:string,fixed?:string,hidden?:boolean,icon?:string,all:ProxyNode[]}}} ProxyGroup */
 /** @typedef {{promise?:Promise<boolean|void>}} SelectionRequest */
 /** @typedef {import("axios").AxiosRequestConfig} RequestOptions */
 /**
@@ -20,11 +25,12 @@ const { createLatencyPolicy } = require("./latency-policy");
  *         options: RequestOptions,
  *     ) => Promise<{ data: { providers?: Record<string, ProxyProvider> } }>;
  *     selectProxy: (group: string, proxy: string) => Promise<{ status: number }>;
+ *     unpinProxy: (group: string) => Promise<{ status: number }>;
  *     testProxyDelay: (
  *         name: string,
  *         options: RequestOptions,
  *         provider?: ProxyProvider,
- *     ) => Promise<{ data: { delay?: number; meanDelay?: number } }>;
+ *     ) => Promise<{ status?:number, data: { delay?: number; meanDelay?: number } }>;
  * }} ProxyApi
  */
 /**
@@ -62,6 +68,61 @@ const { createLatencyPolicy } = require("./latency-policy");
 
 // Store the core's zero-delay outcome, so translated text never becomes node state.
 const TIMEOUT_LATENCY = 0;
+const AUTOMATIC_TEST_CONCURRENCY = 4;
+const NON_DIALING_TYPES = new Set(["reject", "rejectdrop", "pass", "passrule", "compatible", "dns"]);
+
+/** @param {ProxyNode} proxy */
+function markTesting(proxy) {
+    if (proxy.latency !== -1) proxy.previousLatency = proxy.latency;
+    proxy.latency = -1;
+}
+
+/** @param {ProxyNode} proxy @param {number} [latency] */
+function finishTesting(proxy, latency) {
+    if (latency !== undefined) {
+        proxy.latency = latency > 0 ? `${latency} ms` : TIMEOUT_LATENCY;
+        proxy.delay = latency > 0 ? latency : Number.MAX_SAFE_INTEGER;
+        proxy.alive = latency > 0;
+    } else if (proxy.latency === -1) {
+        proxy.latency = proxy.previousLatency === undefined ? "" : proxy.previousLatency;
+    }
+    delete proxy.previousLatency;
+}
+
+/** @param {readonly ProxyGroup[]} groups */
+function groupSelections(groups) {
+    /** @type {Map<string, string|undefined>} */
+    const choices = new Map();
+    for (const { name, data } of groups) if (data.all.length) choices.set(name, data.now);
+    // A nested selector can keep its name while a downstream choice changes.
+    // Stop on repeats even if a legacy controller returns a cyclic group list.
+    const selections = new Map();
+    for (const name of choices.keys()) {
+        const path = new Set([name]);
+        let next = choices.get(name);
+        while (next && !path.has(next)) {
+            path.add(next);
+            next = choices.get(next);
+        }
+        selections.set(name, JSON.stringify([...path]));
+    }
+    return selections;
+}
+
+/** @param {readonly ProxyGroup[]} groups @param {Set<string>} names */
+function latencyRows(groups, names) {
+    /** @type {Map<string, {group:ProxyGroup, proxy:ProxyNode}[]>} */
+    const rows = new Map();
+    for (const group of groups) {
+        for (const proxy of group.data.all) {
+            if (!names.has(proxy.name)) continue;
+            const entries = rows.get(proxy.name) || [];
+            entries.push({ group, proxy });
+            rows.set(proxy.name, entries);
+        }
+    }
+    return rows;
+}
 
 class ProxySession {
     #view;
@@ -70,8 +131,10 @@ class ProxySession {
     #latestFetch;
     /** @type {Map<string,SelectionRequest> | undefined} */
     #selections;
-    /** @type {LatencyRequest | undefined} */
+    /** @type {object | undefined} */
     #latencyRequest;
+    /** @type {Map<string, string|undefined> | undefined} */
+    #checkedMembers;
     #policy = createLatencyPolicy();
     #active = true;
     #deferredWakePoll = false;
@@ -82,6 +145,7 @@ class ProxySession {
         this.#CancelToken = CancelToken;
     }
     activate() {
+        this.#checkedMembers = new Map();
         if (!this.#active) {
             this.#active = true;
             this.#generation++;
@@ -89,77 +153,88 @@ class ProxySession {
     }
     retire() {
         this.#active = false;
+        this.#checkedMembers = undefined;
         this.#deferredWakePoll = false;
         this.#generation++;
         this.#latestFetch = {};
         this.#selections = undefined;
         this.cancelLatencyTest();
     }
-    #policyFor() {
+    #latencyScope() {
         const view = this.#view;
-        this.#policy.setScope([
+        return [
+            view.clashApi,
+            view.homeState.coreRunRevision,
+            view.homeState.profileApplyRevision,
             view.settings.proxyCore,
             view.currentProfilePayload,
             view.profileRefreshTimes,
-            view.proxyRefreshTimes
-        ]);
+            view.proxyRefreshTimes,
+            view.delayKeyName
+        ];
+    }
+    #policyFor() {
+        if (this.#policy.setScope(this.#latencyScope())) {
+            if (this.#latencyRequest) this.cancelLatencyTest();
+            this.#checkedMembers?.clear();
+        }
         return this.#policy;
     }
-    /** @param {ProxyGroup} group @param {ProxyNode} proxy */
-    async handleSingleSpeedtest(group, proxy) {
-        if (!this.#active) return;
+    /** @param {object|undefined} request */
+    #currentTest(request) {
+        return this.#active && this.#latencyRequest === request && this.#policy.matchesScope(this.#latencyScope());
+    }
+    // Selector-only members (including DIRECT) may never get a core health
+    // check. A group used as a node also has its own independent history.
+    #checkMemberDelays() {
         const view = this.#view;
-        const groupName = group.name;
-        const proxyName = proxy.name;
-        /** @type {LatencyRequest | undefined} */
-        let request;
-        /** @param {number|string} latency */
-        const updateLatency = (latency) => {
-            if (
-                !request ||
-                this.#latencyRequest !== request ||
-                request.payload !== view.currentProfilePayload ||
-                request.revision !== view.profileRefreshTimes ||
-                request.core !== view.settings.proxyCore
-            )
-                return;
-            const currentGroup = view.proxyInMode.find((item) => item.name === groupName);
-            const currentProxy = currentGroup?.data.all.find((item) => item.name === proxyName);
-            if (currentGroup && currentProxy) {
-                currentProxy.latency = latency === -1 ? -1 : Number(latency) > 0 ? `${latency} ms` : TIMEOUT_LATENCY;
-                currentProxy.delay = Number(latency) > 0 ? Number(latency) : Number.MAX_SAFE_INTEGER;
-                if (latency !== -1 && view.settings.proxyOrder === 1 && currentGroup.data.type !== "Fallback")
-                    currentGroup.data.all.sort((left, right) => left.delay - right.delay);
+        const checked = this.#checkedMembers;
+        if (
+            !checked ||
+            this.#latencyRequest ||
+            this.#selections?.size ||
+            view.homeState.proxyBusy ||
+            view.homeState.coreWakePending ||
+            view.proxyReadFailed ||
+            !this.#policy.matchesScope(this.#latencyScope())
+        )
+            return;
+        const selections = groupSelections(view.proxies);
+        const skipped = new Set(builtinGroupMembers(view.settings.proxyCore));
+        skipped.delete("DIRECT");
+        /** @type {Map<string,ProxyNode>} */
+        const pending = new Map();
+        const visible = view.proxyInMode || [];
+        for (const group of visible) {
+            for (const proxy of group.data.all) {
+                const { name } = proxy;
+                if (name === group.name || pending.has(name) || skipped.has(name)) continue;
+                if (!proxy.provider && name !== "DIRECT" && !Object.hasOwn(view.viewData || {}, name)) continue;
+                if (NON_DIALING_TYPES.has(proxy.type?.toLowerCase() || "")) continue;
+                const target = proxy.provider?.name ?? selections.get(name);
+                if (checked.has(name)) {
+                    if (checked.get(name) === target) continue;
+                } else if (proxy.alive && proxy.delay < Number.MAX_SAFE_INTEGER) {
+                    if (selections.has(name)) checked.set(name, target);
+                    continue;
+                }
+                pending.set(name, proxy);
             }
-        };
-
-        this.cancelLatencyTest();
-        request = {
-            payload: view.currentProfilePayload,
-            revision: view.profileRefreshTimes,
-            core: view.settings.proxyCore
-        };
-        this.#latencyRequest = request;
-        this.#latestFetch = {};
-        view.testingProxyNames = [...view.testingProxyNames, proxyName];
-        updateLatency(-1);
-        /** @type {number|string} */
-        let latency = "";
-        try {
-            const { latencyTimeout, latencyUrl } = view.settings;
-            latency = await this.speedtest(
-                proxyName,
-                latencyTimeout || 3000,
-                latencyUrl || "https://www.gstatic.com/generate_204",
-                proxy.provider
-            );
-        } catch (_error) {
-            /* Aborted or offline probes leave individual latency updates at their last confirmed values. */
         }
-        if (this.#latencyRequest !== request) return;
-        this.#latestFetch = {};
-        view.testingProxyNames = view.testingProxyNames.filter((name) => name !== proxyName);
-        updateLatency(latency);
+        if (!pending.size) return;
+        const selected = new Set(visible.map((group) => group.data.now));
+        // A long list of unavailable nodes should not delay the active route.
+        /** @param {ProxyNode} proxy */
+        const priority = (proxy) =>
+            proxy.name === "DIRECT" ? 0 : selected.has(proxy.name) ? 1 : proxy.latency === TIMEOUT_LATENCY ? 3 : 2;
+        const ordered = [...pending.values()].sort((left, right) => priority(left) - priority(right));
+        void this.#testMembers(ordered, selections);
+    }
+    /** @param {ProxyGroup} _group @param {ProxyNode} proxy */
+    async handleSingleSpeedtest(_group, proxy) {
+        if (!this.#active) return;
+        this.cancelLatencyTest();
+        return this.#testMembers([proxy]);
     }
     cancelLatencyTest() {
         const view = this.#view;
@@ -168,12 +243,13 @@ class ProxySession {
         view.axiosCancelTokens = [];
         view.testingProxyNames = [];
         for (const group of view.proxies || [])
-            for (const proxy of group.data?.all || []) if (proxy.latency === -1) proxy.latency = "";
+            for (const proxy of group.data?.all || []) if (proxy.latency === -1) finishTesting(proxy);
     }
-    /** @param {string} groupName @param {string} proxyName @param {boolean} [isUnselectable] @param {()=>void} [onFailure] */
+    /** @param {string} groupName @param {string|null} proxyName @param {boolean} [isUnselectable] @param {()=>void} [onFailure] */
     async switchProxy(groupName, proxyName, isUnselectable = false, onFailure) {
         const view = this.#view;
-        if (!this.#active || isUnselectable || view.homeState.proxyBusy) return false;
+        if (!this.#active || isUnselectable || view.homeState.proxyBusy || !selectableMember(groupName, proxyName))
+            return false;
         const { coreRunRevision, profileApplyRevision, profileActivation } = view.homeState;
         const generation = this.#generation;
         const payload = view.currentProfilePayload,
@@ -205,9 +281,16 @@ class ProxySession {
         };
         const select = async () => {
             if (!currentProfile()) return false;
+            const data = view.proxies.find((item) => item.name === groupName)?.data;
+            if (data?.type && !selectableGroup(core, data)) return false;
+            const pinnable = data && canPinGroup(core, data);
+            if (proxyName === null && !pinnable) return false;
             let response;
             try {
-                response = await view.clashApi.selectProxy(groupName, proxyName);
+                response =
+                    proxyName === null
+                        ? await view.clashApi.unpinProxy(groupName)
+                        : await view.clashApi.selectProxy(groupName, proxyName);
             } catch (error) {
                 // The click handler owns feedback. Direct callers still receive the rejection.
                 if (!onFailure) throw error;
@@ -220,10 +303,15 @@ class ProxySession {
             this.#latestFetch = {};
             const proxies = [...view.proxies];
             const group = proxies.find((item) => item.name === groupName);
-            if (group) group.data.now = proxyName;
+            if (group) {
+                if (pinnable) group.data.fixed = proxyName ?? "";
+                // Mihomo may keep using a healthy fallback while the pinned node is down.
+                else if (proxyName !== null) group.data.now = proxyName;
+            }
             view.proxies = proxies.length > 500 ? Object.freeze(proxies) : proxies;
-            view.homeOperations.persistSelectedProxy(groupName, proxyName);
+            view.homeOperations.persistSelectedProxy(groupName, proxyName ?? "");
             view.homeOperations.breakConnections(groupName);
+            if (pinnable && groups.get(groupName) === request) await this.fetchData();
         };
         // Publish every successful ordered write: the next choice may
         // fail, in which case view remains the core's actual selection.
@@ -237,7 +325,10 @@ class ProxySession {
         try {
             return await request.promise;
         } finally {
-            if (groups.get(groupName) === request) groups.delete(groupName);
+            if (groups.get(groupName) === request) {
+                groups.delete(groupName);
+                if (currentProfile()) this.#checkMemberDelays();
+            }
         }
     }
     /** @param {string} groupName @param {number} groupIndex */
@@ -245,103 +336,146 @@ class ProxySession {
         if (!this.#active) return;
         const view = this.#view;
         this.cancelLatencyTest();
-        const request = {
-            payload: view.currentProfilePayload,
-            revision: view.profileRefreshTimes,
-            core: view.settings.proxyCore
-        };
-        this.#latencyRequest = request;
-        this.#latestFetch = {};
-        const current = () =>
-            this.#latencyRequest === request &&
-            request.payload === view.currentProfilePayload &&
-            request.revision === view.profileRefreshTimes &&
-            request.core === view.settings.proxyCore;
         if (!view.showSecIdxs.includes(groupIndex)) view.showSecIdxs.push(groupIndex);
         const group = view.proxies.find((item) => item.name === groupName);
         if (!group) return;
-        const { latencyTimeout, latencyUrl } = view.settings;
         const proxies = group.data.all;
         const ordered =
             groupIndex === view.topItemIndex
                 ? [...proxies.slice(view.topProxyIndex), ...proxies.slice(0, view.topProxyIndex).reverse()]
-                : proxies;
-        view.testingProxyNames = ordered.map((proxy) => proxy.name);
-        /** @param {string} name @param {number} latency */
-        const update = (name, latency) => {
-            if (!current()) return;
-            this.#latestFetch = {};
-            const visibleGroup = view.proxies.find((item) => item.name === groupName);
-            const visible = visibleGroup?.data.all.find((item) => item.name === name);
-            if (visibleGroup && visible) {
-                visible.latency = latency > 0 ? `${latency} ms` : TIMEOUT_LATENCY;
-                visible.delay = latency > 0 ? latency : Number.MAX_SAFE_INTEGER;
-                if (view.settings.proxyOrder === 1 && visibleGroup.data.type !== "Fallback")
-                    visibleGroup.data.all.sort((left, right) => left.delay - right.delay);
+                : [...proxies];
+        // A group can list the same node explicitly and through a provider.
+        return this.#testMembers([...new Map(ordered.map((proxy) => [proxy.name, proxy])).values()]);
+    }
+    /** @param {ProxyNode[]} ordered @param {Map<string,string|undefined>} [automaticSelections] */
+    async #testMembers(ordered, automaticSelections) {
+        const view = this.#view;
+        this.#policyFor();
+        const request = {};
+        this.#latencyRequest = request;
+        this.#latestFetch = {};
+        const { latencyTimeout, latencyUrl } = view.settings;
+        const selections = automaticSelections ?? groupSelections(view.proxies);
+        const names = new Set(ordered.map((proxy) => proxy.name));
+        /** @type {Set<string>} */
+        const testing = new Set();
+        let displayed = view.proxies;
+        let rows = latencyRows(displayed, names);
+        /** @param {string} name */
+        const rowsFor = (name) => {
+            // A poll can replace the whole list while the test is in flight.
+            if (displayed !== view.proxies) {
+                displayed = view.proxies;
+                rows = latencyRows(displayed, names);
             }
-            view.testingProxyNames = view.testingProxyNames.filter((item) => item !== name);
+            return rows.get(name) || [];
         };
-        ordered.forEach((proxy) => {
-            proxy.latency = -1;
-        });
-        await Promise.allSettled(
-            ordered.map(async (proxy) => {
+        const publish = () => {
+            if (Object.isFrozen(displayed)) view.proxies = displayed = Object.freeze([...displayed]);
+            view.testingProxyNames = [...testing];
+        };
+        let next = 0;
+        const worker = async () => {
+            while (next < ordered.length && this.#currentTest(request)) {
+                if (
+                    automaticSelections &&
+                    (!view.clashApi.isReady() ||
+                        view.proxyReadFailed ||
+                        view.homeState.proxyBusy ||
+                        view.homeState.coreWakePending)
+                )
+                    return;
+                const { name, provider } = ordered[next++];
+                const entries = rowsFor(name);
+                if (!entries.length) {
+                    names.delete(name);
+                    continue;
+                }
+                // Leave queued rows available for a manual test until their turn.
+                testing.add(name);
+                for (const { proxy } of entries) markTesting(proxy);
+                publish();
+                let latency;
                 try {
-                    const latency = await this.speedtest(
-                        proxy.name,
+                    latency = await this.speedtest(
+                        name,
                         latencyTimeout || 3000,
                         latencyUrl || "https://www.gstatic.com/generate_204",
-                        proxy.provider
+                        provider
                     );
-                    update(proxy.name, latency);
                 } catch (_error) {
-                    update(proxy.name, TIMEOUT_LATENCY);
+                    // Cancellation and controller failures provide no node measurement.
                 }
-            })
-        );
-        if (current()) this.#latestFetch = {};
+                if (!this.#currentTest(request)) return;
+                this.#latestFetch = {};
+                for (const { group, proxy } of rowsFor(name)) {
+                    finishTesting(proxy, latency);
+                    if (latency !== undefined && view.settings.proxyOrder === 1 && group.data.type !== "Fallback")
+                        group.data.all.sort((left, right) => left.delay - right.delay);
+                }
+                this.#checkedMembers?.set(name, provider?.name ?? selections.get(name));
+                testing.delete(name);
+                names.delete(name);
+                publish();
+            }
+        };
+        const concurrency = automaticSelections ? Math.min(ordered.length, AUTOMATIC_TEST_CONCURRENCY) : ordered.length;
+        await Promise.allSettled(Array.from({ length: concurrency }, worker));
+        if (this.#latencyRequest === request) {
+            if (names.size) return this.cancelLatencyTest();
+            this.#latencyRequest = undefined;
+            view.axiosCancelTokens = [];
+            view.testingProxyNames = [];
+        }
     }
     /** @param {string} proxyName @param {number} [timeout] @param {string} [url] @param {ProxyProvider|null} [provider] */
     async speedtest(proxyName, timeout = 1000, url = "https://www.gstatic.com/generate_204", provider) {
         const view = this.#view;
+        const policy = this.#policyFor();
         const request = this.#latencyRequest,
-            payload = view.currentProfilePayload,
-            revision = view.profileRefreshTimes,
             core = view.settings.proxyCore,
             kind = view.delayKeyName;
-        let cancelled = false;
+        /** @type {(() => void)|undefined} */
+        let cancelRequest;
         const cancelToken = new this.#CancelToken((cancel) => {
-            view.axiosCancelTokens.push(() => {
-                cancelled = true;
-                cancel();
+            cancelRequest = cancel;
+            view.axiosCancelTokens.push(cancel);
+        });
+        try {
+            return await policy.measure({
+                name: proxyName,
+                provider,
+                core,
+                kind,
+                timeout: Number(timeout),
+                current: () => !cancelToken.reason && this.#currentTest(request),
+                sample: async (remaining) => {
+                    /** @type {{status?:number,data?:DelayHistory}|undefined} */
+                    let response;
+                    try {
+                        response = await view.clashApi.testProxyDelay(
+                            proxyName,
+                            {
+                                params: { timeout: remaining, url },
+                                cancelToken,
+                                timeout: remaining + 1000
+                            },
+                            provider ?? undefined
+                        );
+                    } catch (error) {
+                        const detail = /** @type {{response?:{status?:number}}|null} */ (error);
+                        response = detail?.response;
+                    }
+                    // Both cores report an unreachable node as 503 and an elapsed
+                    // test budget as 504. A missing endpoint or controller is distinct.
+                    if (response?.status === 503 || response?.status === 504) return { delay: 0, meanDelay: 0 };
+                    if (response && (response.status === undefined || response.status === 200)) return response.data;
+                }
             });
-        });
-        return this.#policyFor().measure({
-            name: proxyName,
-            provider,
-            core,
-            kind,
-            timeout: Number(timeout),
-            current: () =>
-                !cancelled &&
-                this.#latencyRequest === request &&
-                view.currentProfilePayload === payload &&
-                view.profileRefreshTimes === revision &&
-                view.settings.proxyCore === core &&
-                view.delayKeyName === kind,
-            sample: async (/** @type {number} */ remaining) => {
-                const response = await view.clashApi.testProxyDelay(
-                    proxyName,
-                    {
-                        params: { timeout: remaining, url },
-                        cancelToken,
-                        timeout: remaining + 1000
-                    },
-                    provider ?? undefined
-                );
-                return response.data || {};
-            }
-        });
+        } finally {
+            const index = cancelRequest ? view.axiosCancelTokens.indexOf(cancelRequest) : -1;
+            if (index !== -1) view.axiosCancelTokens.splice(index, 1);
+        }
     }
     /** @param {string} mode */
     async handleModeSwitch(mode) {
@@ -350,6 +484,7 @@ class ProxySession {
         this.cancelLatencyTest();
         try {
             await view.homeOperations.requestRoutingMode(mode);
+            this.#checkMemberDelays();
         } catch (_error) {
             /* The Home operation owner reports the routing-mode failure. */
         }
@@ -373,45 +508,57 @@ class ProxySession {
         if (!this.#active || this.#deferWakePoll()) return;
         await Promise.allSettled([this.#view.getMode(), this.fetchData(true)]);
     }
+    /** @param {boolean} periodic */
+    #unconfirmed(periodic) {
+        // A pin can outlive the last usable node. Invalidate both fields
+        // independently while keeping cached members available for display.
+        const view = this.#view;
+        if (this.#latencyRequest) this.cancelLatencyTest();
+        const cached = view.proxies.map((group) =>
+            group.data.now !== undefined || group.data.fixed !== undefined
+                ? { ...group, data: { ...group.data, now: undefined, fixed: undefined } }
+                : group
+        );
+        view.proxies = cached.length > 500 ? Object.freeze(cached) : cached;
+        // One missed poll can be deferred while Home checks the wake transition.
+        if (!periodic || !this.#deferWakePoll()) view.proxyReadFailed = true;
+    }
     async fetchData(periodic = false) {
         if (!this.#active) return;
         const view = this.#view;
         const request = {};
         this.#latestFetch = request;
         const api = view.clashApi;
-        if (!api.isReady()) return;
-        const payload = view.currentProfilePayload;
+        if (!api.isReady()) {
+            if (view.proxies.length) this.#unconfirmed(periodic);
+            return;
+        }
+        const { coreRunRevision, profileApplyRevision } = view.homeState;
+        let payload = view.currentProfilePayload;
         const revision = view.profileRefreshTimes;
         const core = view.settings.proxyCore;
         const maximumDelay = Number.MAX_SAFE_INTEGER;
-        const snapshot = await readStableProfileState(api, () =>
-            Promise.all([api.getProxies(), api.getProxyProviders({ validateStatus: () => true })])
-        ).catch(() => undefined);
+        const snapshot = await readStableProfileState(api, () => {
+            payload = view.currentProfilePayload;
+            return Promise.all([api.getProxies(), api.getProxyProviders({ validateStatus: () => true })]);
+        }).catch(() => undefined);
         // A provider update can finish while an older controller read is still in flight.
         if (
             this.#latestFetch !== request ||
             api !== view.clashApi ||
+            coreRunRevision !== view.homeState.coreRunRevision ||
+            profileApplyRevision !== view.homeState.profileApplyRevision ||
+            payload !== view.currentProfilePayload ||
             revision !== view.profileRefreshTimes ||
             core !== view.settings.proxyCore
         )
             return;
         const proxyData = snapshot?.[0]?.data?.proxies;
-        if (!snapshot || !proxyData) {
-            if (payload !== view.currentProfilePayload) return;
-            // Keep the cached nodes usable, but do not mark a pre-rollback
-            // selection as current after an unconfirmed controller read.
-            const cached = view.proxies.map((group) =>
-                group.data.now ? { ...group, data: { ...group.data, now: undefined } } : group
-            );
-            view.proxies = cached.length > 500 ? Object.freeze(cached) : cached;
-            // A read already in flight before suspend may fail on wake. Its
-            // selection is untrusted even when we defer the periodic warning.
-            if (!periodic || !this.#deferWakePoll()) view.proxyReadFailed = true;
-            return;
-        }
+        if (!snapshot || !proxyData) return this.#unconfirmed(periodic);
         const providers = snapshot[1]?.data?.providers || {};
         const latencyPolicy = this.#policyFor();
         const globalOrder = proxyData.GLOBAL?.all || Object.keys(proxyData);
+        const testing = new Set(view.testingProxyNames);
         view.viewData = proxyData;
 
         const groups = Object.keys(proxyData)
@@ -419,48 +566,36 @@ class ProxySession {
                 const group = proxyData[groupName];
                 const names = group.all || (group.now ? [group.now] : []);
                 const all = names
+                    .filter((proxyName) => selectableMember(groupName, proxyName))
                     .map((proxyName) => {
                         const directProxy = proxyData[proxyName];
-                        if (!directProxy) {
-                            const [provider, providerProxy] = ProxySession.findProvider(providers, proxyName);
-                            const history = providerProxy.history || [];
-                            const delay = latencyPolicy.read({
-                                name: proxyName,
-                                provider,
-                                history,
-                                kind: view.delayKeyName
-                            });
-                            return {
-                                name: proxyName,
-                                provider,
-                                latency: view.testingProxyNames.includes(proxyName)
-                                    ? -1
-                                    : delay === undefined
-                                      ? ""
-                                      : delay === 0
-                                        ? TIMEOUT_LATENCY
-                                        : `${delay} ms`,
-                                delay: delay || maximumDelay,
-                                udp: providerProxy.udp || false,
-                                alive: providerProxy.alive === undefined || providerProxy.alive
-                            };
-                        }
-                        const history = directProxy.history || [];
-                        const delay = latencyPolicy.read({ name: proxyName, history, kind: view.delayKeyName });
-                        return {
+                        const [provider, source] = directProxy
+                            ? [null, directProxy]
+                            : ProxySession.findProvider(providers, proxyName);
+                        const delay = latencyPolicy.read({
                             name: proxyName,
-                            provider: null,
-                            latency: view.testingProxyNames.includes(proxyName)
-                                ? -1
-                                : delay === undefined
-                                  ? null
-                                  : delay === 0
-                                    ? TIMEOUT_LATENCY
-                                    : `${delay} ms`,
+                            provider,
+                            history: source.history,
+                            kind: view.delayKeyName
+                        });
+                        const proxy = {
+                            name: proxyName,
+                            type: source.type,
+                            provider,
+                            latency:
+                                delay === undefined
+                                    ? directProxy
+                                        ? null
+                                        : ""
+                                    : delay === 0
+                                      ? TIMEOUT_LATENCY
+                                      : `${delay} ms`,
                             delay: delay || maximumDelay,
-                            udp: directProxy.udp || false,
-                            alive: directProxy.alive === undefined || directProxy.alive
+                            udp: source.udp || false,
+                            alive: source.alive !== false
                         };
+                        if (testing.has(proxyName)) markTesting(proxy);
+                        return proxy;
                     })
                     .sort((left, right) => {
                         const order = view.settings.proxyOrder ?? 0;
@@ -475,6 +610,7 @@ class ProxySession {
         view.proxies = groups.length > 500 ? Object.freeze(groups) : groups;
         this.#deferredWakePoll = false;
         view.proxyReadFailed = false;
+        this.#checkMemberDelays();
     }
 }
 

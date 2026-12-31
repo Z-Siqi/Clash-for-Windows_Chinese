@@ -7,6 +7,7 @@
                 :class="{ 'cfw-operation-disabled': proxyBusy }"
                 :inert="proxyBusy ? '' : undefined"
             >
+                <div v-if="modernTun" class="text-sm opacity-70">{{ labels.tunOverrideNotice() }}</div>
                 <div class="flex">
                     <div>DNS IPv6</div>
                     <SwitchView :on="ipv6" @change="setTunField('ipv6', $event)" />
@@ -35,7 +36,31 @@
                         @changed="setTunField('defaultNameservers', $event)"
                     />
                 </div>
-                <div>
+                <div v-if="modernTun" class="flex">
+                    <div>enhanced-mode</div>
+                    <SelectView
+                        :index="mihomoTun.redirHost ? 1 : 0"
+                        :items="['fake-ip','redir-host']"
+                        @select="setModernField('redirHost',$event===1)"
+                    />
+                </div>
+                <div v-if="modernTun && !mihomoTun.redirHost" class="flex">
+                    <div>fake-ip-filter-mode</div>
+                    <SelectView
+                        :index="filterModes.indexOf(mihomoTun.filterMode)"
+                        :items="filterModes"
+                        @select="setModernField('filterMode',filterModes[$event])"
+                    />
+                </div>
+                <div v-if="modernTun && !mihomoTun.redirHost && mihomoTun.filterMode==='rule'">
+                    <div>{{ labels.fakeIPFilter() }}</div>
+                    <EditList
+                        :list="mihomoTun.filterRules"
+                        place-holder="DOMAIN-SUFFIX,lan,real-ip"
+                        @changed="setModernField('filterRules',$event)"
+                    />
+                </div>
+                <div v-else-if="!modernTun || !mihomoTun.redirHost">
                     <div>{{ labels.fakeIPFilter() }}</div>
                     <EditList
                         :list="fakeIPFilters"
@@ -52,6 +77,40 @@
                         @changed="setTunField('nameserverPolicy', $event)"
                     />
                 </div>
+                <div v-if="modernTun" class="flex">
+                    <div>respect-rules</div>
+                    <SwitchView :on="mihomoTun.respectRules" @change="setModernField('respectRules',$event)" />
+                </div>
+                <div v-if="modernTun">
+                    <div>proxy-server-nameserver</div>
+                    <EditList
+                        :list="mihomoTun.proxyServerNameserver"
+                        place-holder="1.1.1.1"
+                        @changed="setModernField('proxyServerNameserver',$event)"
+                    />
+                </div>
+                <div v-if="modernTun">
+                    <div>proxy-server-nameserver-policy</div>
+                    <EditObject
+                        multiple
+                        :object="mihomoTun.proxyServerNameserverPolicy"
+                        :key-place-holder="labels.domain()"
+                        :value-place-holder="labels.server()"
+                        @changed="setModernField('proxyServerNameserverPolicy', $event)"
+                    />
+                </div>
+                <div v-if="modernTun">
+                    <div>direct-nameserver</div>
+                    <EditList
+                        :list="mihomoTun.directNameserver"
+                        place-holder="1.1.1.1"
+                        @changed="setModernField('directNameserver',$event)"
+                    />
+                </div>
+                <div v-if="modernTun" class="flex">
+                    <div>direct-nameserver-follow-policy</div>
+                    <SwitchView :on="mihomoTun.followPolicy" @change="setModernField('followPolicy',$event)" />
+                </div>
                 <div>
                     <div>{{ labels.hijacksDNS() }}</div>
                     <EditList
@@ -62,10 +121,30 @@
                 </div>
                 <div class="flex">
                     <div>{{ labels.stackTUN() }}</div>
-                    <SelectView
-                        :index="stackType"
-                        :items="['gvisor', 'system']"
-                        @select="setTunField('stackType', $event)"
+                    <SelectView :index="stackIndex" :items="stackChoices" @select="setStack" />
+                </div>
+                <div v-if="modernTun" class="flex">
+                    <div>auto-route</div>
+                    <SwitchView :on="mihomoTun.autoRoute" @change="setModernField('autoRoute',$event)" />
+                </div>
+                <div v-if="modernTun" class="flex">
+                    <div>strict-route</div>
+                    <SwitchView :on="mihomoTun.strictRoute" @change="setModernField('strictRoute',$event)" />
+                </div>
+                <div v-if="modernTun">
+                    <div>route-address</div>
+                    <EditList
+                        :list="mihomoTun.routeAddress"
+                        place-holder="0.0.0.0/0"
+                        @changed="setModernField('routeAddress',$event)"
+                    />
+                </div>
+                <div v-if="modernTun">
+                    <div>route-exclude-address</div>
+                    <EditList
+                        :list="mihomoTun.routeExcludeAddress"
+                        place-holder="192.168.0.0/16"
+                        @changed="setModernField('routeExcludeAddress',$event)"
                     />
                 </div>
                 <div class="flex">
@@ -84,6 +163,24 @@
                     {{ mihomoAutoRedirect === null && isAutoRedir ? labels.autoRedirectConfirmationPending() :
                     labels.autoRedirectRequiresRoute() }}
                 </div>
+                <template v-if="isLinux && modernTun && autoRedirEnabled">
+                    <div>
+                        <div>route-address-set</div>
+                        <EditList
+                            :list="mihomoTun.routeAddressSet"
+                            :place-holder="labels.tunRouteSetName()"
+                            @changed="setModernField('routeAddressSet',$event)"
+                        />
+                    </div>
+                    <div>
+                        <div>route-exclude-address-set</div>
+                        <EditList
+                            :list="mihomoTun.routeExcludeAddressSet"
+                            :place-holder="labels.tunRouteSetName()"
+                            @changed="setModernField('routeExcludeAddressSet',$event)"
+                        />
+                    </div>
+                </template>
                 <div v-if="isLinux && proxyCore === 'clash' && isAutoRedir" class="flex">
                     <div>Auto Route(Auto Redir)</div>
                     <SwitchView :on="isAutoRedirAutoRoute" @change="setTunField('isAutoRedirAutoRoute', $event)" />
@@ -91,13 +188,14 @@
             </div>
             <div class="right border-[1px] border-[color:var(--bc)]"><pre>{{ text }}</pre></div>
         </div>
+        <div v-if="tunError" class="tun-error" role="alert">{{ tunError }}</div>
         <div class="btns">
             <div class="btn clickable" @click="handleReset">{{ labels.reset() }}</div>
             <div class="btn clickable" @click="handleOpenDocument">{{ labels.docs() }}</div>
             <div
                 class="btn clickable"
-                :class="{ 'cfw-operation-disabled': proxyBusy }"
-                :aria-disabled="String(proxyBusy)"
+                :class="{ 'cfw-operation-disabled': proxyBusy || tunError }"
+                :aria-disabled="String(!!(proxyBusy || tunError))"
                 @click="handleSave"
             >
                 {{ labels.save() }}

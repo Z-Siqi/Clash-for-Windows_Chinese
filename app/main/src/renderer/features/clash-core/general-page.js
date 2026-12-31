@@ -2,6 +2,7 @@
 "use strict";
 const { defineComponent: defineOptions } = require("vue");
 const { TunSettingsWorkflow } = require("./tun-settings-workflow");
+const { TUN_STACKS, FILTER_MODES, mihomoTunOptions, tunSettingsError } = require("../../core/network/mihomo-tun");
 
 const { render: renderErrorView } = require("./error-view.template.html");
 const { render: renderEditList } = require("./edit-list.template.html");
@@ -15,6 +16,7 @@ const { homeWorkflowInjection } = require("../../../shared/core/runtime/home-wor
 
 const { createGeneralPageOptions } = require("./general-page-options");
 const { createTapViews } = require("./tap-management-view");
+const { createMihomoRuntimeView } = require("./mihomo-runtime-view");
 
 /** @param {import("./general-page-types").PageInputs} inputs */
 function createGeneralPage({
@@ -31,6 +33,12 @@ function createGeneralPage({
     const options = createGeneralPageOptions(inputs);
     const { SelectView, SwitchView, SimpleInput, EscCapture, InfoIcon, Hint } = components;
     const { TapManagementView, TapStatusIcon } = createTapViews({ defineComponent, EscCapture, Hint, getLanguage });
+    const MihomoRuntimeView = createMihomoRuntimeView({
+        defineComponent,
+        EscCapture,
+        getLanguage,
+        showMessageBox: utilities?.showMessageBox
+    });
     const tunOwners = new WeakMap();
     /** @param {import("./tun-settings-workflow").TunView} view @returns {TunSettingsWorkflow} */
     function tunFor(view) {
@@ -149,10 +157,12 @@ function createGeneralPage({
     const EditObject = defineComponent(
         defineOptions({
             name: "EditObjectView",
+            components: { EditList },
 
             emits: ["changed"],
             props: {
                 object: { type: Object, default: () => ({}) },
+                multiple: Boolean,
                 disabled: { type: Boolean, default: false },
                 valuePlaceHolder: { type: String, default: "" },
                 keyPlaceHolder: { type: String, default: "" }
@@ -163,7 +173,7 @@ function createGeneralPage({
             methods: {
                 handleAddItem() {
                     if (this.addKey === "" || this.addKey in this.object) return;
-                    this.$emit("changed", { ...this.object, [this.addKey]: "" });
+                    this.$emit("changed", { ...this.object, [this.addKey]: this.multiple ? [""] : "" });
                     this.addKey = "";
                 },
                 /** @param {string} key */
@@ -172,9 +182,9 @@ function createGeneralPage({
                     delete next[key];
                     this.$emit("changed", next);
                 },
-                /** @param {{target:{value:string}}} event @param {string} key */
-                handleChangeValue(event, key) {
-                    this.$emit("changed", { ...this.object, [key]: event.target.value });
+                /** @param {string|string[]} value @param {string} key */
+                handleChangeValue(value, key) {
+                    this.$emit("changed", { ...this.object, [key]: value });
                 }
             }
         }),
@@ -192,6 +202,7 @@ function createGeneralPage({
                 return {
                     ipv6: false,
                     stackType: 0,
+                    mihomoTun: mihomoTunOptions(),
                     nameServers: /** @type {string[]} */ ([]),
                     fallbackServers: /** @type {string[]} */ ([]),
                     defaultNameservers: /** @type {string[]} */ ([]),
@@ -215,6 +226,32 @@ function createGeneralPage({
                 }),
                 proxyCore() {
                     return this.$store.state.app.settings?.proxyCore === "clash" ? "clash" : "mihomo";
+                },
+                modernTun() {
+                    return this.proxyCore === "mihomo";
+                },
+                stackChoices() {
+                    return this.modernTun ? TUN_STACKS : TUN_STACKS.slice(0, 2);
+                },
+                stackIndex() {
+                    return this.modernTun ? (this.mihomoTun.stackType ?? this.stackType) : this.stackType;
+                },
+                filterModes() {
+                    return FILTER_MODES;
+                },
+                tunError() {
+                    if (
+                        !this.nameServers.length ||
+                        this.nameServers.some((value) => typeof value !== "string" || !value.trim())
+                    )
+                        return getLanguage().tunNameserverRequired();
+                    return this.modernTun
+                        ? tunSettingsError(
+                              this.mihomoTun,
+                              this.isLinux && this.mihomoAutoRedirect === true,
+                              getLanguage()
+                          )
+                        : "";
                 },
                 autoRedirEnabled: {
                     get() {
@@ -241,6 +278,16 @@ function createGeneralPage({
                 setTunField(name, value) {
                     if (!this.proxyBusy) Reflect.set(this, name, value);
                 },
+                /** @param {keyof import("../../core/network/mihomo-tun").MihomoTunOptions} name @param {unknown} value */
+                setModernField(name, value) {
+                    if (this.modernTun && !this.proxyBusy)
+                        this.mihomoTun = mihomoTunOptions({ ...this.mihomoTun, [name]: value });
+                },
+                /** @param {number} index */
+                setStack(index) {
+                    if (this.modernTun) this.setModernField("stackType", index);
+                    else this.setTunField("stackType", index);
+                },
                 ...Vuex.mapMutations({ setTunSettings: "SET_TUN_SETTINGS" }),
                 handleSave() {
                     return tunFor(this).save();
@@ -250,7 +297,9 @@ function createGeneralPage({
                 },
                 handleOpenDocument() {
                     electron.shell.openExternal(
-                        "https://web.archive.org/web/20231001060822/dreamacro.github.io/clash/configuration/configuration-reference.html"
+                        this.modernTun
+                            ? "https://wiki.metacubex.one/config/inbound/tun/"
+                            : "https://web.archive.org/web/20231001060822/dreamacro.github.io/clash/configuration/configuration-reference.html"
                     );
                 },
                 /** @param {import("./general-page-types").TunFields} [settings] */
@@ -272,6 +321,7 @@ function createGeneralPage({
                     } = settings;
                     this.ipv6 = ipv6 !== undefined && ipv6;
                     this.stackType = stackType === 1 ? 1 : 0;
+                    this.mihomoTun = mihomoTunOptions(settings.mihomoTun);
                     this.nameServers = nameServers || ["8.8.8.8", "1.1.1.1", "94.140.14.14"];
                     this.fallbackServers = fallbackServers || [];
                     this.defaultNameservers = defaultNameservers || [];
@@ -385,6 +435,7 @@ function createGeneralPage({
             inject: homeWorkflowInjection,
             components: {
                 ErrorView,
+                MihomoRuntimeView,
                 TunSettingsView,
                 ResetDNSSettingsView,
                 InterfacesView,

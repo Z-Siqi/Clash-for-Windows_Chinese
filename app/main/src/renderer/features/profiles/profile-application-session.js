@@ -825,7 +825,8 @@ class ProfileRefreshSession {
                         () => restoring() && sameGroups(),
                         (choices) => {
                             unrestored = choices;
-                        }
+                        },
+                        vm.settings.proxyCore
                     );
                 if (!restoring()) return unknown();
                 if (previousMode) {

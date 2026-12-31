@@ -230,6 +230,46 @@ test("profile file IPC reads only saved identities and rejects orphan cleanup", 
     assert.equal(fs.existsSync(path.join(folder, "2.yml")), true);
 });
 
+test("stale graphical and text saves cannot replace new dynamic groups, MRS definitions or routing rules", async (t) => {
+    const { ProfileDocumentSession } = require("../../main/src/renderer/features/profiles/profile-document-session");
+    // Guarded writes review the real file. Windows Node 22.12 may only report its volume on the handle.
+    const { clients, home } = harness(t, fs, false, { platform: process.platform });
+    const folder = path.join(home, "profiles");
+    const time = "1.yml";
+    await clients.profiles.initialize(folder);
+    await clients.profiles.saveAsync(folder, { files: [{ time }], index: 0 });
+    const file = path.join(folder, time);
+    const source = "rules: [ 'MATCH,DIRECT' ]\n";
+    const refreshed = yaml.stringify({
+        "proxy-groups": [{ name: "automatic", type: "select", "include-all": true }],
+        "rule-providers": { local: { type: "file", path: "rules.mrs", format: "mrs", behavior: "domain" } },
+        rules: ["RULE-SET,local,automatic", "MATCH,DIRECT"]
+    });
+    fs.writeFileSync(file, source);
+    const session = new ProfileDocumentSession({ repository: clients.profiles, codec: yaml });
+    const view = { profilesPath: folder, profileName: time };
+    const old = await session.read(view);
+    fs.writeFileSync(file, refreshed);
+    await assert.rejects(session.write(view, old), /operation failed/);
+    await assert.rejects(clients.profiles.writeProfile(folder, time, "{}", undefined, source), /operation failed/);
+    assert.equal(fs.readFileSync(file, "utf8"), refreshed);
+    const current = await session.read(view);
+    current.rules.push("MATCH,REJECT");
+    assert.equal(await session.write(view, current), true);
+    current.rules.pop();
+    assert.equal(await session.write(view, current), true);
+    assert.deepEqual(yaml.parse(fs.readFileSync(file, "utf8")), yaml.parse(refreshed));
+    await assert.rejects(
+        session.update(view, (doc) => {
+            doc.rules = [];
+            fs.writeFileSync(file, source);
+        }),
+        /operation failed/
+    );
+    assert.equal(fs.readFileSync(file, "utf8"), source);
+    assert.ok(!fs.readdirSync(folder).some((name) => name.startsWith(".1.yml.")));
+});
+
 test("a profile review reuses only a stable version of the same authorized file", async (t) => {
     let reads = 0;
     let invalid;
@@ -336,7 +376,7 @@ test("a profile review reuses only a stable version of the same authorized file"
 });
 
 for (const platform of ["win32", "linux"])
-    test(`a profile review with no path volume on ${platform} requires a verified Windows handle`, async (t) => {
+    test(`profile reviews and guarded saves with no path volume on ${platform} require a verified Windows handle`, async (t) => {
         let opens = 0,
             closes = 0,
             reads = 0;
@@ -398,8 +438,11 @@ for (const platform of ["win32", "linux"])
         await clients.profiles.saveAsync(folder, { files: [{ time }], index: 0 });
         fs.writeFileSync(file, "a: 1");
         const review = (version) => clients.profiles.reviewProfile(folder, time, version);
+        const save = (source) => clients.profiles.writeProfile(folder, time, source, undefined, "a: 1");
         if (platform !== "win32") {
             await assert.rejects(() => review(), /operation failed/);
+            await assert.rejects(() => save("a: 2"), /operation failed/);
+            assert.equal(fs.readFileSync(file, "utf8"), "a: 1");
             assert.equal(opens, 0);
             return;
         }
@@ -430,6 +473,15 @@ for (const platform of ["win32", "linux"])
         fault = "retired";
         await assert.rejects(() => review(moved.version), /operation failed/);
         assert.equal(reads, 4);
+        assert.equal(opens, closes);
+
+        fault = "missing";
+        await assert.rejects(() => save("a: 2"), /operation failed/);
+        assert.equal(fs.readFileSync(file, "utf8"), "a: 1");
+        fault = undefined;
+        await save("a: 2");
+        await assert.rejects(() => save("a: 3"), /operation failed/);
+        assert.equal(fs.readFileSync(file, "utf8"), "a: 2");
         assert.equal(opens, closes);
     });
 
@@ -1172,6 +1224,74 @@ test("a creation condition cannot create a preference file without a verified in
     for (const item of [request, { ...request, home: alternate }]) assert.equal((await save(item)).ok, false);
     for (const directory of [alternate, home])
         assert.equal(fs.existsSync(path.join(directory, "cfw-settings.yaml")), false);
+});
+
+test("log retention follows the authorized home and changes only after confirmed preference writes", async (t) => {
+    const changes = [];
+    let fail = false;
+    const storage = {
+        ...fs,
+        promises: {
+            ...fs.promises,
+            async rename(from, to) {
+                if (fail) throw Error("fixture write error");
+                return fs.promises.rename(from, to);
+            }
+        }
+    };
+    const { clients, home, settingsHandler, event, root } = harness(t, storage, false, {
+        onLogRetention: (directory, days) => changes.push([directory, days])
+    });
+    const realHome = fs.realpathSync(home);
+    fs.writeFileSync(path.join(home, "cfw-settings.yaml"), "proxyCore: clash\nlogRetentionDays: 30\n");
+    const saved = await clients.settings.loadAsync(home);
+    assert.deepEqual(changes, [[realHome, 30]]);
+    fail = true;
+    await assert.rejects(() => clients.settings.saveAsync(home, { ...saved, logRetentionDays: 1 }));
+    await settingsHandler(event, "settings-load", { home, requireReadable: true });
+    await settingsHandler(event, "settings-save", { home: root, settings: { logRetentionDays: 1 } });
+    assert.deepEqual(changes, [[realHome, 30]]);
+    fail = false;
+    await clients.settings.saveAsync(home, { ...saved, logRetentionDays: 3 });
+    assert.deepEqual(changes, [
+        [realHome, 30],
+        [realHome, 3]
+    ]);
+    const reloaded = await clients.settings.loadAsync(home);
+    assert.equal(reloaded.logRetentionDays, 3);
+    assert.equal(reloaded.proxyCore, "clash");
+});
+
+test("verified first-run defaults enable retention, but unreadable or malformed preferences cannot shorten it", async (t) => {
+    const changes = [];
+    let unavailable = false;
+    const { clients, home } = harness(
+        t,
+        {
+            ...fs,
+            promises: {
+                ...fs.promises,
+                async readFile(...args) {
+                    if (unavailable) throw Object.assign(Error("fixture busy"), { code: "EBUSY" });
+                    return fs.promises.readFile(...args);
+                }
+            }
+        },
+        false,
+        { onLogRetention: (_home, days) => changes.push(days) }
+    );
+    assert.equal((await clients.settings.loadAsync(home)).logRetentionDays, 7);
+    await clients.settings.saveAsync(home, { logRetentionDays: 30 });
+    unavailable = true;
+    assert.equal((await clients.settings.loadAsync(home)).logRetentionDays, 7);
+    unavailable = false;
+    const file = path.join(home, "cfw-settings.yaml");
+    fs.writeFileSync(file, "logRetentionDays: [\n");
+    assert.equal((await clients.settings.loadAsync(home)).logRetentionDays, 7);
+    assert.deepEqual(changes, [7, 30]);
+    fs.writeFileSync(file, "logRetentionDays: 21\n");
+    assert.equal((await clients.settings.loadAsync(home)).logRetentionDays, 21);
+    assert.deepEqual(changes, [7, 30, 21]);
 });
 
 test("repository IPC persists settings and profile lists without exposing filesystem operations", async (t) => {
